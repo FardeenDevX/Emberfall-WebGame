@@ -1,4 +1,4 @@
-export type GestureType = 'none' | 'pinch' | 'swipe' | 'open_palm';
+export type GestureType = 'none' | 'pinch' | 'swipe' | 'open_palm' | 'index_point' | 'closed_fist';
 
 export const GAME_CONFIG = {
   world: {
@@ -57,6 +57,16 @@ export const GAME_CONFIG = {
       manaDrainPerSec: 12,
       activationDelayMs: 150,
       minManaToActivate: 6,
+    },
+    arcaneRune: {
+      manaCost: 22,
+      cooldownMs: 900,
+      maxPoints: 200,
+      worldScale: 2.35,
+      maxRange: 42,
+      poseHoldMs: 90,
+      fistConfirmMs: 85,
+      lostGraceMs: 350,
     },
   },
   destruction: {

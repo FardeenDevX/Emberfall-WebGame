@@ -12,6 +12,9 @@ interface ActiveDebris {
 
 interface ParticlePiece {
   mesh: THREE.Mesh;
+  mat?: THREE.MeshBasicMaterial;
+  initialOpacity: number;
+  fadeIn: boolean;
   vel: THREE.Vector3;
   rotVel: THREE.Vector3;
   age: number;
@@ -23,21 +26,47 @@ interface ParticlePiece {
 
 interface ExpandingRing {
   mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
+  initialOpacity: number;
   age: number;
   maxAge: number;
   maxScale: number;
+}
+
+interface ExplosionPlume {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  rotSpeed: THREE.Vector3;
+  baseScale: number;
+}
+
+interface ExplosionBurst {
+  group: THREE.Group;
+  coreMesh: THREE.Mesh;
+  coreMat: THREE.MeshBasicMaterial;
+  shellMesh: THREE.Mesh;
+  shellMat: THREE.MeshBasicMaterial;
+  flameMat: THREE.MeshBasicMaterial;
+  plumes: ExplosionPlume[];
+  powerScale: number;
+  age: number;
+  maxAge: number;
 }
 
 interface FlashLightSlot {
   light: THREE.PointLight;
   age: number;
   maxAge: number;
+  peakIntensity: number;
 }
 
 const _worldPos = new THREE.Vector3();
 const _worldQuat = new THREE.Quaternion();
 const _dir = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 0, 1);
+const _flashOffset = new THREE.Vector3();
+const _scorchNormal = new THREE.Vector3();
+const _smokeOrigin = new THREE.Vector3();
 
 function createScorchTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -45,32 +74,22 @@ function createScorchTexture(): THREE.CanvasTexture {
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
 
-  const grad = ctx.createRadialGradient(128, 128, 12, 128, 128, 122);
-  grad.addColorStop(0, 'rgba(12, 9, 7, 0.92)');
-  grad.addColorStop(0.35, 'rgba(26, 16, 10, 0.78)');
-  grad.addColorStop(0.68, 'rgba(20, 15, 12, 0.35)');
+  const grad = ctx.createRadialGradient(128, 128, 6, 128, 128, 114);
+  grad.addColorStop(0, 'rgba(18, 12, 9, 0.78)');
+  grad.addColorStop(0.28, 'rgba(34, 20, 12, 0.62)');
+  grad.addColorStop(0.58, 'rgba(42, 24, 14, 0.26)');
+  grad.addColorStop(0.84, 'rgba(20, 12, 8, 0.06)');
   grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 256, 256);
 
-  // Subtle glowing ember cracks radiating outward
-  ctx.strokeStyle = 'rgba(234, 88, 12, 0.55)';
-  ctx.lineWidth = 2.2;
-  for (let i = 0; i < 9; i++) {
-    const angle = (i / 9) * Math.PI * 2 + 0.2;
-    ctx.beginPath();
-    ctx.moveTo(128 + Math.cos(angle) * 10, 128 + Math.sin(angle) * 10);
-    const midR = 46 + (i % 3) * 14;
-    ctx.lineTo(
-      128 + Math.cos(angle + 0.14) * midR,
-      128 + Math.sin(angle + 0.14) * midR
-    );
-    ctx.lineTo(
-      128 + Math.cos(angle - 0.08) * (midR + 34),
-      128 + Math.sin(angle - 0.08) * (midR + 34)
-    );
-    ctx.stroke();
-  }
+  // Subtle warm ember core glow inside the charred soot
+  const ember = ctx.createRadialGradient(128, 128, 2, 128, 128, 48);
+  ember.addColorStop(0, 'rgba(251, 146, 60, 0.24)');
+  ember.addColorStop(0.55, 'rgba(234, 88, 12, 0.12)');
+  ember.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = ember;
+  ctx.fillRect(0, 0, 256, 256);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -87,19 +106,23 @@ export class DebrisManager {
   private activeDebris: ActiveDebris[] = [];
   private particles: ParticlePiece[] = [];
   private rings: ExpandingRing[] = [];
+  private bursts: ExplosionBurst[] = [];
   private scorchDecals: THREE.Mesh[] = [];
   private flashSlots: FlashLightSlot[] = [];
 
   private shakeTrauma = 0;
 
-  // Shared Geometries & Materials (zero per-impact GPU allocations)
+  // Shared Geometries & Materials
+  private explosionCoreGeo = new THREE.SphereGeometry(0.36, 16, 12);
+  private explosionShellGeo = new THREE.IcosahedronGeometry(0.54, 2);
+  private flamePlumeGeo = new THREE.IcosahedronGeometry(0.26, 1);
   private sparkGeo = new THREE.OctahedronGeometry(0.11, 0);
   private splinterGeo = new THREE.BoxGeometry(0.08, 0.06, 0.42);
   private chunkGeo = new THREE.DodecahedronGeometry(0.14, 0);
   private tileShardGeo = new THREE.BoxGeometry(0.24, 0.04, 0.28);
   private smokeGeo = new THREE.DodecahedronGeometry(0.32, 1);
   private ringGeo = new THREE.RingGeometry(0.28, 0.52, 24);
-  private scorchGeo = new THREE.PlaneGeometry(2.1, 2.1);
+  private scorchGeo = new THREE.PlaneGeometry(1.35, 1.35);
 
   private scorchTex = createScorchTexture();
   private scorchMat: THREE.MeshBasicMaterial;
@@ -143,22 +166,22 @@ export class DebrisManager {
     this.stoneChunkMat = new THREE.MeshStandardMaterial({ color: 0x6b6f75, roughness: 0.9 });
     this.tileShardMat = new THREE.MeshStandardMaterial({ color: 0x993322, roughness: 0.8 });
     this.smokeMat = new THREE.MeshBasicMaterial({
-      color: 0x26211e,
+      color: 0x8a796c,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.34,
       depthWrite: false,
     });
     this.dustRingMat = new THREE.MeshBasicMaterial({
       color: 0xd6b896,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.48,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
     this.fireRingMat = new THREE.MeshBasicMaterial({
-      color: 0xf97316,
+      color: 0xff7b29,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.9,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
@@ -169,7 +192,7 @@ export class DebrisManager {
       const light = new THREE.PointLight(0xff8c2b, 0, 14, 1.7);
       light.visible = false;
       this.fxGroup.add(light);
-      this.flashSlots.push({ light, age: 0, maxAge: 0.28 });
+      this.flashSlots.push({ light, age: 0, maxAge: 0.28, peakIntensity: 9.5 });
     }
 
     this.scene.add(this.debrisGroup, this.fxGroup, this.scorchGroup);
@@ -274,54 +297,63 @@ export class DebrisManager {
     point: THREE.Vector3,
     normal: THREE.Vector3,
     material: SurfaceMaterial,
-    powerScale = 1
+    powerScale = 1,
+    allowScorch = true
   ): void {
     // 1. Impact Flash Light
-    this.triggerFlash(point, material === 'metal' ? 0xfef08a : 0xff7b29, 9.5 * powerScale);
+    this.triggerFlash(point, normal, material === 'metal' ? 0xfef08a : 0xff7b29, 10.5 * powerScale);
 
-    // 2. Scorch Mark Decal aligned to surface normal
-    if (material !== 'foliage') {
-      this.spawnScorchDecal(point, normal, 0.9 + powerScale * 0.45);
+    // 2. Fiery White-Gold & Orange Explosion Core + Additive Flame Plumes
+    this.spawnExplosionBurst(point, normal, powerScale);
+
+    // 3. Scorch Mark Decal aligned to surface normal (broad surfaces only)
+    if (allowScorch && material !== 'foliage') {
+      this.spawnScorchDecal(point, normal, 0.78 + powerScale * 0.28);
     }
 
-    // 3. Expanding Blast & Dust Rings
-    this.spawnRing(point, normal, this.fireRingMat, 0.3, 2.4 * powerScale);
+    // 4. Expanding Blast & Dust Rings (per-ring material opacity fade)
+    this.spawnRing(point, normal, this.fireRingMat, 0.32, 2.3 * powerScale);
     if (material === 'stone' || material === 'ground' || material === 'wood') {
-      this.spawnRing(point, normal, this.dustRingMat, 0.42, 3.2 * powerScale);
+      this.spawnRing(point, normal, this.dustRingMat, 0.42, 2.9 * powerScale);
     }
 
-    // 4. Fire Sparks (always present)
+    // 5. Fire Sparks (always present, independent fading opacity)
     const sparkCount = Math.round(12 * powerScale);
+    const baseSparkMat = material === 'metal' ? this.metalSparkMat : this.sparkMat;
     for (let i = 0; i < sparkCount; i++) {
       this.spawnParticle(
         point,
         normal,
         this.sparkGeo,
-        material === 'metal' ? this.metalSparkMat : this.sparkMat,
+        baseSparkMat,
         4.2 + Math.random() * 6.5,
-        0.45 + Math.random() * 0.25,
+        0.42 + Math.random() * 0.24,
         8.5,
         0.65 + Math.random() * 0.75,
+        true,
         true
       );
     }
 
-    // 5. Rising Smoke Puffs
-    for (let i = 0; i < 5; i++) {
+    // 6. Warm Translucent Rising Smoke Puffs (fade in after flash, then dissolve smoothly)
+    _smokeOrigin.copy(point).addScaledVector(normal, 0.16);
+    for (let i = 0; i < 4; i++) {
       this.spawnParticle(
-        point,
+        _smokeOrigin,
         normal,
         this.smokeGeo,
         this.smokeMat,
-        1.2 + Math.random() * 2.1,
-        0.75 + Math.random() * 0.45,
-        -1.6, // buoyant drift upward
-        0.7 + Math.random() * 0.7,
-        false
+        1.0 + Math.random() * 1.6,
+        0.78 + Math.random() * 0.36,
+        -1.5, // buoyant drift upward
+        0.44 + Math.random() * 0.32,
+        false,
+        true,
+        true
       );
     }
 
-    // 6. Material-specific fragments
+    // 7. Material-specific fragments
     if (material === 'wood') {
       for (let i = 0; i < 8; i++) {
         this.spawnParticle(
@@ -375,6 +407,7 @@ export class DebrisManager {
           0.32 + Math.random() * 0.2,
           12,
           0.38,
+          true,
           true
         );
       }
@@ -391,26 +424,128 @@ export class DebrisManager {
       0.8 + Math.random() * 0.9,
       1.1 + Math.random() * 0.4,
       -1.2,
-      0.75 + Math.random() * 0.65,
-      false
+      0.65 + Math.random() * 0.55,
+      false,
+      true,
+      true
     );
   }
 
-  private triggerFlash(point: THREE.Vector3, colorHex: number, intensity: number): void {
+  private spawnExplosionBurst(
+    point: THREE.Vector3,
+    normal: THREE.Vector3,
+    powerScale: number
+  ): void {
+    const group = new THREE.Group();
+    const n = _scorchNormal.copy(normal);
+    if (n.lengthSq() < 0.0001) n.set(0, 1, 0);
+    else n.normalize();
+    group.position.copy(point).addScaledVector(n, 0.14);
+
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xfff8d6,
+      transparent: true,
+      opacity: 1.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const coreMesh = new THREE.Mesh(this.explosionCoreGeo, coreMat);
+    coreMesh.scale.setScalar(0.55 * powerScale);
+
+    const shellMat = new THREE.MeshBasicMaterial({
+      color: 0xff6b1a,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const shellMesh = new THREE.Mesh(this.explosionShellGeo, shellMat);
+    shellMesh.scale.setScalar(0.65 * powerScale);
+
+    const flameMat = new THREE.MeshBasicMaterial({
+      color: 0xff9a2e,
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    group.add(coreMesh, shellMesh);
+
+    const plumes: ExplosionPlume[] = [];
+    const plumeCount = 7;
+    for (let i = 0; i < plumeCount; i++) {
+      const mesh = new THREE.Mesh(this.flamePlumeGeo, flameMat);
+      const angle = (i / plumeCount) * Math.PI * 2 + Math.random() * 0.5;
+      const spread = 1.8 + Math.random() * 2.2;
+      const vel = new THREE.Vector3(
+        n.x * 2.2 + Math.cos(angle) * spread,
+        Math.max(0.6, n.y * 2.4 + 1.1 + Math.random() * 1.8),
+        n.z * 2.2 + Math.sin(angle) * spread
+      );
+      const baseScale = (0.7 + Math.random() * 0.5) * powerScale;
+      mesh.scale.setScalar(baseScale * 0.6);
+      mesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+      group.add(mesh);
+      plumes.push({
+        mesh,
+        vel,
+        rotSpeed: new THREE.Vector3(
+          (Math.random() - 0.5) * 8,
+          (Math.random() - 0.5) * 8,
+          (Math.random() - 0.5) * 8
+        ),
+        baseScale,
+      });
+    }
+
+    this.fxGroup.add(group);
+    this.bursts.push({
+      group,
+      coreMesh,
+      coreMat,
+      shellMesh,
+      shellMat,
+      flameMat,
+      plumes,
+      powerScale,
+      age: 0,
+      maxAge: 0.36,
+    });
+  }
+
+  private triggerFlash(
+    point: THREE.Vector3,
+    normal: THREE.Vector3,
+    colorHex: number,
+    intensity: number
+  ): void {
     let slot = this.flashSlots.find((s) => !s.light.visible);
     if (!slot) {
-      slot = this.flashSlots[0];
+      slot = this.flashSlots.reduce((oldest, cur) =>
+        cur.age / cur.maxAge > oldest.age / oldest.maxAge ? cur : oldest
+      );
     }
-    slot.light.position.copy(point).addScaledVector(new THREE.Vector3(0, 0.35, 0), 1);
+    _flashOffset.copy(normal);
+    if (_flashOffset.lengthSq() < 0.0001) {
+      _flashOffset.set(0, 1, 0);
+    } else {
+      _flashOffset.normalize();
+    }
+    slot.light.position.copy(point).addScaledVector(_flashOffset, 0.35);
+    slot.light.position.y = Math.max(0.15, slot.light.position.y);
     slot.light.color.setHex(colorHex);
     slot.light.intensity = intensity;
+    slot.peakIntensity = intensity;
     slot.light.visible = true;
     slot.age = 0;
   }
 
   private spawnScorchDecal(point: THREE.Vector3, normal: THREE.Vector3, scale: number): void {
     const decal = new THREE.Mesh(this.scorchGeo, this.scorchMat);
-    const n = normal.clone().normalize();
+    const n = _scorchNormal.copy(normal);
+    if (n.lengthSq() < 0.0001) n.set(0, 1, 0);
+    else n.normalize();
     decal.position.copy(point).addScaledVector(n, 0.025);
     decal.quaternion.setFromUnitVectors(_up, n);
     decal.rotateZ(Math.random() * Math.PI * 2);
@@ -428,16 +563,26 @@ export class DebrisManager {
   private spawnRing(
     point: THREE.Vector3,
     normal: THREE.Vector3,
-    mat: THREE.MeshBasicMaterial,
+    baseMat: THREE.MeshBasicMaterial,
     maxAge: number,
     maxScale: number
   ): void {
+    const mat = baseMat.clone();
     const ring = new THREE.Mesh(this.ringGeo, mat);
-    const n = normal.clone().normalize();
+    const n = _scorchNormal.copy(normal);
+    if (n.lengthSq() < 0.0001) n.set(0, 1, 0);
+    else n.normalize();
     ring.position.copy(point).addScaledVector(n, 0.04);
     ring.quaternion.setFromUnitVectors(_up, n);
     this.fxGroup.add(ring);
-    this.rings.push({ mesh: ring, age: 0, maxAge, maxScale });
+    this.rings.push({
+      mesh: ring,
+      mat,
+      initialOpacity: baseMat.opacity,
+      age: 0,
+      maxAge,
+      maxScale,
+    });
   }
 
   private spawnParticle(
@@ -449,13 +594,29 @@ export class DebrisManager {
     maxAge: number,
     gravity: number,
     baseScale: number,
-    shrink: boolean
+    shrink: boolean,
+    fadeOpacity = false,
+    fadeIn = false
   ): void {
     if (this.particles.length >= 180) {
       const oldest = this.particles.shift();
       oldest?.mesh.removeFromParent();
+      oldest?.mat?.dispose();
     }
-    const mesh = new THREE.Mesh(geo, mat);
+
+    let instanceMat: THREE.MeshBasicMaterial | undefined;
+    let initialOpacity = 1;
+    let appliedMat: THREE.Material = mat;
+    if (fadeOpacity && mat instanceof THREE.MeshBasicMaterial) {
+      instanceMat = mat.clone();
+      initialOpacity = mat.opacity;
+      if (fadeIn) {
+        instanceMat.opacity = 0;
+      }
+      appliedMat = instanceMat;
+    }
+
+    const mesh = new THREE.Mesh(geo, appliedMat);
     mesh.position.copy(origin);
     mesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
     mesh.scale.setScalar(baseScale);
@@ -476,7 +637,19 @@ export class DebrisManager {
     );
 
     this.fxGroup.add(mesh);
-    this.particles.push({ mesh, vel, rotVel, age: 0, maxAge, gravity, baseScale, shrink });
+    this.particles.push({
+      mesh,
+      mat: instanceMat,
+      initialOpacity,
+      fadeIn,
+      vel,
+      rotVel,
+      age: 0,
+      maxAge,
+      gravity,
+      baseScale,
+      shrink,
+    });
   }
 
   public update(delta: number): void {
@@ -503,13 +676,49 @@ export class DebrisManager {
       }
     }
 
-    // 2. Update Particles
+    // 2. Update Explosion Fireball Bursts
+    for (let i = this.bursts.length - 1; i >= 0; i--) {
+      const b = this.bursts[i];
+      b.age += delta;
+      const t = b.age / b.maxAge;
+      if (t >= 1) {
+        b.group.removeFromParent();
+        b.coreMat.dispose();
+        b.shellMat.dispose();
+        b.flameMat.dispose();
+        this.bursts.splice(i, 1);
+        continue;
+      }
+
+      const easeOut = 1 - Math.pow(1 - t, 3);
+      b.coreMesh.scale.setScalar((0.45 + easeOut * 1.45) * b.powerScale);
+      b.coreMat.opacity = Math.max(0, Math.pow(1 - t, 2.2));
+
+      b.shellMesh.scale.setScalar((0.55 + easeOut * 2.15) * b.powerScale);
+      b.shellMesh.rotation.y += delta * 4.5;
+      b.shellMesh.rotation.x += delta * 3.1;
+      b.shellMat.opacity = Math.max(0, 0.92 * Math.pow(1 - t, 1.35));
+
+      const drag = Math.max(0, 1 - 4.2 * delta);
+      const plumeScaleCurve = 0.65 + Math.sin(Math.min(1, t) * Math.PI) * 0.85;
+      b.flameMat.opacity = Math.max(0, 0.88 * Math.pow(1 - t, 1.4));
+      for (const plume of b.plumes) {
+        plume.vel.multiplyScalar(drag);
+        plume.mesh.position.addScaledVector(plume.vel, delta);
+        plume.mesh.rotation.x += plume.rotSpeed.x * delta;
+        plume.mesh.rotation.y += plume.rotSpeed.y * delta;
+        plume.mesh.scale.setScalar(Math.max(0.05, plume.baseScale * plumeScaleCurve));
+      }
+    }
+
+    // 3. Update Particles
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.age += delta;
       const t = p.age / p.maxAge;
       if (t >= 1) {
         p.mesh.removeFromParent();
+        p.mat?.dispose();
         this.particles.splice(i, 1);
         continue;
       }
@@ -526,24 +735,31 @@ export class DebrisManager {
       if (p.shrink) {
         p.mesh.scale.setScalar(Math.max(0.02, p.baseScale * (1 - t)));
       } else {
-        p.mesh.scale.setScalar(p.baseScale * (0.8 + t * 1.15));
+        p.mesh.scale.setScalar(p.baseScale * (0.75 + t * 1.15));
+      }
+      if (p.mat) {
+        const fadeInFactor = p.fadeIn ? Math.min(1, t / 0.18) : 1;
+        const fadeOutFactor = Math.pow(Math.max(0, 1 - t), 1.5);
+        p.mat.opacity = p.initialOpacity * fadeInFactor * fadeOutFactor;
       }
     }
 
-    // 3. Update Expanding Rings
+    // 4. Update Expanding Rings
     for (let i = this.rings.length - 1; i >= 0; i--) {
       const r = this.rings[i];
       r.age += delta;
       const t = r.age / r.maxAge;
       if (t >= 1) {
         r.mesh.removeFromParent();
+        r.mat.dispose();
         this.rings.splice(i, 1);
         continue;
       }
       r.mesh.scale.setScalar(1 + t * r.maxScale);
+      r.mat.opacity = r.initialOpacity * Math.pow(Math.max(0, 1 - t), 1.6);
     }
 
-    // 4. Update Impact Flash Lights
+    // 5. Update Impact Flash Lights
     for (const slot of this.flashSlots) {
       if (!slot.light.visible) continue;
       slot.age += delta;
@@ -552,7 +768,7 @@ export class DebrisManager {
         slot.light.visible = false;
         slot.light.intensity = 0;
       } else {
-        slot.light.intensity = (1 - t) * (1 - t) * 9.5;
+        slot.light.intensity = (1 - t) * (1 - t) * slot.peakIntensity;
       }
     }
   }
@@ -562,13 +778,31 @@ export class DebrisManager {
       this.physics.removeDynamicBody(d.body);
       d.mesh.removeFromParent();
     }
+    for (const p of this.particles) {
+      p.mesh.removeFromParent();
+      p.mat?.dispose();
+    }
+    for (const r of this.rings) {
+      r.mesh.removeFromParent();
+      r.mat.dispose();
+    }
+    for (const b of this.bursts) {
+      b.group.removeFromParent();
+      b.coreMat.dispose();
+      b.shellMat.dispose();
+      b.flameMat.dispose();
+    }
     this.activeDebris = [];
     this.particles = [];
     this.rings = [];
+    this.bursts = [];
     this.scorchDecals = [];
 
     this.scene.remove(this.debrisGroup, this.fxGroup, this.scorchGroup);
 
+    this.explosionCoreGeo.dispose();
+    this.explosionShellGeo.dispose();
+    this.flamePlumeGeo.dispose();
     this.sparkGeo.dispose();
     this.splinterGeo.dispose();
     this.chunkGeo.dispose();

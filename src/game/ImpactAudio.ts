@@ -201,6 +201,44 @@ export class ImpactAudioManager {
     this.playTonePing(ctx, now, 92, 32, 0.65, 'sawtooth', vol * 0.35);
   }
 
+  public playRuneDrawStart(): void {
+    if (this.muted || this.volume <= 0.01) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const vol = 0.16 * this.volume;
+    this.playTonePing(ctx, now, 420, 680, 0.14, 'sine', vol);
+  }
+
+  public playRuneCommit(): void {
+    if (this.muted || this.volume <= 0.01) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const vol = 0.22 * this.volume;
+    this.playTonePing(ctx, now, 520, 880, 0.18, 'triangle', vol);
+    this.playTonePing(ctx, now + 0.04, 780, 1180, 0.16, 'sine', vol * 0.65);
+  }
+
+  public playRuneBurst(): void {
+    if (this.muted || this.volume <= 0.01) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const vol = 0.34 * this.volume;
+    this.playTonePing(ctx, now, 180, 44, 0.34, 'sine', vol);
+    this.playTonePing(ctx, now, 940, 320, 0.28, 'triangle', vol * 0.5);
+    this.playNoiseBurst(ctx, now, 1600, 1.4, 0.26, vol * 0.7);
+  }
+
+  public playRuneReject(): void {
+    if (this.muted || this.volume <= 0.01) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    this.playTonePing(ctx, now, 280, 160, 0.16, 'triangle', 0.14 * this.volume);
+  }
+
   private playNoiseBurst(
     ctx: AudioContext,
     startTime: number,

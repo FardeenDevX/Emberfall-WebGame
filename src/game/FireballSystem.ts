@@ -54,6 +54,18 @@ const _nextPos = new THREE.Vector3();
 const _moveDir = new THREE.Vector3();
 const _hitNormal = new THREE.Vector3();
 const _normalMatrix = new THREE.Matrix3();
+const _instMatrix = new THREE.Matrix4();
+const _instWorldMatrix = new THREE.Matrix4();
+
+const BROAD_BUILDING_SECTION_RE = /^(wall_|upper_|roof_front|roof_back|gable|interior_floor|plinth)/;
+
+function isBroadScorchSurface(tag: DestructibleTag): boolean {
+  if (tag.kind === 'ground') return true;
+  if (tag.kind === 'building') {
+    return !tag.sectionKey || BROAD_BUILDING_SECTION_RE.test(tag.sectionKey);
+  }
+  return false;
+}
 
 function isEffectivelyVisible(obj: THREE.Object3D | null): boolean {
   let cur: THREE.Object3D | null = obj;
@@ -264,7 +276,9 @@ export class FireballSystem {
     this.upperBodyAimTimer = 0.45;
     this.audio.playFireballLaunch(ratio);
 
-    const slot = this.pool.find((s) => !s.active) ?? this.pool[0];
+    const slot =
+      this.pool.find((s) => !s.active) ??
+      this.pool.reduce((oldest, cur) => (cur.age > oldest.age ? cur : oldest));
     wizard.getStaffTipWorldPosition(_staffPos);
     this.computeCrosshairAimTarget(camera, world, _aimTarget);
 
@@ -372,8 +386,20 @@ export class FireballSystem {
 
         if (chosenHit) {
           if (chosenHit.face) {
-            _normalMatrix.getNormalMatrix(chosenHit.object.matrixWorld);
+            if (
+              chosenHit.object instanceof THREE.InstancedMesh &&
+              chosenHit.instanceId !== undefined
+            ) {
+              chosenHit.object.getMatrixAt(chosenHit.instanceId, _instMatrix);
+              _instWorldMatrix.multiplyMatrices(chosenHit.object.matrixWorld, _instMatrix);
+              _normalMatrix.getNormalMatrix(_instWorldMatrix);
+            } else {
+              _normalMatrix.getNormalMatrix(chosenHit.object.matrixWorld);
+            }
             _hitNormal.copy(chosenHit.face.normal).applyMatrix3(_normalMatrix).normalize();
+            if (_hitNormal.lengthSq() < 0.0001) {
+              _hitNormal.copy(_moveDir).negate();
+            }
           } else {
             _hitNormal.copy(_moveDir).negate();
           }
@@ -456,6 +482,7 @@ export class FireballSystem {
     wizard: PlayableWizardRig,
     world: VillageWorldHandles
   ): void {
+    if (!fb.active) return;
     fb.active = false;
     fb.group.visible = false;
 
@@ -465,7 +492,13 @@ export class FireballSystem {
     }
 
     // 1. Visual & Audio Impact Feedback
-    this.debris.spawnImpactFX(point, normal, surfaceMaterial, fb.power);
+    this.debris.spawnImpactFX(
+      point,
+      normal,
+      surfaceMaterial,
+      fb.power,
+      isBroadScorchSurface(tag)
+    );
     this.debris.addCameraShake(0.28 * fb.power);
     const distToPlayer = point.distanceTo(wizard.root.position);
     this.audio.playImpact(surfaceMaterial, distToPlayer);
