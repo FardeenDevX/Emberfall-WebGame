@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { DebrisManager } from './DebrisManager';
 import { GAME_CONFIG } from './GameConfig';
-import { ImpactAudioManager } from './ImpactAudio';
+import { ImpactAudioManager, SurfaceMaterial } from './ImpactAudio';
+import { PhysicsWorld } from './PhysicsWorld';
 import { buildRuneGeometry, BuiltRuneGeometry, RunePoint2D } from './RuneGeometry';
-import { VillageWorldHandles } from './VillageWorld';
+import { applyRuneGlyphBlast, DestructibleTag, RuneBlastOutcome } from './VillageBuildings';
+import { getGroundSurfaceMaterial, VillageWorldHandles } from './VillageWorld';
 
 interface BurstPerimeterParticle {
   mesh: THREE.Mesh;
@@ -22,11 +24,22 @@ interface ActiveGlyphBurst {
   haloMat: THREE.MeshBasicMaterial;
   shockMesh: THREE.Mesh;
   shockMat: THREE.MeshBasicMaterial;
+  shockMesh2: THREE.Mesh;
+  shockMat2: THREE.MeshBasicMaterial;
   particleMat: THREE.MeshBasicMaterial;
   particles: BurstPerimeterParticle[];
   light: THREE.PointLight;
   geometry: BuiltRuneGeometry;
   worldScale: number;
+  world: VillageWorldHandles;
+  anchorPos: THREE.Vector3;
+  hitPoint: THREE.Vector3;
+  normal: THREE.Vector3;
+  tangentRight: THREE.Vector3;
+  tangentUp: THREE.Vector3;
+  directHitTag?: DestructibleTag;
+  hasSurfaceTarget: boolean;
+  damageApplied: boolean;
   age: number;
   materializeSec: number;
   maxAge: number;
@@ -39,7 +52,7 @@ export interface RuneCommitResult {
   usedOutlineFallback?: boolean;
 }
 
-const MAX_RIBBON_POINTS = 240;
+const MAX_RIBBON_POINTS = 480;
 const PREVIEW_DIST = 2.8;
 
 const _centerNDC = new THREE.Vector2(0, 0);
@@ -55,6 +68,17 @@ const _normalMatrix = new THREE.Matrix3();
 const _instMatrix = new THREE.Matrix4();
 const _instWorldMatrix = new THREE.Matrix4();
 
+const BROAD_BUILDING_SECTION_RE = /^(wall_|upper_|roof_front|roof_back|gable|interior_floor|plinth)/;
+
+function isBroadScorchSurface(tag?: DestructibleTag): boolean {
+  if (!tag) return false;
+  if (tag.kind === 'ground') return true;
+  if (tag.kind === 'building') {
+    return !tag.sectionKey || BROAD_BUILDING_SECTION_RE.test(tag.sectionKey);
+  }
+  return false;
+}
+
 function isEffectivelyVisible(obj: THREE.Object3D | null): boolean {
   let cur: THREE.Object3D | null = obj;
   while (cur) {
@@ -66,9 +90,11 @@ function isEffectivelyVisible(obj: THREE.Object3D | null): boolean {
 
 export class ArcaneRuneSystem {
   private scene: THREE.Scene;
+  private physics: PhysicsWorld;
   private debris: DebrisManager;
   private audio: ImpactAudioManager;
   private aimRaycaster = new THREE.Raycaster();
+  public onBurstImpact?: (outcome: RuneBlastOutcome) => void;
 
   private drawing = false;
   private drawSource: 'keyboard' | 'webcam' | null = null;
@@ -78,6 +104,7 @@ export class ArcaneRuneSystem {
 
   private statusMessage: string | null = null;
   private statusTimer = 0;
+  private cancelFadeTimer = 0;
 
   // Camera-anchored live drawing preview
   private previewGroup = new THREE.Group();
@@ -99,10 +126,12 @@ export class ArcaneRuneSystem {
 
   constructor(
     scene: THREE.Scene,
+    physics: PhysicsWorld,
     debris: DebrisManager,
     audio: ImpactAudioManager
   ) {
     this.scene = scene;
+    this.physics = physics;
     this.debris = debris;
     this.audio = audio;
     this.aimRaycaster.far = GAME_CONFIG.spells.arcaneRune.maxRange;
@@ -204,6 +233,10 @@ export class ArcaneRuneSystem {
     return this.statusMessage;
   }
 
+  public get activeBurstCount(): number {
+    return this.activeBursts.length;
+  }
+
   public getCooldownRemainingRatio(): number {
     const elapsed = performance.now() - this.lastCommitMs;
     const cd = GAME_CONFIG.spells.arcaneRune.cooldownMs;
@@ -234,8 +267,12 @@ export class ArcaneRuneSystem {
 
     this.drawing = true;
     this.drawSource = source;
+    this.cancelFadeTimer = 0;
     this.tipNorm.set(x, y);
     this.rawPoints = [{ x, y }];
+    this.trailCoreMat.opacity = 0.95;
+    this.trailHaloMat.opacity = 0.36;
+    this.previewTipGroup.visible = true;
     this.previewGroup.visible = true;
     this.statusMessage = null;
     this.statusTimer = 0;
@@ -256,14 +293,34 @@ export class ArcaneRuneSystem {
     }
   }
 
-  public cancelDrawing(): void {
-    if (!this.drawing) return;
+  public cancelDrawing(immediate = false, feedbackMsg?: string): void {
+    if (!this.drawing) {
+      if (immediate) {
+        this.cancelFadeTimer = 0;
+        this.previewGroup.visible = false;
+        this.trailCoreGeo.setDrawRange(0, 0);
+        this.trailHaloGeo.setDrawRange(0, 0);
+      }
+      return;
+    }
+    const hadTrail = this.rawPoints.length >= 2;
     this.drawing = false;
     this.drawSource = null;
     this.rawPoints = [];
-    this.previewGroup.visible = false;
-    this.trailCoreGeo.setDrawRange(0, 0);
-    this.trailHaloGeo.setDrawRange(0, 0);
+    this.previewTipGroup.visible = false;
+
+    if (feedbackMsg) {
+      this.setFeedback(feedbackMsg, 1.8);
+    }
+
+    if (immediate || !hadTrail) {
+      this.cancelFadeTimer = 0;
+      this.previewGroup.visible = false;
+      this.trailCoreGeo.setDrawRange(0, 0);
+      this.trailHaloGeo.setDrawRange(0, 0);
+    } else {
+      this.cancelFadeTimer = 0.16;
+    }
   }
 
   private setFeedback(msg: string, durationSec = 2.2): void {
@@ -288,6 +345,8 @@ export class ArcaneRuneSystem {
     this.drawing = false;
     this.drawSource = null;
     this.rawPoints = [];
+    this.cancelFadeTimer = 0;
+    this.previewTipGroup.visible = true;
     this.previewGroup.visible = false;
     this.trailCoreGeo.setDrawRange(0, 0);
     this.trailHaloGeo.setDrawRange(0, 0);
@@ -316,10 +375,7 @@ export class ArcaneRuneSystem {
     this.lastCommitMs = performance.now();
     this.spawnWorldGlyph(camera, world, built.geometry);
     this.audio.playRuneCommit();
-    this.statusMessage = built.geometry.usedOutlineFallback
-      ? 'Arcane Rune unleashed (outline mode)'
-      : null;
-    this.statusTimer = built.geometry.usedOutlineFallback ? 1.5 : 0;
+    this.setFeedback('RUNE RELEASED.', 1.6);
 
     return {
       committed: true,
@@ -442,7 +498,7 @@ export class ArcaneRuneSystem {
     haloMesh.scale.set(1.03, 1.03, 1.35);
     glyphPivot.add(haloMesh);
 
-    // Expanding silhouette shockwave (hidden until burst phase)
+    // Two expanding silhouette shockwaves (hidden until burst phase)
     const shockMat = new THREE.MeshBasicMaterial({
       color: 0xfbbf24,
       transparent: true,
@@ -454,6 +510,18 @@ export class ArcaneRuneSystem {
     shockMesh.visible = false;
     shockMesh.scale.setScalar(worldScale);
     group.add(shockMesh);
+
+    const shockMat2 = new THREE.MeshBasicMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const shockMesh2 = new THREE.Mesh(geometry.outlineGeometry, shockMat2);
+    shockMesh2.visible = false;
+    shockMesh2.scale.setScalar(worldScale);
+    group.add(shockMesh2);
 
     // Perimeter embers positioned along exact drawn contour with outward edge normals
     const particleMat = new THREE.MeshBasicMaterial({
@@ -482,9 +550,17 @@ export class ArcaneRuneSystem {
       particles.push({ mesh, vel, baseScale });
     }
 
-    const light = new THREE.PointLight(0x38bdf8, 6.5, 15, 1.6);
-    light.position.set(0, 0, 0.35);
+    const light = new THREE.PointLight(0x38bdf8, 8.5, 18, 1.5);
+    light.position.set(0, 0, 0.45);
     group.add(light);
+
+    const directHitTag = chosenHit
+      ? ((chosenHit.object.userData.destructible as DestructibleTag | undefined) ?? {
+          kind: 'ground',
+          surfaceMaterial: 'ground',
+        })
+      : undefined;
+    const hitPoint = chosenHit ? chosenHit.point.clone() : _anchorPos.clone();
 
     this.scene.add(group);
     this.activeBursts.push({
@@ -498,16 +574,88 @@ export class ArcaneRuneSystem {
       haloMat,
       shockMesh,
       shockMat,
+      shockMesh2,
+      shockMat2,
       particleMat,
       particles,
       light,
       geometry,
       worldScale,
+      world,
+      anchorPos: _anchorPos.clone(),
+      hitPoint,
+      normal: _hitNormal.clone(),
+      tangentRight: _tangentRight.clone(),
+      tangentUp: _tangentUp.clone(),
+      directHitTag,
+      hasSurfaceTarget: Boolean(chosenHit),
+      damageApplied: false,
       age: 0,
-      materializeSec: 0.22,
-      maxAge: 0.96,
+      materializeSec: 0.28,
+      maxAge: 1.18,
       burstTriggered: false,
     });
+  }
+
+  private applyBurstWorldImpact(b: ActiveGlyphBurst, camera: THREE.PerspectiveCamera): void {
+    if (b.damageApplied) return;
+    b.damageApplied = true;
+
+    const outcome = applyRuneGlyphBlast(
+      {
+        anchorPos: b.anchorPos,
+        hitPoint: b.hitPoint,
+        normal: b.normal,
+        tangentRight: b.tangentRight,
+        tangentUp: b.tangentUp,
+        worldScale: b.worldScale,
+        points2D: b.geometry.points2D,
+        usedOutlineFallback: b.geometry.usedOutlineFallback,
+        directHitTag: b.directHitTag,
+      },
+      b.world.buildings,
+      this.physics,
+      this.debris
+    );
+
+    if (b.hasSurfaceTarget || outcome.hitAny) {
+      let fxMaterial: SurfaceMaterial = outcome.primaryMaterial;
+      const fxPoint = outcome.hitAny ? outcome.impactPoint : b.hitPoint;
+      let allowScorch = true;
+
+      if (!outcome.hitAny && b.directHitTag) {
+        fxMaterial =
+          b.directHitTag.kind === 'ground'
+            ? getGroundSurfaceMaterial(b.hitPoint.x, b.hitPoint.z)
+            : b.directHitTag.surfaceMaterial;
+        allowScorch = isBroadScorchSurface(b.directHitTag);
+      } else if (outcome.hitAny && b.directHitTag) {
+        allowScorch =
+          b.directHitTag.kind === 'building' ||
+          b.directHitTag.kind === 'floorboard' ||
+          b.directHitTag.kind === 'ground';
+      }
+
+      const powerScale = THREE.MathUtils.clamp(
+        outcome.damageApplied / Math.max(1, GAME_CONFIG.spells.arcaneRune.baseDamage),
+        0.85,
+        1.35
+      );
+      this.debris.spawnImpactFX(fxPoint, b.normal, fxMaterial, powerScale, allowScorch);
+      const dist = Math.max(2.5, fxPoint.distanceTo(camera.position) - 4.0);
+      this.audio.playImpact(fxMaterial, dist);
+    }
+
+    const collapsedAny = outcome.buildingsHit.some((h) => h.collapsedNow);
+    const stageChangedAny = outcome.buildingsHit.some((h) => h.stageChanged);
+    if (collapsedAny) {
+      this.audio.playBuildingCollapse();
+      this.debris.addCameraShake(0.58);
+    } else if (stageChangedAny || outcome.floorboardsBroken.length > 0) {
+      this.debris.addCameraShake(0.32);
+    }
+
+    this.onBurstImpact?.(outcome);
   }
 
   private updatePreviewTrails(camera: THREE.PerspectiveCamera, elapsed: number): void {
@@ -600,11 +748,55 @@ export class ArcaneRuneSystem {
       }
     }
 
-    this.updatePreviewTrails(camera, elapsed);
+    if (this.drawing) {
+      this.updatePreviewTrails(camera, elapsed);
+    } else if (this.cancelFadeTimer > 0) {
+      this.cancelFadeTimer = Math.max(0, this.cancelFadeTimer - delta);
+      const t = this.cancelFadeTimer / 0.16;
+      camera.getWorldDirection(_camForward);
+      this.previewGroup.position.copy(camera.position).addScaledVector(_camForward, PREVIEW_DIST);
+      this.previewGroup.quaternion.copy(camera.quaternion);
+      this.trailCoreMat.opacity = 0.95 * t;
+      this.trailHaloMat.opacity = 0.36 * t;
+      if (this.cancelFadeTimer <= 0) {
+        this.previewGroup.visible = false;
+        this.trailCoreGeo.setDrawRange(0, 0);
+        this.trailHaloGeo.setDrawRange(0, 0);
+        this.trailCoreMat.opacity = 0.95;
+        this.trailHaloMat.opacity = 0.36;
+      }
+    }
 
     for (let i = this.activeBursts.length - 1; i >= 0; i--) {
       const b = this.activeBursts[i];
       b.age += delta;
+
+      if (b.age < b.materializeSec) {
+        // Phase 1: Materialize and pulse glowing 3D glyph cleanly at world target
+        const t = b.age / b.materializeSec;
+        const easeOut = 1 - Math.pow(1 - t, 3);
+        const s = THREE.MathUtils.lerp(0.32, 1.12, easeOut) * b.worldScale;
+        b.glyphPivot.scale.setScalar(s);
+        if (b.fillMat) b.fillMat.opacity = 0.28 + t * 0.34;
+        b.outlineMat.opacity = 0.78 + t * 0.22;
+        b.haloMat.opacity = 0.52 + t * 0.34;
+        b.light.intensity = 6.0 + t * 7.5;
+        continue;
+      }
+
+      // Trigger detonation & physical world destruction once on transition to Phase 2
+      if (!b.burstTriggered) {
+        b.burstTriggered = true;
+        this.debris.addCameraShake(0.42);
+        this.audio.playRuneBurst();
+        b.shockMesh.visible = true;
+        b.shockMesh2.visible = true;
+        b.particleMat.color.setHex(0xfef08a);
+        for (const p of b.particles) {
+          p.mesh.visible = true;
+        }
+        this.applyBurstWorldImpact(b, camera);
+      }
 
       if (b.age >= b.maxAge) {
         this.disposeBurst(b);
@@ -612,59 +804,38 @@ export class ArcaneRuneSystem {
         continue;
       }
 
-      if (b.age < b.materializeSec) {
-        // Phase 1: Materialize and pulse glowing 3D glyph
-        const t = b.age / b.materializeSec;
-        const easeOut = 1 - Math.pow(1 - t, 3);
-        const s = THREE.MathUtils.lerp(0.35, 1.05, easeOut) * b.worldScale;
-        b.glyphPivot.scale.setScalar(s);
-        if (b.fillMat) b.fillMat.opacity = 0.25 + t * 0.25;
-        b.outlineMat.opacity = 0.7 + t * 0.3;
-        b.haloMat.opacity = 0.45 + t * 0.25;
-        b.light.intensity = 4.5 + t * 5.0;
-        continue;
-      }
-
-      // Trigger detonation once on transition to Phase 2
-      if (!b.burstTriggered) {
-        b.burstTriggered = true;
-        this.debris.addCameraShake(0.36);
-        this.audio.playRuneBurst();
-        b.shockMesh.visible = true;
-        b.particleMat.color.setHex(0xfef08a);
-        for (const p of b.particles) {
-          p.mesh.visible = true;
-        }
-      }
-
       // Phase 2: Silhouette-preserving expansion + perimeter-normal ember burst
       const burstDuration = b.maxAge - b.materializeSec;
       const tBurst = (b.age - b.materializeSec) / burstDuration;
       const easeBurst = 1 - Math.pow(1 - tBurst, 2.4);
 
-      const glyphExpand = (1.05 + easeBurst * 1.45) * b.worldScale;
-      b.glyphPivot.scale.set(glyphExpand, glyphExpand, (1.0 - tBurst * 0.4) * b.worldScale);
+      const glyphExpand = (1.12 + easeBurst * 1.55) * b.worldScale;
+      b.glyphPivot.scale.set(glyphExpand, glyphExpand, (1.05 - tBurst * 0.42) * b.worldScale);
       if (b.fillMat) {
-        b.fillMat.opacity = Math.max(0, 0.48 * Math.pow(1 - tBurst, 2.1));
+        b.fillMat.opacity = Math.max(0, 0.56 * Math.pow(1 - tBurst, 2.0));
       }
-      b.outlineMat.opacity = Math.max(0, 0.98 * Math.pow(1 - tBurst, 1.45));
-      b.haloMat.opacity = Math.max(0, 0.65 * Math.pow(1 - tBurst, 1.3));
+      b.outlineMat.opacity = Math.max(0, 0.99 * Math.pow(1 - tBurst, 1.38));
+      b.haloMat.opacity = Math.max(0, 0.78 * Math.pow(1 - tBurst, 1.25));
 
-      const shockScale = (1.02 + easeBurst * 2.1) * b.worldScale;
+      const shockScale = (1.06 + easeBurst * 2.25) * b.worldScale;
       b.shockMesh.scale.set(shockScale, shockScale, b.worldScale);
-      b.shockMat.opacity = Math.max(0, 0.85 * Math.pow(1 - tBurst, 1.65));
+      b.shockMat.opacity = Math.max(0, 0.92 * Math.pow(1 - tBurst, 1.55));
 
-      const drag = Math.max(0, 1 - 2.3 * delta);
-      b.particleMat.opacity = Math.max(0, 0.96 * Math.pow(1 - tBurst, 1.3));
+      const shockScale2 = (1.12 + easeBurst * 3.05) * b.worldScale;
+      b.shockMesh2.scale.set(shockScale2, shockScale2, b.worldScale * 0.9);
+      b.shockMat2.opacity = Math.max(0, 0.8 * Math.pow(1 - tBurst, 1.75));
+
+      const drag = Math.max(0, 1 - 2.2 * delta);
+      b.particleMat.opacity = Math.max(0, 0.98 * Math.pow(1 - tBurst, 1.25));
       for (const p of b.particles) {
         p.vel.multiplyScalar(drag);
         p.mesh.position.addScaledVector(p.vel, delta);
         p.mesh.rotation.x += delta * 6.0;
         p.mesh.rotation.y += delta * 5.0;
-        p.mesh.scale.setScalar(Math.max(0.05, p.baseScale * (1 - tBurst * 0.78)));
+        p.mesh.scale.setScalar(Math.max(0.06, p.baseScale * (1 - tBurst * 0.72)));
       }
 
-      b.light.intensity = Math.max(0, 11.5 * Math.pow(1 - tBurst, 1.7));
+      b.light.intensity = Math.max(0, 14.0 * Math.pow(1 - tBurst, 1.6));
     }
   }
 
@@ -676,11 +847,12 @@ export class ArcaneRuneSystem {
     b.outlineMat.dispose();
     b.haloMat.dispose();
     b.shockMat.dispose();
+    b.shockMat2.dispose();
     b.particleMat.dispose();
   }
 
   public dispose(): void {
-    this.cancelDrawing();
+    this.cancelDrawing(true);
     for (const b of this.activeBursts) {
       this.disposeBurst(b);
     }

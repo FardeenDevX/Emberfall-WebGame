@@ -97,8 +97,29 @@ function segmentsIntersect(
   return false;
 }
 
-function countPolygonSelfIntersections(pts: THREE.Vector2[]): Array<[number, number]> {
-  const hits: Array<[number, number]> = [];
+function getIntersectionPoint(
+  a1: THREE.Vector2,
+  a2: THREE.Vector2,
+  b1: THREE.Vector2,
+  b2: THREE.Vector2
+): THREE.Vector2 | null {
+  const denom = (a1.x - a2.x) * (b1.y - b2.y) - (a1.y - a2.y) * (b1.x - b2.x);
+  if (Math.abs(denom) < 1e-8) return null;
+  const t = ((a1.x - b1.x) * (b1.y - b2.y) - (a1.y - b1.y) * (b1.x - b2.x)) / denom;
+  return new THREE.Vector2(
+    a1.x + THREE.MathUtils.clamp(t, 0, 1) * (a2.x - a1.x),
+    a1.y + THREE.MathUtils.clamp(t, 0, 1) * (a2.y - a1.y)
+  );
+}
+
+interface PolygonIntersection {
+  i: number;
+  j: number;
+  point: THREE.Vector2;
+}
+
+function findPolygonSelfIntersections(pts: THREE.Vector2[]): PolygonIntersection[] {
+  const hits: PolygonIntersection[] = [];
   const n = pts.length;
   for (let i = 0; i < n; i++) {
     const iNext = (i + 1) % n;
@@ -107,11 +128,53 @@ function countPolygonSelfIntersections(pts: THREE.Vector2[]): Array<[number, num
       if (i === 0 && j === n - 1) continue;
       const jNext = (j + 1) % n;
       if (segmentsIntersect(pts[i], pts[iNext], pts[j], pts[jNext])) {
-        hits.push([i, j]);
+        const pt =
+          getIntersectionPoint(pts[i], pts[iNext], pts[j], pts[jNext]) ??
+          pts[i].clone().lerp(pts[j], 0.5);
+        hits.push({ i, j, point: pt });
       }
     }
   }
   return hits;
+}
+
+function isIntentionalGeometricStar(
+  intersections: PolygonIntersection[],
+  totalLength: number,
+  rawDiag: number,
+  absArea: number,
+  bboxArea: number
+): boolean {
+  // Pentagrams (5 crossings) and hexagrams (6 crossings) typically produce 3..7 interior crossings.
+  // Reject 1-2 crossings (figure-8 / accidental tail overlap) and >7 crossings (scribbles).
+  if (intersections.length < 3 || intersections.length > 7) {
+    return false;
+  }
+
+  // Intentional stars wind consistently around the center, yielding substantial signed area
+  // (unlike figure-8s whose opposing lobes cancel out).
+  if (absArea < bboxArea * 0.14) {
+    return false;
+  }
+
+  // Star strokes travel significantly farther than a simple loop of the same bounding diagonal.
+  if (totalLength < rawDiag * 2.15) {
+    return false;
+  }
+
+  // Ensure crossings are distributed around the interior core rather than a single corner knot.
+  let minIx = Infinity;
+  let maxIx = -Infinity;
+  let minIy = Infinity;
+  let maxIy = -Infinity;
+  for (const hit of intersections) {
+    if (hit.point.x < minIx) minIx = hit.point.x;
+    if (hit.point.x > maxIx) maxIx = hit.point.x;
+    if (hit.point.y < minIy) minIy = hit.point.y;
+    if (hit.point.y > maxIy) maxIy = hit.point.y;
+  }
+  const crossDiag = Math.hypot(maxIx - minIx, maxIy - minIy);
+  return crossDiag >= rawDiag * 0.11;
 }
 
 function resampleClosedPolyline(pts: THREE.Vector2[], targetCount: number): THREE.Vector2[] {
@@ -227,8 +290,8 @@ function isGeometryValid(geo: THREE.BufferGeometry): boolean {
 function trimClosureOverlap(metric: THREE.Vector2[]): THREE.Vector2[] {
   const n = metric.length;
   if (n < 16) return metric;
-  const headLimit = Math.max(2, Math.floor(n * 0.18));
-  const tailStart = Math.min(n - 3, Math.floor(n * 0.82));
+  const headLimit = Math.max(2, Math.floor(n * 0.12));
+  const tailStart = Math.min(n - 3, Math.floor(n * 0.88));
 
   for (let i = 0; i < headLimit; i++) {
     const a1 = metric[i];
@@ -238,16 +301,10 @@ function trimClosureOverlap(metric: THREE.Vector2[]): THREE.Vector2[] {
       const b1 = metric[j];
       const b2 = metric[j + 1];
       if (!segmentsIntersect(a1, a2, b1, b2)) continue;
-      // Compute exact crossing point so the simple loop closes cleanly at the seam
-      const denom = (a1.x - a2.x) * (b1.y - b2.y) - (a1.y - a2.y) * (b1.x - b2.x);
-      if (Math.abs(denom) < 1e-8) {
+      const cross = getIntersectionPoint(a1, a2, b1, b2);
+      if (!cross) {
         return metric.slice(i + 1, j + 1);
       }
-      const t = ((a1.x - b1.x) * (b1.y - b2.y) - (a1.y - b1.y) * (b1.x - b2.x)) / denom;
-      const cross = new THREE.Vector2(
-        a1.x + THREE.MathUtils.clamp(t, 0, 1) * (a2.x - a1.x),
-        a1.y + THREE.MathUtils.clamp(t, 0, 1) * (a2.y - a1.y)
-      );
       return [cross, ...metric.slice(i + 1, j + 1)];
     }
   }
@@ -283,7 +340,7 @@ export function buildRuneGeometry(
     return {
       ok: false,
       reason: 'too_few_points',
-      message: 'Draw a larger continuous rune before releasing',
+      message: 'Not enough drawing points.',
     };
   }
 
@@ -311,7 +368,7 @@ export function buildRuneGeometry(
     return {
       ok: false,
       reason: 'too_small',
-      message: 'Rune is too small — draw a wider shape',
+      message: 'Draw a larger rune.',
     };
   }
 
@@ -321,7 +378,7 @@ export function buildRuneGeometry(
     return {
       ok: false,
       reason: 'not_closed',
-      message: 'Close the rune loop before releasing',
+      message: 'Close the shape loop.',
     };
   }
 
@@ -338,7 +395,7 @@ export function buildRuneGeometry(
   }
 
   // 4. Resample uniformly, apply gentle closed-loop smoothing, and simplify micro-jitter
-  const targetSamples = THREE.MathUtils.clamp(Math.round((totalLength + closureGap) * 48), 36, 68);
+  const targetSamples = THREE.MathUtils.clamp(Math.round((totalLength + closureGap) * 48), 36, 96);
   const resampled = resampleClosedPolyline(closedMetric, targetSamples);
   const smoothed = smoothClosedLoop(resampled, 2);
   const simplified = simplifyClosedLoop(smoothed, Math.max(0.0035, rawDiag * 0.011));
@@ -359,28 +416,33 @@ export function buildRuneGeometry(
     return {
       ok: false,
       reason: 'too_few_points',
-      message: 'Draw a clearer closed rune shape',
+      message: 'Not enough drawing points.',
     };
   }
 
-  // 5. Reject degenerate (flat/ribbon) or heavily self-intersecting shapes (no convex-hull fallback!)
+  // 5. Allow intentional geometric stars (e.g., 5-point pentagrams) with outline-only rendering,
+  // while rejecting figure-8s, accidental self-intersections, and flat/degenerate shapes.
+  const intersections = findPolygonSelfIntersections(clean);
   const signedArea = computeSignedArea(clean);
   const absArea = Math.abs(signedArea);
   const bboxArea = Math.max(1e-6, rawWidth * rawHeight);
+  const hasIntentionalStarCrossings =
+    intersections.length > 0 &&
+    isIntentionalGeometricStar(intersections, totalLength, rawDiag, absArea, bboxArea);
+
+  if (intersections.length > 0 && !hasIntentionalStarCrossings) {
+    return {
+      ok: false,
+      reason: 'self_intersecting',
+      message: 'Lines cannot cross.',
+    };
+  }
+
   if (absArea < bboxArea * 0.055) {
     return {
       ok: false,
       reason: 'degenerate_area',
-      message: 'Shape is too flat — draw an open enclosed rune',
-    };
-  }
-
-  const intersections = countPolygonSelfIntersections(clean);
-  if (intersections.length > 0) {
-    return {
-      ok: false,
-      reason: 'self_intersecting',
-      message: 'Avoid crossing the rune stroke over itself',
+      message: 'Draw a larger rune.',
     };
   }
 
@@ -413,39 +475,42 @@ export function buildRuneGeometry(
   // 7. Build closed 3D curve & TubeGeometry outline
   const curvePts3D = normalizedPts.map((p) => new THREE.Vector3(p.x, p.y, 0));
   const curve = new THREE.CatmullRomCurve3(curvePts3D, true, 'centripetal', 0.35);
-  const tubeSegments = THREE.MathUtils.clamp(normalizedPts.length * 3, 48, 160);
+  const tubeSegments = THREE.MathUtils.clamp(normalizedPts.length * 3, 48, 180);
   const outlineGeometry = new THREE.TubeGeometry(curve, tubeSegments, tubeRadius, 8, true);
 
-  // 8. Build fill geometry (ExtrudeGeometry with outline-only fallback if triangulation fails)
+  // 8. Build fill geometry for simple non-intersecting polygons; use outline-only mode for
+  // self-intersecting stars or if polygon triangulation fails.
   let fillGeometry: THREE.BufferGeometry | null = null;
-  let usedOutlineFallback = false;
-  try {
-    const shape = new THREE.Shape();
-    shape.moveTo(normalizedPts[0].x, normalizedPts[0].y);
-    for (let i = 1; i < normalizedPts.length; i++) {
-      shape.lineTo(normalizedPts[i].x, normalizedPts[i].y);
-    }
-    shape.closePath();
+  let usedOutlineFallback = hasIntentionalStarCrossings;
+  if (!hasIntentionalStarCrossings) {
+    try {
+      const shape = new THREE.Shape();
+      shape.moveTo(normalizedPts[0].x, normalizedPts[0].y);
+      for (let i = 1; i < normalizedPts.length; i++) {
+        shape.lineTo(normalizedPts[i].x, normalizedPts[i].y);
+      }
+      shape.closePath();
 
-    const extruded = new THREE.ExtrudeGeometry(shape, {
-      depth: extrudeDepth,
-      bevelEnabled: true,
-      bevelThickness: Math.min(0.015, extrudeDepth * 0.3),
-      bevelSize: 0.012,
-      bevelSegments: 1,
-      curveSegments: 12,
-    });
-    extruded.translate(0, 0, -extrudeDepth * 0.5);
-    extruded.computeVertexNormals();
+      const extruded = new THREE.ExtrudeGeometry(shape, {
+        depth: extrudeDepth,
+        bevelEnabled: true,
+        bevelThickness: Math.min(0.015, extrudeDepth * 0.3),
+        bevelSize: 0.012,
+        bevelSegments: 1,
+        curveSegments: 12,
+      });
+      extruded.translate(0, 0, -extrudeDepth * 0.5);
+      extruded.computeVertexNormals();
 
-    if (isGeometryValid(extruded)) {
-      fillGeometry = extruded;
-    } else {
-      extruded.dispose();
+      if (isGeometryValid(extruded)) {
+        fillGeometry = extruded;
+      } else {
+        extruded.dispose();
+        usedOutlineFallback = true;
+      }
+    } catch {
       usedOutlineFallback = true;
     }
-  } catch {
-    usedOutlineFallback = true;
   }
 
   // 9. Sample uniform perimeter points & outward normals along the CCW curve
@@ -462,8 +527,16 @@ export function buildRuneGeometry(
     } else {
       tangent.normalize();
     }
-    // For CCW loop in XY plane, right-hand normal (ty, -tx) points strictly outward
+    // For CCW loop in XY plane, right-hand normal (ty, -tx) points outward
     const outwardNormal = new THREE.Vector2(tangent.y, -tangent.x);
+    if (hasIntentionalStarCrossings) {
+      // Blend with radial direction from center so interior star chords burst outward cleanly
+      const radial = new THREE.Vector2(loopSamples[i].x, loopSamples[i].y);
+      if (radial.lengthSq() > 1e-6) {
+        radial.normalize();
+        outwardNormal.lerp(radial, 0.45).normalize();
+      }
+    }
     perimeterSamples.push({
       pos: new THREE.Vector2(loopSamples[i].x, loopSamples[i].y),
       outwardNormal,

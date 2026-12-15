@@ -67,6 +67,11 @@ const _up = new THREE.Vector3(0, 0, 1);
 const _flashOffset = new THREE.Vector3();
 const _scorchNormal = new THREE.Vector3();
 const _smokeOrigin = new THREE.Vector3();
+const _normalPush = new THREE.Vector3();
+const _debrisBox = new THREE.Box3();
+const _boxCenter = new THREE.Vector3();
+const _invQuat = new THREE.Quaternion();
+const _localOffset = new THREE.Vector3();
 
 function createScorchTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -225,18 +230,40 @@ export class DebrisManager {
     halfExtents: THREE.Vector3,
     impactOrigin: THREE.Vector3,
     upwardBoost = 4.6,
-    material: SurfaceMaterial = 'wood'
+    material: SurfaceMaterial = 'wood',
+    normalImpulseDir?: THREE.Vector3
   ): boolean {
-    mesh.updateWorldMatrix(true, false);
+    mesh.updateWorldMatrix(true, true);
     mesh.getWorldPosition(_worldPos);
     mesh.getWorldQuaternion(_worldQuat);
+    _debrisBox.setFromObject(mesh);
+    if (!_debrisBox.isEmpty()) {
+      _debrisBox.getCenter(_boxCenter);
+    } else {
+      _boxCenter.copy(_worldPos);
+    }
 
     // Detach from static building hierarchy into world debris group
     mesh.removeFromParent();
-    mesh.position.copy(_worldPos);
-    mesh.quaternion.copy(_worldQuat);
     mesh.visible = true;
-    this.debrisGroup.add(mesh);
+
+    let trackedObj: THREE.Object3D = mesh;
+    if (_boxCenter.distanceToSquared(_worldPos) > 0.04) {
+      const pivot = new THREE.Group();
+      pivot.position.copy(_boxCenter);
+      pivot.quaternion.copy(_worldQuat);
+      _invQuat.copy(_worldQuat).invert();
+      _localOffset.copy(_worldPos).sub(_boxCenter).applyQuaternion(_invQuat);
+      mesh.position.copy(_localOffset);
+      mesh.quaternion.identity();
+      pivot.add(mesh);
+      this.debrisGroup.add(pivot);
+      trackedObj = pivot;
+    } else {
+      mesh.position.copy(_worldPos);
+      mesh.quaternion.copy(_worldQuat);
+      this.debrisGroup.add(mesh);
+    }
 
     // Enforce strict maxActiveDebris cap (default 32)
     while (this.activeDebris.length >= GAME_CONFIG.destruction.maxActiveDebris) {
@@ -247,7 +274,7 @@ export class DebrisManager {
       }
     }
 
-    _dir.subVectors(_worldPos, impactOrigin);
+    _dir.subVectors(_boxCenter, impactOrigin);
     if (_dir.lengthSq() < 0.001) {
       _dir.set((Math.random() - 0.5) * 2, 0.5, (Math.random() - 0.5) * 2);
     }
@@ -260,10 +287,22 @@ export class DebrisManager {
     const radialSpeed = 3.2 + Math.random() * 3.4;
     const upSpeed = Math.min(5.2, upwardBoost * 0.72 + Math.random() * 1.4);
 
+    let normX = 0;
+    let normY = 0;
+    let normZ = 0;
+    if (normalImpulseDir && normalImpulseDir.lengthSq() > 0.0001) {
+      _normalPush.copy(normalImpulseDir).normalize();
+      const normalSpeed =
+        GAME_CONFIG.spells.arcaneRune.explosionNormalSpeed * (0.8 + Math.random() * 0.4);
+      normX = _normalPush.x * normalSpeed;
+      normY = Math.max(-0.4, _normalPush.y * normalSpeed * 0.65);
+      normZ = _normalPush.z * normalSpeed;
+    }
+
     const impulse = {
-      x: (_dir.x * radialSpeed + (Math.random() - 0.5) * 1.6) * mass,
-      y: upSpeed * mass,
-      z: (_dir.z * radialSpeed + (Math.random() - 0.5) * 1.6) * mass,
+      x: (_dir.x * radialSpeed + normX + (Math.random() - 0.5) * 1.6) * mass,
+      y: Math.min(5.8, upSpeed + normY) * mass,
+      z: (_dir.z * radialSpeed + normZ + (Math.random() - 0.5) * 1.6) * mass,
     };
     const spinScale = Math.min(3.5, Math.max(0.12, mass * 0.65));
     const torqueImpulse = {
@@ -276,7 +315,7 @@ export class DebrisManager {
     const restitution = material === 'wood' ? 0.24 : material === 'roof_tile' ? 0.2 : 0.14;
 
     const body = this.physics.createDynamicBoxBody(
-      { x: _worldPos.x, y: _worldPos.y, z: _worldPos.z },
+      { x: _boxCenter.x, y: _boxCenter.y, z: _boxCenter.z },
       { x: _worldQuat.x, y: _worldQuat.y, z: _worldQuat.z, w: _worldQuat.w },
       { x: halfExtents.x, y: halfExtents.y, z: halfExtents.z },
       impulse,
@@ -285,7 +324,7 @@ export class DebrisManager {
     );
 
     this.activeDebris.push({
-      mesh,
+      mesh: trackedObj,
       body,
       age: 0,
       maxAge: GAME_CONFIG.destruction.debrisLifetimeSec + Math.random() * 3,

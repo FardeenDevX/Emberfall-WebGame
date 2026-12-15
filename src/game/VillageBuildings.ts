@@ -70,6 +70,23 @@ export interface HouseBlueprint {
 const _tmpPos = new THREE.Vector3();
 const _tmpQuat = new THREE.Quaternion();
 const _smokePos = new THREE.Vector3();
+const _sectionBox = new THREE.Box3();
+const _closestBoxPt = new THREE.Vector3();
+const _deltaVec = new THREE.Vector3();
+
+function computeWorldBox(obj: THREE.Object3D, outBox: THREE.Box3): THREE.Box3 {
+  obj.updateWorldMatrix(true, true);
+  return outBox.setFromObject(obj);
+}
+
+function getBoxDistanceToPoint(obj: THREE.Object3D, point: THREE.Vector3): number {
+  computeWorldBox(obj, _sectionBox);
+  if (_sectionBox.isEmpty()) {
+    obj.getWorldPosition(_tmpPos);
+    return _tmpPos.distanceTo(point);
+  }
+  return _sectionBox.distanceToPoint(point);
+}
 
 function tagRecursive(obj: THREE.Object3D, tag: DestructibleTag): void {
   obj.traverse((child) => {
@@ -84,6 +101,37 @@ export interface BuildingDamageResult {
   stageChanged: boolean;
   collapsedNow: boolean;
   floorboardBroken: boolean;
+}
+
+export interface RuneGlyphImpactInput {
+  anchorPos: THREE.Vector3;
+  hitPoint: THREE.Vector3;
+  normal: THREE.Vector3;
+  tangentRight: THREE.Vector3;
+  tangentUp: THREE.Vector3;
+  worldScale: number;
+  points2D: THREE.Vector2[];
+  usedOutlineFallback: boolean;
+  directHitTag?: DestructibleTag;
+}
+
+export interface RuneBuildingHitSummary {
+  buildingId: string;
+  buildingName: string;
+  previousStage: BuildingDamageStage;
+  newStage: BuildingDamageStage;
+  stageChanged: boolean;
+  collapsedNow: boolean;
+}
+
+export interface RuneBlastOutcome {
+  hitAny: boolean;
+  hitBuilding: boolean;
+  buildingsHit: RuneBuildingHitSummary[];
+  floorboardsBroken: string[];
+  primaryMaterial: SurfaceMaterial;
+  impactPoint: THREE.Vector3;
+  damageApplied: number;
 }
 
 export function buildMedievalHouses(
@@ -763,7 +811,8 @@ export function applyFloorboardImpact(
   damage: number,
   impactPoint: THREE.Vector3,
   physics: PhysicsWorld,
-  debris: DebrisManager
+  debris: DebrisManager,
+  normalPush?: THREE.Vector3
 ): boolean {
   for (const b of buildings) {
     const plank = b.floorboards.find((p) => p.id === plankId);
@@ -784,7 +833,8 @@ export function applyFloorboardImpact(
         plank.halfExtents,
         impactPoint,
         3.6,
-        'wood'
+        'wood',
+        normalPush
       );
       return true;
     } else if (ratio < 0.7) {
@@ -800,7 +850,8 @@ function detachSection(
   impactPoint: THREE.Vector3,
   physics: PhysicsWorld,
   debris: DebrisManager,
-  collapseDropOnly = false
+  collapseDropOnly = false,
+  normalPush?: THREE.Vector3
 ): void {
   if (section.detached) return;
   section.detached = true;
@@ -821,7 +872,8 @@ function detachSection(
     section.halfExtents,
     impactPoint,
     section.upwardBoost,
-    section.material
+    section.material,
+    normalPush
   );
 }
 
@@ -831,7 +883,8 @@ export function applyBuildingImpact(
   damage: number,
   impactPoint: THREE.Vector3,
   physics: PhysicsWorld,
-  debris: DebrisManager
+  debris: DebrisManager,
+  normalPush?: THREE.Vector3
 ): BuildingDamageResult {
   const b = buildings.find((item) => item.id === buildingId);
   if (!b) {
@@ -873,11 +926,13 @@ export function applyBuildingImpact(
     b.roofMat.color.setHex(0xb89a8c);
 
     if (stageChanged) {
-      // Pop loose roof tile clusters in Stage 1
+      // Pop loose roof tile clusters / minor trim nearest the blast in Stage 1
       b.sections
         .filter((s) => !s.detached && s.priority === 3)
+        .map((s) => ({ s, dist: getBoxDistanceToPoint(s.mesh, impactPoint) }))
+        .sort((a, b2) => a.dist - b2.dist)
         .slice(0, 2)
-        .forEach((s) => detachSection(s, impactPoint, physics, debris));
+        .forEach(({ s }) => detachSection(s, impactPoint, physics, debris, false, normalPush));
     }
   } else if (nextStage === 2) {
     b.plasterMat.color.setHex(0x7c6a5d);
@@ -889,33 +944,35 @@ export function applyBuildingImpact(
       // Detach the nearest wall panel + nearest roof section (keeping back/other walls for Stage 3)
       const intactWalls = b.sections
         .filter((s) => !s.detached && s.key.startsWith('wall_'))
-        .map((s) => {
-          s.mesh.getWorldPosition(_tmpPos);
-          return { s, dist: _tmpPos.distanceTo(impactPoint) };
-        })
+        .map((s) => ({ s, dist: getBoxDistanceToPoint(s.mesh, impactPoint) }))
         .sort((a, b2) => a.dist - b2.dist);
 
       if (intactWalls[0]) {
-        detachSection(intactWalls[0].s, impactPoint, physics, debris);
+        detachSection(intactWalls[0].s, impactPoint, physics, debris, false, normalPush);
       }
 
       const intactRoofs = b.sections
-        .filter((s) => !s.detached && (s.key.startsWith('roof_front') || s.key.startsWith('roof_back') || s.key.startsWith('upper_')))
-        .map((s) => {
-          s.mesh.getWorldPosition(_tmpPos);
-          return { s, dist: _tmpPos.distanceTo(impactPoint) };
-        })
+        .filter(
+          (s) =>
+            !s.detached &&
+            (s.key.startsWith('roof_front') ||
+              s.key.startsWith('roof_back') ||
+              s.key.startsWith('upper_'))
+        )
+        .map((s) => ({ s, dist: getBoxDistanceToPoint(s.mesh, impactPoint) }))
         .sort((a, b2) => a.dist - b2.dist);
 
       intactRoofs.slice(0, 2).forEach(({ s }) => {
-        detachSection(s, impactPoint, physics, debris);
+        detachSection(s, impactPoint, physics, debris, false, normalPush);
       });
 
-      // Snap 2 timber beams / porch / chimney
+      // Snap 2 nearest timber beams / porch / chimney
       b.sections
         .filter((s) => !s.detached && s.priority === 2)
+        .map((s) => ({ s, dist: getBoxDistanceToPoint(s.mesh, impactPoint) }))
+        .sort((a, b2) => a.dist - b2.dist)
         .slice(0, 2)
-        .forEach((s) => detachSection(s, impactPoint, physics, debris));
+        .forEach(({ s }) => detachSection(s, impactPoint, physics, debris, false, normalPush));
     }
   } else if (nextStage === 3) {
     b.plasterMat.color.setHex(0x453b35);
@@ -931,7 +988,7 @@ export function applyBuildingImpact(
         .sort((a, b2) => a.priority - b2.priority);
 
       for (const s of remaining) {
-        detachSection(s, impactPoint, physics, debris, s.priority >= 2);
+        detachSection(s, impactPoint, physics, debris, s.priority >= 2, normalPush);
       }
 
       // Break remaining intact floorboards too on full collapse
@@ -943,7 +1000,14 @@ export function applyBuildingImpact(
             plank.colliderHandle = null;
           }
           if (debris.activeDebrisCount < GAME_CONFIG.destruction.maxActiveDebris) {
-            debris.spawnDynamicDebris(plank.mesh, plank.halfExtents, impactPoint, 3.8, 'wood');
+            debris.spawnDynamicDebris(
+              plank.mesh,
+              plank.halfExtents,
+              impactPoint,
+              3.8,
+              'wood',
+              normalPush
+            );
           } else {
             plank.mesh.visible = false;
           }
@@ -959,6 +1023,243 @@ export function applyBuildingImpact(
     stageChanged,
     collapsedNow,
     floorboardBroken: false,
+  };
+}
+
+function computeRunePolygonFillRatio(points2D: THREE.Vector2[]): number {
+  if (points2D.length < 3) return 0.35;
+  let area = 0;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  const n = points2D.length;
+  for (let i = 0; i < n; i++) {
+    const a = points2D[i];
+    const b = points2D[(i + 1) % n];
+    area += a.x * b.y - b.x * a.y;
+    if (a.x < minX) minX = a.x;
+    if (a.x > maxX) maxX = a.x;
+    if (a.y < minY) minY = a.y;
+    if (a.y > maxY) maxY = a.y;
+  }
+  const bboxArea = Math.max(0.08, (maxX - minX) * (maxY - minY));
+  return THREE.MathUtils.clamp((Math.abs(area) * 0.5) / bboxArea, 0.1, 1.0);
+}
+
+function buildWorldGlyphSamplePoints(input: RuneGlyphImpactInput): THREE.Vector3[] {
+  const samples: THREE.Vector3[] = [input.anchorPos.clone()];
+  const pts = input.points2D;
+  if (pts.length === 0) return samples;
+
+  const stride = Math.max(1, Math.floor(pts.length / 24));
+  for (let i = 0; i < pts.length; i += stride) {
+    const p = pts[i];
+    samples.push(
+      new THREE.Vector3()
+        .copy(input.anchorPos)
+        .addScaledVector(input.tangentRight, p.x * input.worldScale)
+        .addScaledVector(input.tangentUp, p.y * input.worldScale)
+    );
+  }
+  return samples;
+}
+
+function measureGlyphBoxOverlap(
+  obj: THREE.Object3D,
+  input: RuneGlyphImpactInput,
+  worldSamples: THREE.Vector3[],
+  reachPadding: number,
+  maxRadius: number
+): { hit: boolean; dist: number; closestPoint: THREE.Vector3 } {
+  computeWorldBox(obj, _sectionBox);
+  if (_sectionBox.isEmpty()) {
+    return { hit: false, dist: Infinity, closestPoint: input.hitPoint.clone() };
+  }
+
+  let bestDist = Infinity;
+  const bestPoint = new THREE.Vector3();
+
+  for (const s of worldSamples) {
+    const d = _sectionBox.distanceToPoint(s);
+    if (d < bestDist) {
+      bestDist = d;
+      _sectionBox.clampPoint(s, bestPoint);
+    }
+  }
+
+  if (bestDist > reachPadding) {
+    return { hit: false, dist: bestDist, closestPoint: bestPoint };
+  }
+
+  _deltaVec.subVectors(bestPoint, input.anchorPos);
+  if (_deltaVec.length() > maxRadius) {
+    return { hit: false, dist: bestDist, closestPoint: bestPoint };
+  }
+
+  const normalDepth = Math.abs(_deltaVec.dot(input.normal));
+  const maxDepth = Math.max(1.5, input.worldScale * 0.65 + reachPadding);
+  if (normalDepth > maxDepth) {
+    return { hit: false, dist: bestDist, closestPoint: bestPoint };
+  }
+
+  return { hit: true, dist: bestDist, closestPoint: bestPoint };
+}
+
+export function applyRuneGlyphBlast(
+  input: RuneGlyphImpactInput,
+  buildings: BuildingStructure[],
+  physics: PhysicsWorld,
+  debris: DebrisManager
+): RuneBlastOutcome {
+  const cfg = GAME_CONFIG.spells.arcaneRune;
+  const fillRatio = computeRunePolygonFillRatio(input.points2D);
+  const rawScaleRatio = input.worldScale / Math.max(0.5, cfg.worldScale);
+  const outlineFactor = input.usedOutlineFallback ? 1.06 : 1.0;
+  const shapeSolidity = 0.72 + fillRatio * 0.56;
+  const scaleFactor = THREE.MathUtils.clamp(
+    rawScaleRatio * shapeSolidity * outlineFactor,
+    cfg.minScaleDamageFactor,
+    cfg.maxScaleDamageFactor
+  );
+  const damageApplied = Math.round(cfg.baseDamage * scaleFactor);
+
+  const worldSamples = buildWorldGlyphSamplePoints(input);
+  const maxRadius = Math.min(cfg.maxBlastRadius, input.worldScale * 1.15 + cfg.floorboardReachPadding);
+  const floorboardFocused = input.directHitTag?.kind === 'floorboard';
+  const floorboardReach = floorboardFocused ? cfg.floorboardReachPadding : 0.25;
+  const sectionReach = floorboardFocused ? 0.16 : cfg.sectionReachPadding;
+
+  const floorboardsBroken: string[] = [];
+  let primaryMaterial: SurfaceMaterial = input.directHitTag?.surfaceMaterial ?? 'stone';
+  const impactPoint = input.hitPoint.clone();
+
+  // 1. Shape-aware floorboard breakage (porch planks & balcony planks)
+  const floorboardDamage = Math.round(damageApplied * 1.28);
+  const matchedPlanks: Array<{ id: string; dist: number; point: THREE.Vector3 }> = [];
+  for (const b of buildings) {
+    for (const plank of b.floorboards) {
+      if (plank.broken) continue;
+      if (input.directHitTag?.kind === 'floorboard' && input.directHitTag.plankId === plank.id) {
+        computeWorldBox(plank.mesh, _sectionBox);
+        _sectionBox.clampPoint(input.hitPoint, _closestBoxPt);
+        matchedPlanks.push({ id: plank.id, dist: 0, point: _closestBoxPt.clone() });
+        continue;
+      }
+      const overlap = measureGlyphBoxOverlap(plank.mesh, input, worldSamples, floorboardReach, maxRadius);
+      if (overlap.hit) {
+        matchedPlanks.push({ id: plank.id, dist: overlap.dist, point: overlap.closestPoint });
+      }
+    }
+  }
+
+  matchedPlanks.sort((a, b2) => a.dist - b2.dist);
+  for (const item of matchedPlanks) {
+    const broke = applyFloorboardImpact(
+      buildings,
+      item.id,
+      floorboardDamage,
+      item.point,
+      physics,
+      debris,
+      input.normal
+    );
+    if (broke) {
+      floorboardsBroken.push(item.id);
+      primaryMaterial = 'wood';
+      impactPoint.copy(item.point);
+    }
+  }
+
+  // 2. Shape-aware building damage (strictly capped to at most one damage call per building)
+  // If the cast directly targeted floorboards and hit planks, keep damage focused on those planks
+  const buildingCandidates: Array<{
+    building: BuildingStructure;
+    dist: number;
+    sectionMaterial: SurfaceMaterial;
+    hitPoint: THREE.Vector3;
+  }> = [];
+
+  if (!(floorboardFocused && matchedPlanks.length > 0)) {
+    for (const b of buildings) {
+      if (b.damageStage === 3) continue;
+
+      // Quick coarse range guard before testing individual section boxes
+      if (b.center.distanceTo(input.hitPoint) > 9.5 + maxRadius) continue;
+
+      let bestDist = Infinity;
+      let bestMat: SurfaceMaterial = 'stone';
+      let bestPt: THREE.Vector3 | null = null;
+
+      if (
+        !floorboardFocused &&
+        input.directHitTag?.kind === 'building' &&
+        input.directHitTag.buildingId === b.id &&
+        input.directHitTag.sectionKey !== 'plinth'
+      ) {
+        bestDist = 0;
+        bestMat = input.directHitTag.surfaceMaterial;
+        bestPt = input.hitPoint.clone();
+      }
+
+      for (const s of b.sections) {
+        if (s.detached) continue;
+        const overlap = measureGlyphBoxOverlap(s.mesh, input, worldSamples, sectionReach, maxRadius);
+        if (overlap.hit && overlap.dist < bestDist) {
+          bestDist = overlap.dist;
+          bestMat = s.material;
+          bestPt = overlap.closestPoint;
+        }
+      }
+
+      if (bestPt !== null) {
+        buildingCandidates.push({
+          building: b,
+          dist: bestDist,
+          sectionMaterial: bestMat,
+          hitPoint: bestPt,
+        });
+      }
+    }
+  }
+
+  buildingCandidates.sort((a, b2) => a.dist - b2.dist);
+  const selectedBuildings = buildingCandidates.slice(0, cfg.maxBuildingsPerBurst);
+  const buildingsHit: RuneBuildingHitSummary[] = [];
+
+  for (const candidate of selectedBuildings) {
+    const prevStage = candidate.building.damageStage;
+    const res = applyBuildingImpact(
+      buildings,
+      candidate.building.id,
+      damageApplied,
+      candidate.hitPoint,
+      physics,
+      debris,
+      input.normal
+    );
+    if (res.hitBuilding) {
+      buildingsHit.push({
+        buildingId: candidate.building.id,
+        buildingName: candidate.building.name,
+        previousStage: prevStage,
+        newStage: res.newStage ?? prevStage,
+        stageChanged: res.stageChanged,
+        collapsedNow: res.collapsedNow,
+      });
+      primaryMaterial = candidate.sectionMaterial;
+      impactPoint.copy(candidate.hitPoint);
+    }
+  }
+
+  return {
+    hitAny: buildingsHit.length > 0 || matchedPlanks.length > 0,
+    hitBuilding: buildingsHit.length > 0,
+    buildingsHit,
+    floorboardsBroken,
+    primaryMaterial,
+    impactPoint,
+    damageApplied,
   };
 }
 

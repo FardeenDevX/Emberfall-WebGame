@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Compass, Mouse, Flame } from 'lucide-react';
+import { X, Compass, Mouse, Flame, Wand2, Camera } from 'lucide-react';
 
 interface HowToPlayModalProps {
   onClose: () => void;
@@ -56,6 +56,55 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({ onClose }) => {
               <li>
                 Repeated impacts damage walls, roofs, chimneys, and wooden porch floorboards until
                 structures collapse into physical rubble.
+              </li>
+            </ul>
+          </div>
+
+          <div className="p-4 rounded-lg bg-[#090c12]/80 border border-white/10">
+            <div className="flex items-center gap-2 font-semibold text-sky-300 mb-2">
+              <Wand2 className="w-4 h-4" />
+              <span>Arcane Rune — Glyph Burst</span>
+            </div>
+            <p className="font-mono-num text-xs text-sky-200 mb-2">
+              Hold R → Draw → Release R → Cast
+            </p>
+            <ul className="text-xs space-y-1.5 text-slate-300">
+              <li>
+                <span className="font-mono-num text-sky-200">Hold R + Move Mouse</span> — Camera
+                locks onto your target while you draw a closed shape (circle, triangle, or star).
+              </li>
+              <li>
+                <span className="font-mono-num text-sky-200">Release R</span> — Projects your 3D
+                glyph onto the aimed surface and detonates in a silhouette shockwave.
+              </li>
+              <li>
+                <span className="font-mono-num text-sky-200">Right-Click or Esc</span> — Cancel the
+                current rune drawing without spending mana.
+              </li>
+            </ul>
+          </div>
+
+          <div className="p-4 rounded-lg bg-[#090c12]/80 border border-white/10">
+            <div className="flex items-center gap-2 font-semibold text-emerald-300 mb-2">
+              <Camera className="w-4 h-4" />
+              <span>Webcam Hand Gestures (Optional)</span>
+            </div>
+            <ul className="text-xs space-y-1.5 text-slate-300">
+              <li>
+                <span className="font-mono-num text-emerald-200">Index Finger Extended</span> — Hold
+                to start drawing an Arcane Rune, then move your fingertip to trace the glyph.
+              </li>
+              <li>
+                <span className="font-mono-num text-emerald-200">Closed Fist</span> — Commit and
+                cast the drawn Arcane Rune onto the aimed surface.
+              </li>
+              <li>
+                <span className="font-mono-num text-emerald-200">Open Hand</span> — Safely cancel
+                the current rune drawing without casting.
+              </li>
+              <li>
+                <span className="font-mono-num text-emerald-200">Thumb-Index Pinch</span> — Hold to
+                charge Fireball; release pinch to launch.
               </li>
             </ul>
           </div>

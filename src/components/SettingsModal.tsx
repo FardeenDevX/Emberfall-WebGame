@@ -83,6 +83,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           <div className="pt-2 border-t border-white/10 space-y-3">
+            <p className="text-xs font-medium text-slate-400">Webcam & Hand Gestures</p>
+
+            <label className="flex items-center justify-between p-3 rounded-lg bg-white/5 border border-white/10 cursor-pointer">
+              <span className="text-slate-200">Mirror Webcam Preview</span>
+              <input
+                type="checkbox"
+                checked={settings.mirrorCamera}
+                onChange={(e) => onChange({ ...settings, mirrorCamera: e.target.checked })}
+                className="w-4 h-4 accent-sky-400"
+              />
+            </label>
+
+            <div>
+              <div className="flex items-center justify-between text-xs mb-1">
+                <span className="text-slate-300">Gesture Sensitivity</span>
+                <span className="font-mono-num text-sky-300">
+                  {settings.gestureSensitivity.toFixed(2)}×
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.7}
+                max={1.4}
+                step={0.05}
+                value={settings.gestureSensitivity}
+                onChange={(e) =>
+                  onChange({ ...settings, gestureSensitivity: parseFloat(e.target.value) })
+                }
+                className="w-full accent-sky-500"
+              />
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-white/10 space-y-3">
             <p className="text-xs font-medium text-slate-400">Audio Levels (Prepared for Soundtrack)</p>
 
             <div>

@@ -3,14 +3,16 @@ export type SpellInputSource = 'keyboard' | 'webcam';
 export interface SpellInputCallbacks {
   onFireballChargeStart: (source: SpellInputSource) => void;
   onFireballRelease: (source: SpellInputSource) => void;
+  onFireballCancel?: (source: SpellInputSource) => void;
   onRuneDrawStart?: (source: SpellInputSource) => void;
+  onRuneDrawPoint?: (normX: number, normY: number, source: SpellInputSource) => void;
   onRuneDrawCommit?: (source: SpellInputSource) => void;
   onRuneDrawCancel?: () => void;
 }
 
 /**
  * Modular spell-input adapter unifying keyboard fallback (1 = Fireball, R = Arcane Rune)
- * and MediaPipe webcam gestures behind the same spell events.
+ * and MediaPipe webcam gestures behind strictly mutually exclusive spell triggers.
  */
 export class SpellInputController {
   private callbacks: SpellInputCallbacks;
@@ -24,12 +26,24 @@ export class SpellInputController {
     this.callbacks = callbacks;
   }
 
+  public get isFireballHeld(): boolean {
+    return this.fireballHeldByKeyboard || this.fireballHeldByWebcam;
+  }
+
+  public get isFireballWebcamActive(): boolean {
+    return this.fireballHeldByWebcam;
+  }
+
   public get isRuneHeld(): boolean {
     return this.runeHeldByKeyboard || this.runeHeldByWebcam;
   }
 
   public get isRuneKeyboardActive(): boolean {
     return this.runeHeldByKeyboard;
+  }
+
+  public get isRuneWebcamActive(): boolean {
+    return this.runeHeldByWebcam;
   }
 
   public setEnabled(active: boolean): void {
@@ -52,12 +66,12 @@ export class SpellInputController {
     if (e.repeat) return;
 
     if (e.code === 'Digit1' || e.code === 'Numpad1') {
-      if (!this.fireballHeldByKeyboard && !this.isRuneHeld) {
+      if (!this.isFireballHeld && !this.isRuneHeld) {
         this.fireballHeldByKeyboard = true;
         this.callbacks.onFireballChargeStart('keyboard');
       }
     } else if (e.code === 'KeyR') {
-      if (!this.runeHeldByKeyboard && !this.fireballHeldByKeyboard) {
+      if (!this.isRuneHeld && !this.isFireballHeld) {
         this.runeHeldByKeyboard = true;
         this.callbacks.onRuneDrawStart?.('keyboard');
       }
@@ -82,6 +96,11 @@ export class SpellInputController {
     }
   };
 
+  public feedMouseRunePoint(normX: number, normY: number): void {
+    if (!this.enabled || !this.runeHeldByKeyboard) return;
+    this.callbacks.onRuneDrawPoint?.(normX, normY, 'keyboard');
+  }
+
   public cancelRuneDraw(): void {
     if (!this.runeHeldByKeyboard && !this.runeHeldByWebcam) return;
     this.runeHeldByKeyboard = false;
@@ -91,22 +110,36 @@ export class SpellInputController {
 
   /**
    * External trigger hook for MediaPipe pinch start/release.
+   * Mutually exclusive with active Rune drawing.
    */
   public triggerWebcamFireballPinch(isPinching: boolean): void {
     if (!this.enabled) return;
-    if (isPinching && !this.fireballHeldByWebcam && !this.isRuneHeld) {
-      this.fireballHeldByWebcam = true;
-      this.callbacks.onFireballChargeStart('webcam');
-    } else if (!isPinching && this.fireballHeldByWebcam) {
+    if (isPinching) {
+      if (!this.isFireballHeld && !this.isRuneHeld) {
+        this.fireballHeldByWebcam = true;
+        this.callbacks.onFireballChargeStart('webcam');
+      }
+    } else if (this.fireballHeldByWebcam) {
       this.fireballHeldByWebcam = false;
       this.callbacks.onFireballRelease('webcam');
     }
   }
 
+  public triggerWebcamFireballCancel(): void {
+    if (!this.fireballHeldByWebcam) return;
+    this.fireballHeldByWebcam = false;
+    this.callbacks.onFireballCancel?.('webcam');
+  }
+
   public triggerWebcamRuneStart(): void {
-    if (!this.enabled || this.runeHeldByWebcam || this.runeHeldByKeyboard) return;
+    if (!this.enabled || this.isRuneHeld || this.isFireballHeld) return;
     this.runeHeldByWebcam = true;
     this.callbacks.onRuneDrawStart?.('webcam');
+  }
+
+  public triggerWebcamRunePoint(normX: number, normY: number): void {
+    if (!this.enabled || !this.runeHeldByWebcam) return;
+    this.callbacks.onRuneDrawPoint?.(normX, normY, 'webcam');
   }
 
   public triggerWebcamRuneCommit(): void {

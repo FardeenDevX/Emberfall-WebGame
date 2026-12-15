@@ -1,14 +1,17 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { ArcaneRuneSystem } from './ArcaneRuneSystem';
 import { DebrisManager } from './DebrisManager';
 import { FireballSystem } from './FireballSystem';
-import { EmberfallSettings, GAME_CONFIG } from './GameConfig';
+import { EmberfallSettings, GAME_CONFIG, GestureType } from './GameConfig';
 import { ImpactAudioManager } from './ImpactAudio';
 import { PhysicsWorld } from './PhysicsWorld';
 import { SpellInputController } from './SpellInput';
 import { updateDamagedBuildingsSmoke } from './VillageBuildings';
 import { createVillageWorld, VillageWorldHandles } from './VillageWorld';
 import { createPlayableWizard, PlayableWizardRig } from './Wizard';
+import { HandTracker, HandTrackerStatus } from '../vision/HandTracker';
+import { ActiveSpellMode, PlayerGestureRecognizer } from '../vision/GestureRecognizer';
 
 export interface SandboxTelemetry {
   ready: boolean;
@@ -22,6 +25,21 @@ export interface SandboxTelemetry {
   fireballCharging: boolean;
   fireballChargeRatio: number;
   fireballCooldownRatio: number;
+  runeDrawing: boolean;
+  runeSource: 'keyboard' | 'webcam' | null;
+  runeCursor: { x: number; y: number };
+  runePointCount: number;
+  runeCooldownRatio: number;
+  runeFeedback: string | null;
+  webcamEnabled: boolean;
+  webcamStatus: HandTrackerStatus;
+  webcamError: string | null;
+  webcamHandDetected: boolean;
+  webcamGesture: GestureType;
+  webcamActiveSpellMode: ActiveSpellMode;
+  webcamConfidence: number;
+  webcamReason: string | null;
+  webcamIndexTip: { x: number; y: number } | null;
   position: { x: number; y: number; z: number };
 }
 
@@ -67,7 +85,10 @@ export class SandboxEngine {
   private debris: DebrisManager | null = null;
   private audio = new ImpactAudioManager();
   private fireballs: FireballSystem | null = null;
+  private arcaneRune: ArcaneRuneSystem | null = null;
   private spellInput: SpellInputController;
+  private handTracker = new HandTracker();
+  private gestureRecognizer = new PlayerGestureRecognizer();
 
   private isSoftwareGl: boolean;
   private clock = new THREE.Clock();
@@ -80,6 +101,27 @@ export class SandboxEngine {
   private pointerLocked = false;
   private settings: EmberfallSettings;
   private keys = new Set<string>();
+  private runeCursorX = 0.5;
+  private runeCursorY = 0.5;
+  private runeSmoothX = 0.5;
+  private runeSmoothY = 0.5;
+  private lastUnlockedNormX = 0.5;
+  private lastUnlockedNormY = 0.5;
+  private runeCastCount = 0;
+
+  // Webcam & gesture telemetry
+  private webcamEnabled = false;
+  private webcamStatus: HandTrackerStatus = 'idle';
+  private webcamError: string | null = null;
+  private webcamHandDetected = false;
+  private webcamGesture: GestureType = 'none';
+  private webcamActiveSpellMode: ActiveSpellMode = 'idle';
+  private webcamConfidence = 0;
+  private webcamReason: string | null = null;
+  private webcamIndexTip: { x: number; y: number } | null = null;
+  private pendingRuneCancelReason: string | null = null;
+  private lastHandFrameMs = 0;
+  private lastWebcamHudPushMs = 0;
 
   // Camera & movement state
   private camYaw = 0; // 0 looks toward -Z (into village square from south spawn)
@@ -145,7 +187,166 @@ export class SandboxEngine {
           return true;
         });
       },
+      onFireballCancel: () => {
+        this.fireballs?.cancelCharge();
+        this.emitTelemetry();
+      },
+      onRuneDrawStart: (source) => {
+        if (!this.playing || !this.arcaneRune) return;
+        let startX = 0.5;
+        let startY = 0.5;
+        if (source === 'keyboard' && !this.pointerLocked) {
+          startX = this.lastUnlockedNormX;
+          startY = this.lastUnlockedNormY;
+        } else if (source === 'webcam' && this.webcamIndexTip) {
+          startX = this.webcamIndexTip.x;
+          startY = this.webcamIndexTip.y;
+        }
+        this.runeCursorX = THREE.MathUtils.clamp(startX, 0.06, 0.94);
+        this.runeCursorY = THREE.MathUtils.clamp(startY, 0.06, 0.94);
+        this.runeSmoothX = this.runeCursorX;
+        this.runeSmoothY = this.runeCursorY;
+        const started = this.arcaneRune.startDrawing(
+          source,
+          this.runeCursorX,
+          this.runeCursorY,
+          this.mana
+        );
+        if (!started) {
+          this.spellInput.cancelRuneDraw();
+          if (source === 'webcam') {
+            this.gestureRecognizer.syncExternalRuneEnd();
+          }
+        }
+        this.emitTelemetry();
+      },
+      onRuneDrawPoint: (normX, normY, source) => {
+        if (!this.playing || !this.arcaneRune?.isDrawing) return;
+        const smoothing = source === 'webcam' ? 0.92 : 0.78;
+        this.runeSmoothX = THREE.MathUtils.lerp(this.runeSmoothX, normX, smoothing);
+        this.runeSmoothY = THREE.MathUtils.lerp(this.runeSmoothY, normY, smoothing);
+        this.runeCursorX = this.runeSmoothX;
+        this.runeCursorY = this.runeSmoothY;
+        this.arcaneRune.addDrawPoint(this.runeSmoothX, this.runeSmoothY);
+      },
+      onRuneDrawCommit: () => {
+        if (!this.playing || !this.arcaneRune || !this.world) return;
+        const res = this.arcaneRune.commitDrawing(this.camera, this.world, (cost) => {
+          if (this.mana < cost) return false;
+          this.mana = Math.max(0, this.mana - cost);
+          return true;
+        });
+        if (res.committed) {
+          this.runeCastCount += 1;
+        }
+        this.gestureRecognizer.syncExternalRuneEnd();
+        this.emitTelemetry();
+      },
+      onRuneDrawCancel: () => {
+        const reason = this.pendingRuneCancelReason ?? 'Rune cancelled';
+        this.pendingRuneCancelReason = null;
+        this.arcaneRune?.cancelDrawing(false, reason);
+        this.gestureRecognizer.syncExternalRuneEnd();
+        this.emitTelemetry();
+      },
     });
+
+    this.handTracker.setCallbacks(
+      (frame) => {
+        if (!this.playing || !this.webcamEnabled || this.disposed) return;
+        this.lastHandFrameMs = performance.now();
+
+        const landmarks = frame.hands[0] ?? null;
+        let visualCenter: { x: number; y: number } | null = null;
+        if (landmarks && landmarks.length >= 10) {
+          const rawX = (landmarks[0].x + landmarks[9].x) * 0.5;
+          const rawY = (landmarks[0].y + landmarks[9].y) * 0.5;
+          visualCenter = {
+            x: this.settings.mirrorCamera ? 1 - rawX : rawX,
+            y: rawY,
+          };
+        }
+
+        const events = this.gestureRecognizer.update(
+          landmarks,
+          visualCenter,
+          frame.timestampMs,
+          this.settings.gestureSensitivity,
+          this.settings.mirrorCamera
+        );
+
+        const stateChanged =
+          this.webcamHandDetected !== events.handDetected ||
+          this.webcamGesture !== events.gesture ||
+          this.webcamActiveSpellMode !== events.activeSpellMode ||
+          this.webcamReason !== events.reason ||
+          events.startRuneDraw ||
+          events.commitRuneDraw ||
+          events.cancelRuneDraw ||
+          events.startFireballCharge ||
+          events.releaseFireball ||
+          events.cancelFireball;
+
+        this.webcamHandDetected = events.handDetected;
+        this.webcamGesture = events.gesture;
+        this.webcamActiveSpellMode = events.activeSpellMode;
+        this.webcamConfidence = events.confidence;
+        this.webcamReason = events.reason;
+        this.webcamIndexTip = events.indexTip;
+
+        // Mutually exclusive routing: Rune drawing & Fireball charging cannot activate together
+        if (events.startRuneDraw) {
+          this.spellInput.triggerWebcamRuneStart();
+        }
+        if (events.runeDrawPoint) {
+          this.spellInput.triggerWebcamRunePoint(events.runeDrawPoint.x, events.runeDrawPoint.y);
+        }
+        if (events.commitRuneDraw) {
+          this.spellInput.triggerWebcamRuneCommit();
+        } else if (events.cancelRuneDraw && !this.spellInput.isRuneKeyboardActive) {
+          this.pendingRuneCancelReason = events.reason ?? 'Rune cancelled';
+          this.spellInput.cancelRuneDraw();
+        }
+
+        if (events.startFireballCharge && !this.spellInput.isRuneHeld) {
+          this.spellInput.triggerWebcamFireballPinch(true);
+        } else if (events.releaseFireball) {
+          this.spellInput.triggerWebcamFireballPinch(false);
+        } else if (events.cancelFireball) {
+          this.spellInput.triggerWebcamFireballCancel();
+        }
+
+        const nowMs = performance.now();
+        if (stateChanged || nowMs - this.lastWebcamHudPushMs >= 50) {
+          this.lastWebcamHudPushMs = nowMs;
+          this.emitTelemetry();
+        }
+      },
+      (status, error) => {
+        this.webcamStatus = status;
+        this.webcamError = error;
+        if (status === 'error' || status === 'idle') {
+          if (status === 'error') {
+            this.webcamEnabled = false;
+            this.webcamReason = error ?? 'Camera unavailable';
+          } else {
+            this.webcamReason = 'Camera off';
+          }
+          this.webcamHandDetected = false;
+          this.webcamGesture = 'none';
+          this.webcamActiveSpellMode = 'idle';
+          this.webcamConfidence = 0;
+          this.webcamIndexTip = null;
+          this.gestureRecognizer.reset();
+          if (this.arcaneRune?.activeDrawSource === 'webcam') {
+            this.pendingRuneCancelReason = 'Webcam disconnected — rune cancelled';
+            this.spellInput.cancelRuneDraw();
+          }
+          this.spellInput.triggerWebcamFireballCancel();
+        }
+        this.emitTelemetry();
+      }
+    );
   }
 
   public static async create(
@@ -175,6 +376,7 @@ export class SandboxEngine {
 
     this.debris = new DebrisManager(this.scene, this.physics);
     this.fireballs = new FireballSystem(this.scene, this.physics, this.debris, this.audio);
+    this.arcaneRune = new ArcaneRuneSystem(this.scene, this.physics, this.debris, this.audio);
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
@@ -183,10 +385,49 @@ export class SandboxEngine {
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('mousedown', this.handleMouseDown);
+    window.addEventListener('contextmenu', this.handleContextMenu);
     window.addEventListener('blur', this.handleWindowBlur);
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
     document.addEventListener('mousemove', this.handleMouseMove);
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
+
+    (window as unknown as { render_game_to_text?: () => string }).render_game_to_text = () =>
+      JSON.stringify({
+        ready: Boolean(this.physics && this.world && this.wizard),
+        playing: this.playing,
+        pointerLocked: this.pointerLocked,
+        zoneName:
+          this.world && this.wizard
+            ? this.world.getZoneName(this.wizard.root.position.x, this.wizard.root.position.z)
+            : 'Ashen Village',
+        mana: Math.round(this.mana),
+        camYaw: Number(this.camYaw.toFixed(4)),
+        camPitch: Number(this.camPitch.toFixed(4)),
+        runeDrawing: this.arcaneRune?.isDrawing ?? false,
+        runeSource: this.arcaneRune?.activeDrawSource ?? null,
+        runePointCount: this.arcaneRune?.pointCount ?? 0,
+        runeFeedback: this.arcaneRune?.feedbackMessage ?? null,
+        runeCastCount: this.runeCastCount,
+        runeActiveBursts: this.arcaneRune?.activeBurstCount ?? 0,
+        activeDebrisCount: this.debris?.activeDebrisCount ?? 0,
+        buildings:
+          this.world?.buildings.map((b) => ({
+            id: b.id,
+            name: b.name,
+            stage: b.damageStage,
+            health: Math.round(b.health),
+            detachedSections: b.sections.filter((s) => s.detached).length,
+            brokenPlanks: b.floorboards.filter((p) => p.broken).length,
+          })) ?? [],
+        webcamEnabled: this.webcamEnabled,
+        webcamStatus: this.webcamStatus,
+        webcamHandDetected: this.webcamHandDetected,
+        webcamGesture: this.webcamGesture,
+        webcamActiveSpellMode: this.webcamActiveSpellMode,
+        webcamConfidence: Number(this.webcamConfidence.toFixed(2)),
+        webcamReason: this.webcamReason,
+      });
 
     this.emitTelemetry();
     this.tick();
@@ -213,12 +454,61 @@ export class SandboxEngine {
     this.spellInput.setEnabled(active);
     if (!active) {
       this.keys.clear();
+      this.gestureRecognizer.reset();
+      this.webcamHandDetected = false;
+      this.webcamGesture = 'none';
+      this.webcamActiveSpellMode = 'idle';
+      this.webcamConfidence = 0;
+      this.webcamReason = null;
+      this.webcamIndexTip = null;
       this.fireballs?.cancelCharge();
+      this.arcaneRune?.cancelDrawing(true);
       if (document.pointerLockElement === this.renderer.domElement) {
         document.exitPointerLock();
       }
     }
     this.emitTelemetry();
+  }
+
+  public async enableWebcam(videoElement: HTMLVideoElement): Promise<boolean> {
+    if (this.disposed) return false;
+    this.webcamEnabled = true;
+    this.webcamError = null;
+    this.webcamActiveSpellMode = 'idle';
+    this.webcamConfidence = 0;
+    this.webcamReason = 'Starting camera...';
+    this.gestureRecognizer.reset();
+    this.lastHandFrameMs = performance.now();
+    this.emitTelemetry();
+    const ok = await this.handTracker.start(videoElement);
+    if (!ok && this.webcamStatus !== 'requesting_camera' && this.webcamStatus !== 'loading_model') {
+      this.webcamEnabled = false;
+      this.emitTelemetry();
+    }
+    return ok;
+  }
+
+  public disableWebcam(): void {
+    this.webcamEnabled = false;
+    this.webcamHandDetected = false;
+    this.webcamGesture = 'none';
+    this.webcamActiveSpellMode = 'idle';
+    this.webcamConfidence = 0;
+    this.webcamReason = null;
+    this.webcamIndexTip = null;
+    this.webcamError = null;
+    this.gestureRecognizer.reset();
+    if (this.arcaneRune?.activeDrawSource === 'webcam') {
+      this.pendingRuneCancelReason = 'Webcam disabled — rune cancelled';
+      this.spellInput.cancelRuneDraw();
+    }
+    this.spellInput.triggerWebcamFireballCancel();
+    this.handTracker.dispose();
+    this.emitTelemetry();
+  }
+
+  public attachWebcamVideo(videoElement: HTMLVideoElement | null): void {
+    this.handTracker.attachVideoElement(videoElement);
   }
 
   public requestPointerLock(): void {
@@ -231,12 +521,77 @@ export class SandboxEngine {
   }
 
   private handlePointerLockChange = () => {
+    const wasLocked = this.pointerLocked;
     this.pointerLocked = document.pointerLockElement === this.renderer.domElement;
+    // If browser consumes Escape while exiting Pointer Lock during keyboard drawing, cancel safely
+    if (wasLocked && !this.pointerLocked && this.spellInput.isRuneKeyboardActive) {
+      this.spellInput.cancelRuneDraw();
+    }
     this.emitTelemetry();
   };
 
+  private handleMouseDown = (e: MouseEvent) => {
+    if (!this.playing) return;
+    if (e.button === 2 && (this.arcaneRune?.isDrawing || this.spellInput.isRuneHeld)) {
+      e.preventDefault();
+      this.spellInput.cancelRuneDraw();
+    }
+  };
+
+  private handleContextMenu = (e: MouseEvent) => {
+    if (
+      this.playing &&
+      (this.pointerLocked || this.arcaneRune?.isDrawing || this.spellInput.isRuneHeld)
+    ) {
+      e.preventDefault();
+    }
+  };
+
   private handleMouseMove = (e: MouseEvent) => {
-    if (!this.playing || !this.pointerLocked) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const width = rect.width || this.container.clientWidth || window.innerWidth || 1280;
+    const height = rect.height || this.container.clientHeight || window.innerHeight || 720;
+
+    if (!this.pointerLocked) {
+      this.lastUnlockedNormX = THREE.MathUtils.clamp((e.clientX - rect.left) / width, 0.06, 0.94);
+      this.lastUnlockedNormY = THREE.MathUtils.clamp((e.clientY - rect.top) / height, 0.06, 0.94);
+    }
+
+    if (!this.playing) return;
+
+    // During Keyboard Rune Drawing: record virtual normalized stroke & freeze camera rotation
+    if (this.arcaneRune?.isDrawing && this.arcaneRune.activeDrawSource === 'keyboard') {
+      if (this.pointerLocked) {
+        this.runeCursorX = THREE.MathUtils.clamp(
+          this.runeCursorX + e.movementX / width,
+          0.06,
+          0.94
+        );
+        this.runeCursorY = THREE.MathUtils.clamp(
+          this.runeCursorY + e.movementY / height,
+          0.06,
+          0.94
+        );
+      } else if (e.clientX !== 0 || e.clientY !== 0 || (e.movementX === 0 && e.movementY === 0)) {
+        this.runeCursorX = this.lastUnlockedNormX;
+        this.runeCursorY = this.lastUnlockedNormY;
+      } else {
+        this.runeCursorX = THREE.MathUtils.clamp(
+          this.runeCursorX + e.movementX / width,
+          0.06,
+          0.94
+        );
+        this.runeCursorY = THREE.MathUtils.clamp(
+          this.runeCursorY + e.movementY / height,
+          0.06,
+          0.94
+        );
+      }
+      this.spellInput.feedMouseRunePoint(this.runeCursorX, this.runeCursorY);
+      return;
+    }
+
+    if (!this.pointerLocked) return;
     const sens = 0.0022 * this.settings.cameraSensitivity;
     this.camYaw -= e.movementX * sens;
     const ySign = this.settings.invertY ? -1 : 1;
@@ -269,7 +624,10 @@ export class SandboxEngine {
   private handleWindowBlur = () => {
     this.keys.clear();
     this.spellInput.resetAll();
+    this.gestureRecognizer.reset();
     this.fireballs?.cancelCharge();
+    this.arcaneRune?.cancelDrawing();
+    this.emitTelemetry();
   };
 
   private handleResize = () => {
@@ -358,8 +716,8 @@ export class SandboxEngine {
         this.wizard.root.position.set(result.x, result.y, result.z);
         this.wizard.setMovementState(speedRatio, !grounded);
 
-        // Orient wizard upper body & staff toward center-screen crosshair when charging/casting
-        if (this.fireballs?.isAimingUpperBody) {
+        // Orient wizard upper body & staff toward center-screen crosshair when charging/drawing
+        if (this.fireballs?.isAimingUpperBody || this.arcaneRune?.isDrawing) {
           const aimWorldYaw = this.camYaw + Math.PI;
           const yawOffset = THREE.MathUtils.clamp(
             shortestAngleDiff(this.wizardYaw, aimWorldYaw),
@@ -372,15 +730,30 @@ export class SandboxEngine {
           this.wizard.setUpperBodyAimYawOffset(0, 0);
         }
 
-        // Passive mana regeneration (slower while charging)
-        const regenFactor = this.fireballs?.isCharging ? 0.25 : 1.0;
+        // Passive mana regeneration (slower while charging or drawing)
+        const regenFactor =
+          this.fireballs?.isCharging || this.arcaneRune?.isDrawing ? 0.25 : 1.0;
         this.mana = Math.min(
           GAME_CONFIG.player.maxMana,
           this.mana + GAME_CONFIG.player.manaRegenPerSec * regenFactor * delta
         );
 
-        // Update Fireball, Debris & Building Smoke
+        // Guard against stalled webcam frames mid-rune draw
+        if (
+          this.webcamEnabled &&
+          this.webcamStatus === 'ready' &&
+          this.arcaneRune?.isDrawing &&
+          this.arcaneRune.activeDrawSource === 'webcam' &&
+          performance.now() - this.lastHandFrameMs > GAME_CONFIG.spells.arcaneRune.lostGraceMs + 120
+        ) {
+          this.pendingRuneCancelReason = 'Tracking lost — rune cancelled';
+          this.spellInput.cancelRuneDraw();
+          this.gestureRecognizer.syncExternalRuneEnd();
+        }
+
+        // Update Fireball, Arcane Rune, Debris & Building Smoke
         this.fireballs?.update(delta, elapsed, this.wizard, this.world);
+        this.arcaneRune?.update(delta, elapsed, this.camera);
         this.debris?.update(delta);
         updateDamagedBuildingsSmoke(this.world.buildings, delta, this.debris!);
 
@@ -429,7 +802,8 @@ export class SandboxEngine {
 
     this.renderer.render(this.scene, this.camera);
 
-    if (elapsed - this.lastHudPush > 0.08) {
+    const hudInterval = this.arcaneRune?.isDrawing ? 0.033 : 0.08;
+    if (elapsed - this.lastHudPush > hudInterval) {
       this.lastHudPush = elapsed;
       this.emitTelemetry(speedRatio, grounded);
     }
@@ -459,6 +833,21 @@ export class SandboxEngine {
       fireballCharging: this.fireballs?.isCharging ?? false,
       fireballChargeRatio: this.fireballs?.chargeRatio ?? 0,
       fireballCooldownRatio: this.fireballs?.getCooldownRemainingRatio() ?? 0,
+      runeDrawing: this.arcaneRune?.isDrawing ?? false,
+      runeSource: this.arcaneRune?.activeDrawSource ?? null,
+      runeCursor: { x: this.runeCursorX, y: this.runeCursorY },
+      runePointCount: this.arcaneRune?.pointCount ?? 0,
+      runeCooldownRatio: this.arcaneRune?.getCooldownRemainingRatio() ?? 0,
+      runeFeedback: this.arcaneRune?.feedbackMessage ?? null,
+      webcamEnabled: this.webcamEnabled,
+      webcamStatus: this.webcamStatus,
+      webcamError: this.webcamError,
+      webcamHandDetected: this.webcamHandDetected,
+      webcamGesture: this.webcamGesture,
+      webcamActiveSpellMode: this.webcamActiveSpellMode,
+      webcamConfidence: this.webcamConfidence,
+      webcamReason: this.webcamReason,
+      webcamIndexTip: this.webcamIndexTip,
       position: { x: pos.x, y: pos.y, z: pos.z },
     });
   }
@@ -491,11 +880,16 @@ export class SandboxEngine {
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('mousedown', this.handleMouseDown);
+    window.removeEventListener('contextmenu', this.handleContextMenu);
     window.removeEventListener('blur', this.handleWindowBlur);
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
     document.removeEventListener('mousemove', this.handleMouseMove);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+    delete (window as unknown as { render_game_to_text?: () => string }).render_game_to_text;
 
+    this.handTracker.dispose();
+    this.arcaneRune?.dispose();
     this.fireballs?.dispose();
     this.debris?.dispose();
     this.audio.dispose();

@@ -24,6 +24,21 @@ const INITIAL_TELEMETRY: SandboxTelemetry = {
   fireballCharging: false,
   fireballChargeRatio: 0,
   fireballCooldownRatio: 0,
+  runeDrawing: false,
+  runeSource: null,
+  runeCursor: { x: 0.5, y: 0.5 },
+  runePointCount: 0,
+  runeCooldownRatio: 0,
+  runeFeedback: null,
+  webcamEnabled: false,
+  webcamStatus: 'idle',
+  webcamError: null,
+  webcamHandDetected: false,
+  webcamGesture: 'none',
+  webcamActiveSpellMode: 'idle',
+  webcamConfidence: 0,
+  webcamReason: null,
+  webcamIndexTip: null,
   position: { ...GAME_CONFIG.world.spawnPosition },
 };
 
@@ -102,7 +117,13 @@ export default function App() {
       {telemetry.playing && (
         <GameHUD
           telemetry={telemetry}
+          mirrorCamera={settings.mirrorCamera}
           onRequestPointerLock={() => engineRef.current?.requestPointerLock()}
+          onEnableWebcam={(videoEl) => {
+            void engineRef.current?.enableWebcam(videoEl);
+          }}
+          onDisableWebcam={() => engineRef.current?.disableWebcam()}
+          onAttachWebcamVideo={(videoEl) => engineRef.current?.attachWebcamVideo(videoEl)}
           onOpenHelp={() => setShowHelp(true)}
           onOpenSettings={() => setShowSettings(true)}
           onExitToMenu={handleExitToMenu}
