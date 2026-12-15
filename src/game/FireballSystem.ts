@@ -1,0 +1,519 @@
+import * as THREE from 'three';
+import { GAME_CONFIG } from './GameConfig';
+import { DebrisManager } from './DebrisManager';
+import { ImpactAudioManager, SurfaceMaterial } from './ImpactAudio';
+import { PhysicsWorld } from './PhysicsWorld';
+import {
+  applyBuildingImpact,
+  applyFloorboardImpact,
+  BuildingDamageResult,
+  DestructibleTag,
+} from './VillageBuildings';
+import {
+  getGroundSurfaceMaterial,
+  groundHeightAt,
+  VillageWorldHandles,
+} from './VillageWorld';
+import { PlayableWizardRig } from './Wizard';
+
+interface FireballSlot {
+  active: boolean;
+  group: THREE.Group;
+  core: THREE.Mesh;
+  corona: THREE.Mesh;
+  light: THREE.PointLight;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  damage: number;
+  power: number;
+  radius: number;
+  age: number;
+  maxAge: number;
+  trailTimer: number;
+}
+
+interface TrailEmber {
+  active: boolean;
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  age: number;
+  maxAge: number;
+}
+
+export interface FireballHitEvent {
+  point: THREE.Vector3;
+  surfaceMaterial: SurfaceMaterial;
+  buildingResult?: BuildingDamageResult;
+}
+
+const _centerNDC = new THREE.Vector2(0, 0);
+const _staffPos = new THREE.Vector3();
+const _aimTarget = new THREE.Vector3();
+const _camForward = new THREE.Vector3();
+const _nextPos = new THREE.Vector3();
+const _moveDir = new THREE.Vector3();
+const _hitNormal = new THREE.Vector3();
+const _normalMatrix = new THREE.Matrix3();
+
+function isEffectivelyVisible(obj: THREE.Object3D | null): boolean {
+  let cur: THREE.Object3D | null = obj;
+  while (cur) {
+    if (!cur.visible) return false;
+    cur = cur.parent;
+  }
+  return true;
+}
+
+export class FireballSystem {
+  private scene: THREE.Scene;
+  private physics: PhysicsWorld;
+  private debris: DebrisManager;
+  private audio: ImpactAudioManager;
+
+  private aimRaycaster = new THREE.Raycaster();
+  private sweepRaycaster = new THREE.Raycaster();
+
+  private pool: FireballSlot[] = [];
+  private trailPool: TrailEmber[] = [];
+
+  private charging = false;
+  private chargeMs = 0;
+  private lastLaunchMs = -9999;
+  private upperBodyAimTimer = 0;
+
+  // Charging orb attached in world space at staff tip
+  private chargeGroup = new THREE.Group();
+  private chargeCore: THREE.Mesh;
+  private chargeCorona: THREE.Mesh;
+  private chargeLight: THREE.PointLight;
+
+  // Shared geometries & materials
+  private coreGeo = new THREE.SphereGeometry(0.22, 14, 12);
+  private coronaGeo = new THREE.IcosahedronGeometry(0.32, 1);
+  private trailGeo = new THREE.OctahedronGeometry(0.08, 0);
+
+  private coreMat = new THREE.MeshBasicMaterial({ color: 0xfff7cc });
+  private coronaMat = new THREE.MeshBasicMaterial({
+    color: 0xf97316,
+    transparent: true,
+    opacity: 0.78,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  private trailMat = new THREE.MeshBasicMaterial({
+    color: 0xff922b,
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+
+  public onHit?: (event: FireballHitEvent) => void;
+
+  constructor(
+    scene: THREE.Scene,
+    physics: PhysicsWorld,
+    debris: DebrisManager,
+    audio: ImpactAudioManager
+  ) {
+    this.scene = scene;
+    this.physics = physics;
+    this.debris = debris;
+    this.audio = audio;
+
+    this.aimRaycaster.far = 90;
+
+    // Charging visual orb
+    this.chargeCore = new THREE.Mesh(this.coreGeo, this.coreMat);
+    this.chargeCorona = new THREE.Mesh(this.coronaGeo, this.coronaMat);
+    this.chargeLight = new THREE.PointLight(0xff8a2b, 3.0, 7.5, 2);
+    this.chargeGroup.add(this.chargeCore, this.chargeCorona, this.chargeLight);
+    this.chargeGroup.visible = false;
+    this.scene.add(this.chargeGroup);
+
+    // Pre-allocate 10 reusable fireball projectiles
+    for (let i = 0; i < 10; i++) {
+      const group = new THREE.Group();
+      const core = new THREE.Mesh(this.coreGeo, this.coreMat);
+      const corona = new THREE.Mesh(this.coronaGeo, this.coronaMat);
+      const light = new THREE.PointLight(0xff7b29, 3.8, 9.5, 2);
+      group.add(core, corona, light);
+      group.visible = false;
+      this.scene.add(group);
+
+      this.pool.push({
+        active: false,
+        group,
+        core,
+        corona,
+        light,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        damage: GAME_CONFIG.spells.fireball.damage,
+        power: 1,
+        radius: GAME_CONFIG.spells.fireball.radius,
+        age: 0,
+        maxAge: 3.2,
+        trailTimer: 0,
+      });
+    }
+
+    // Pre-allocate 64 reusable trail ember particles
+    for (let i = 0; i < 64; i++) {
+      const mesh = new THREE.Mesh(this.trailGeo, this.trailMat);
+      mesh.visible = false;
+      this.scene.add(mesh);
+      this.trailPool.push({
+        active: false,
+        mesh,
+        vel: new THREE.Vector3(),
+        age: 0,
+        maxAge: 0.32,
+      });
+    }
+  }
+
+  public get isCharging(): boolean {
+    return this.charging;
+  }
+
+  public get isAimingUpperBody(): boolean {
+    return this.charging || this.upperBodyAimTimer > 0;
+  }
+
+  public get chargeRatio(): number {
+    if (!this.charging) return 0;
+    const { minChargeMs, maxChargeMs } = GAME_CONFIG.spells.fireball;
+    return THREE.MathUtils.clamp(
+      (this.chargeMs - minChargeMs) / (maxChargeMs - minChargeMs),
+      0,
+      1
+    );
+  }
+
+  public getCooldownRemainingRatio(): number {
+    const elapsed = performance.now() - this.lastLaunchMs;
+    const cd = GAME_CONFIG.spells.fireball.cooldownMs;
+    if (elapsed >= cd) return 0;
+    return Math.max(0, Math.min(1, (cd - elapsed) / cd));
+  }
+
+  public startCharge(currentMana: number): boolean {
+    if (this.charging) return false;
+    const now = performance.now();
+    if (now - this.lastLaunchMs < GAME_CONFIG.spells.fireball.cooldownMs) return false;
+    if (currentMana < GAME_CONFIG.spells.fireball.manaCost) return false;
+
+    this.charging = true;
+    this.chargeMs = 0;
+    this.chargeGroup.visible = true;
+    this.chargeGroup.scale.setScalar(0.35);
+    this.audio.startChargeHum();
+    return true;
+  }
+
+  public cancelCharge(): void {
+    if (!this.charging) return;
+    this.charging = false;
+    this.chargeMs = 0;
+    this.chargeGroup.visible = false;
+    this.audio.stopChargeHum();
+  }
+
+  public computeCrosshairAimTarget(
+    camera: THREE.PerspectiveCamera,
+    world: VillageWorldHandles,
+    outTarget: THREE.Vector3
+  ): THREE.Vector3 {
+    this.aimRaycaster.setFromCamera(_centerNDC, camera);
+    const hits = this.aimRaycaster.intersectObjects(world.collidableTargets, true);
+
+    // Ignore hits between camera and wizard (~4.2m from camera)
+    const minAimDist = 4.2;
+    for (const h of hits) {
+      if (h.distance >= minAimDist && isEffectivelyVisible(h.object)) {
+        outTarget.copy(h.point);
+        return outTarget;
+      }
+    }
+
+    camera.getWorldDirection(_camForward);
+    outTarget.copy(camera.position).addScaledVector(_camForward, 72);
+    return outTarget;
+  }
+
+  public releaseAndLaunch(
+    camera: THREE.PerspectiveCamera,
+    wizard: PlayableWizardRig,
+    world: VillageWorldHandles,
+    consumeMana: (amount: number) => boolean
+  ): boolean {
+    if (!this.charging) return false;
+
+    const ratio = this.chargeRatio;
+    this.charging = false;
+    this.chargeGroup.visible = false;
+    this.chargeMs = 0;
+
+    if (!consumeMana(GAME_CONFIG.spells.fireball.manaCost)) {
+      this.audio.stopChargeHum();
+      return false;
+    }
+
+    this.lastLaunchMs = performance.now();
+    this.upperBodyAimTimer = 0.45;
+    this.audio.playFireballLaunch(ratio);
+
+    const slot = this.pool.find((s) => !s.active) ?? this.pool[0];
+    wizard.getStaffTipWorldPosition(_staffPos);
+    this.computeCrosshairAimTarget(camera, world, _aimTarget);
+
+    _moveDir.subVectors(_aimTarget, _staffPos);
+    if (_moveDir.lengthSq() < 0.01) {
+      camera.getWorldDirection(_moveDir);
+    }
+    _moveDir.normalize();
+
+    const power = 1 + ratio * 0.45;
+    const speed = GAME_CONFIG.spells.fireball.speed * (0.95 + ratio * 0.22);
+
+    slot.active = true;
+    slot.age = 0;
+    slot.trailTimer = 0;
+    slot.power = power;
+    slot.damage = Math.round(GAME_CONFIG.spells.fireball.damage * power);
+    slot.radius = GAME_CONFIG.spells.fireball.radius * (0.9 + ratio * 0.35);
+    slot.pos.copy(_staffPos);
+    slot.vel.copy(_moveDir).multiplyScalar(speed);
+    slot.group.position.copy(_staffPos);
+    slot.group.scale.setScalar(0.85 + ratio * 0.45);
+    slot.group.visible = true;
+
+    return true;
+  }
+
+  private spawnTrailEmber(origin: THREE.Vector3, scale: number): void {
+    const slot = this.trailPool.find((e) => !e.active);
+    if (!slot) return;
+    slot.active = true;
+    slot.age = 0;
+    slot.maxAge = 0.24 + Math.random() * 0.14;
+    slot.mesh.position.copy(origin);
+    slot.mesh.scale.setScalar(scale);
+    slot.mesh.visible = true;
+    slot.vel.set(
+      (Math.random() - 0.5) * 1.8,
+      0.7 + Math.random() * 1.4,
+      (Math.random() - 0.5) * 1.8
+    );
+  }
+
+  public update(
+    delta: number,
+    elapsed: number,
+    wizard: PlayableWizardRig,
+    world: VillageWorldHandles
+  ): void {
+    if (this.upperBodyAimTimer > 0) {
+      this.upperBodyAimTimer = Math.max(0, this.upperBodyAimTimer - delta);
+    }
+
+    // 1. Update Charging Orb on Wizard's Staff
+    if (this.charging) {
+      this.chargeMs += delta * 1000;
+      const r = this.chargeRatio;
+      wizard.getStaffTipWorldPosition(_staffPos);
+      this.chargeGroup.position.copy(_staffPos);
+      const pulse = 1 + Math.sin(elapsed * 22) * 0.08;
+      this.chargeGroup.scale.setScalar((0.38 + r * 0.72) * pulse);
+      this.chargeCorona.rotation.y += delta * 5.2;
+      this.chargeCorona.rotation.x += delta * 3.1;
+      this.chargeLight.intensity = 2.4 + r * 3.5;
+      this.audio.updateChargeHum(r);
+
+      if (Math.random() < 0.45) {
+        this.spawnTrailEmber(_staffPos, 0.55 + r * 0.5);
+      }
+    }
+
+    // 2. Advance Active Projectiles with Swept Collision Detection
+    for (const fb of this.pool) {
+      if (!fb.active) continue;
+
+      fb.age += delta;
+      if (fb.age >= fb.maxAge) {
+        fb.active = false;
+        fb.group.visible = false;
+        continue;
+      }
+
+      // Subtle gravity arc for distant shots while keeping crosshair pinpoint accurate
+      fb.vel.y -= 1.4 * delta;
+      _nextPos.copy(fb.pos).addScaledVector(fb.vel, delta);
+
+      _moveDir.subVectors(_nextPos, fb.pos);
+      const stepDist = _moveDir.length();
+      if (stepDist > 0.0001) {
+        _moveDir.divideScalar(stepDist);
+
+        // Swept Three.js raycast along projectile path
+        this.sweepRaycaster.set(fb.pos, _moveDir);
+        this.sweepRaycaster.near = 0;
+        this.sweepRaycaster.far = stepDist + fb.radius;
+
+        const meshHits = this.sweepRaycaster.intersectObjects(world.collidableTargets, true);
+        let chosenHit: THREE.Intersection | null = null;
+        for (const h of meshHits) {
+          if (isEffectivelyVisible(h.object)) {
+            chosenHit = h;
+            break;
+          }
+        }
+
+        if (chosenHit) {
+          if (chosenHit.face) {
+            _normalMatrix.getNormalMatrix(chosenHit.object.matrixWorld);
+            _hitNormal.copy(chosenHit.face.normal).applyMatrix3(_normalMatrix).normalize();
+          } else {
+            _hitNormal.copy(_moveDir).negate();
+          }
+          const tag = (chosenHit.object.userData.destructible as DestructibleTag | undefined) ?? {
+            kind: 'ground',
+            surfaceMaterial: 'ground' as SurfaceMaterial,
+          };
+          this.handleImpact(fb, chosenHit.point, _hitNormal, tag, wizard, world);
+          continue;
+        }
+
+        // Rapier static raycast fail-safe (catches thin collider faces)
+        const rapierHit = this.physics.castStaticRay(fb.pos, _moveDir, stepDist + fb.radius);
+        if (rapierHit) {
+          const hitPt = new THREE.Vector3(rapierHit.point.x, rapierHit.point.y, rapierHit.point.z);
+          const hitN = new THREE.Vector3(rapierHit.normal.x, rapierHit.normal.y, rapierHit.normal.z);
+          const mat: SurfaceMaterial =
+            hitPt.y < 0.15 ? getGroundSurfaceMaterial(hitPt.x, hitPt.z) : 'stone';
+          this.handleImpact(
+            fb,
+            hitPt,
+            hitN,
+            { kind: hitPt.y < 0.15 ? 'ground' : 'prop', surfaceMaterial: mat },
+            wizard,
+            world
+          );
+          continue;
+        }
+      }
+
+      // Terrain floor fail-safe
+      const gh = groundHeightAt(_nextPos.x, _nextPos.z);
+      if (_nextPos.y <= gh + fb.radius * 0.5) {
+        _nextPos.y = gh + 0.05;
+        _hitNormal.set(0, 1, 0);
+        const gMat = getGroundSurfaceMaterial(_nextPos.x, _nextPos.z);
+        this.handleImpact(
+          fb,
+          _nextPos,
+          _hitNormal,
+          { kind: 'ground', surfaceMaterial: gMat },
+          wizard,
+          world
+        );
+        continue;
+      }
+
+      fb.pos.copy(_nextPos);
+      fb.group.position.copy(fb.pos);
+      fb.corona.rotation.y += delta * 9.0;
+      fb.corona.rotation.z += delta * 6.5;
+
+      fb.trailTimer += delta;
+      if (fb.trailTimer >= 0.018) {
+        fb.trailTimer = 0;
+        this.spawnTrailEmber(fb.pos, 0.85 * fb.power);
+      }
+    }
+
+    // 3. Update Trail Ember Particles
+    for (const ember of this.trailPool) {
+      if (!ember.active) continue;
+      ember.age += delta;
+      const t = ember.age / ember.maxAge;
+      if (t >= 1) {
+        ember.active = false;
+        ember.mesh.visible = false;
+        continue;
+      }
+      ember.mesh.position.addScaledVector(ember.vel, delta);
+      ember.mesh.scale.setScalar(Math.max(0.05, 1 - t));
+    }
+  }
+
+  private handleImpact(
+    fb: FireballSlot,
+    point: THREE.Vector3,
+    normal: THREE.Vector3,
+    tag: DestructibleTag,
+    wizard: PlayableWizardRig,
+    world: VillageWorldHandles
+  ): void {
+    fb.active = false;
+    fb.group.visible = false;
+
+    let surfaceMaterial: SurfaceMaterial = tag.surfaceMaterial;
+    if (tag.kind === 'ground') {
+      surfaceMaterial = getGroundSurfaceMaterial(point.x, point.z);
+    }
+
+    // 1. Visual & Audio Impact Feedback
+    this.debris.spawnImpactFX(point, normal, surfaceMaterial, fb.power);
+    this.debris.addCameraShake(0.28 * fb.power);
+    const distToPlayer = point.distanceTo(wizard.root.position);
+    this.audio.playImpact(surfaceMaterial, distToPlayer);
+
+    // 2. Apply Destruction Damage
+    let buildingResult: BuildingDamageResult | undefined;
+    if (tag.kind === 'floorboard' && tag.plankId) {
+      const broken = applyFloorboardImpact(
+        world.buildings,
+        tag.plankId,
+        fb.damage,
+        point,
+        this.physics,
+        this.debris
+      );
+      if (broken) {
+        this.debris.addCameraShake(0.22);
+      }
+    } else if (tag.kind === 'building' && tag.buildingId) {
+      buildingResult = applyBuildingImpact(
+        world.buildings,
+        tag.buildingId,
+        fb.damage,
+        point,
+        this.physics,
+        this.debris
+      );
+      if (buildingResult.collapsedNow) {
+        this.audio.playBuildingCollapse();
+        this.debris.addCameraShake(0.6);
+      } else if (buildingResult.stageChanged) {
+        this.debris.addCameraShake(0.36);
+      }
+    }
+
+    this.onHit?.({ point: point.clone(), surfaceMaterial, buildingResult });
+  }
+
+  public dispose(): void {
+    this.audio.stopChargeHum();
+    this.scene.remove(this.chargeGroup);
+    for (const fb of this.pool) this.scene.remove(fb.group);
+    for (const e of this.trailPool) this.scene.remove(e.mesh);
+    this.coreGeo.dispose();
+    this.coronaGeo.dispose();
+    this.trailGeo.dispose();
+    this.coreMat.dispose();
+    this.coronaMat.dispose();
+    this.trailMat.dispose();
+  }
+}

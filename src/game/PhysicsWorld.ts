@@ -1,0 +1,265 @@
+import RAPIER from '@dimforge/rapier3d-compat';
+import { GAME_CONFIG } from './GameConfig';
+
+// Collision group bitmasks: high 16 bits = membership, low 16 bits = filter
+const GROUP_STATIC_WORLD = (0x0001 << 16) | 0xffff;
+const GROUP_DEBRIS = (0x0002 << 16) | (0x0001 | 0x0002);
+const PLAYER_FILTER_GROUPS = (0x0004 << 16) | 0x0001;
+
+export interface DynamicDebrisBody {
+  body: RAPIER.RigidBody;
+  collider: RAPIER.Collider;
+}
+
+export interface RaycastHitResult {
+  distance: number;
+  point: { x: number; y: number; z: number };
+  normal: { x: number; y: number; z: number };
+  colliderHandle: number;
+}
+
+export class PhysicsWorld {
+  public readonly world: RAPIER.World;
+  private charBody: RAPIER.RigidBody;
+  private charCollider: RAPIER.Collider;
+  private controller: RAPIER.KinematicCharacterController;
+  private colliders = new Map<number, RAPIER.Collider>();
+  private grounded = true;
+
+  private constructor(world: RAPIER.World) {
+    this.world = world;
+
+    // Permanent ground plane collider (top surface at y = 0)
+    const groundBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0));
+    const groundCol = world.createCollider(
+      RAPIER.ColliderDesc.cuboid(GAME_CONFIG.world.size * 0.6, 0.5, GAME_CONFIG.world.size * 0.6)
+        .setCollisionGroups(GROUP_STATIC_WORLD)
+        .setFriction(0.85)
+        .setRestitution(0.15),
+      groundBody
+    );
+    this.colliders.set(groundCol.handle, groundCol);
+
+    // Kinematic capsule character controller for the player wizard
+    const sp = GAME_CONFIG.world.spawnPosition;
+    const bodyDesc = RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(sp.x, sp.y, sp.z);
+    this.charBody = world.createRigidBody(bodyDesc);
+
+    const colDesc = RAPIER.ColliderDesc.capsule(
+      GAME_CONFIG.player.capsuleHalfHeight,
+      GAME_CONFIG.player.capsuleRadius
+    ).setCollisionGroups((0x0004 << 16) | 0x0001);
+    this.charCollider = world.createCollider(colDesc, this.charBody);
+
+    this.controller = world.createCharacterController(0.02);
+    this.controller.setMaxSlopeClimbAngle((45 * Math.PI) / 180);
+    this.controller.setMinSlopeSlideAngle((30 * Math.PI) / 180);
+    this.controller.enableAutostep(0.42, 0.18, true);
+    this.controller.enableSnapToGround(0.35);
+    this.controller.setApplyImpulsesToDynamicBodies(false);
+  }
+
+  public static async create(): Promise<PhysicsWorld> {
+    await RAPIER.init();
+    const world = new RAPIER.World({ x: 0, y: GAME_CONFIG.world.gravity, z: 0 });
+    return new PhysicsWorld(world);
+  }
+
+  public addStaticBoxCollider(
+    cx: number,
+    cy: number,
+    cz: number,
+    hx: number,
+    hy: number,
+    hz: number,
+    rotY = 0
+  ): number {
+    const halfAngle = rotY * 0.5;
+    const bodyDesc = RAPIER.RigidBodyDesc.fixed()
+      .setTranslation(cx, cy, cz)
+      .setRotation({ x: 0, y: Math.sin(halfAngle), z: 0, w: Math.cos(halfAngle) });
+    const body = this.world.createRigidBody(bodyDesc);
+    const col = this.world.createCollider(
+      RAPIER.ColliderDesc.cuboid(hx, hy, hz)
+        .setCollisionGroups(GROUP_STATIC_WORLD)
+        .setFriction(0.75)
+        .setRestitution(0.18),
+      body
+    );
+    this.colliders.set(col.handle, col);
+    return col.handle;
+  }
+
+  public addStaticOrientedBoxCollider(
+    cx: number,
+    cy: number,
+    cz: number,
+    hx: number,
+    hy: number,
+    hz: number,
+    qx: number,
+    qy: number,
+    qz: number,
+    qw: number
+  ): number {
+    const bodyDesc = RAPIER.RigidBodyDesc.fixed()
+      .setTranslation(cx, cy, cz)
+      .setRotation({ x: qx, y: qy, z: qz, w: qw });
+    const body = this.world.createRigidBody(bodyDesc);
+    const col = this.world.createCollider(
+      RAPIER.ColliderDesc.cuboid(hx, hy, hz)
+        .setCollisionGroups(GROUP_STATIC_WORLD)
+        .setFriction(0.75)
+        .setRestitution(0.18),
+      body
+    );
+    this.colliders.set(col.handle, col);
+    return col.handle;
+  }
+
+  public addStaticCylinderCollider(
+    cx: number,
+    cy: number,
+    cz: number,
+    halfHeight: number,
+    radius: number
+  ): number {
+    const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(cx, cy, cz));
+    const col = this.world.createCollider(
+      RAPIER.ColliderDesc.cylinder(halfHeight, radius)
+        .setCollisionGroups(GROUP_STATIC_WORLD)
+        .setFriction(0.75),
+      body
+    );
+    this.colliders.set(col.handle, col);
+    return col.handle;
+  }
+
+  public removeCollider(handle: number): void {
+    const col = this.colliders.get(handle);
+    if (!col) return;
+    const parent = col.parent();
+    this.world.removeCollider(col, true);
+    if (parent && parent.numColliders() === 0) {
+      this.world.removeRigidBody(parent);
+    }
+    this.colliders.delete(handle);
+  }
+
+  public createDynamicBoxBody(
+    position: { x: number; y: number; z: number },
+    rotation: { x: number; y: number; z: number; w: number },
+    halfExtents: { x: number; y: number; z: number },
+    impulse: { x: number; y: number; z: number },
+    torqueImpulse: { x: number; y: number; z: number },
+    options?: { friction?: number; restitution?: number; density?: number }
+  ): DynamicDebrisBody {
+    const bodyDesc = RAPIER.RigidBodyDesc.dynamic()
+      .setTranslation(position.x, position.y, position.z)
+      .setRotation(rotation)
+      .setLinearDamping(0.24)
+      .setAngularDamping(0.36);
+
+    const body = this.world.createRigidBody(bodyDesc);
+    const colDesc = RAPIER.ColliderDesc.cuboid(
+      Math.max(0.06, halfExtents.x),
+      Math.max(0.05, halfExtents.y),
+      Math.max(0.06, halfExtents.z)
+    )
+      .setCollisionGroups(GROUP_DEBRIS)
+      .setFriction(options?.friction ?? 0.78)
+      .setRestitution(options?.restitution ?? 0.24)
+      .setDensity(options?.density ?? 1.2);
+
+    const collider = this.world.createCollider(colDesc, body);
+    body.applyImpulse(impulse, true);
+    body.applyTorqueImpulse(torqueImpulse, true);
+    return { body, collider };
+  }
+
+  public removeDynamicBody(debris: DynamicDebrisBody): void {
+    if (this.world.bodies.contains(debris.body.handle)) {
+      this.world.removeRigidBody(debris.body);
+    }
+  }
+
+  public castStaticRay(
+    origin: { x: number; y: number; z: number },
+    dir: { x: number; y: number; z: number },
+    maxToi: number
+  ): RaycastHitResult | null {
+    const ray = new RAPIER.Ray(origin, dir);
+    const hit = this.world.castRayAndGetNormal(
+      ray,
+      maxToi,
+      true,
+      undefined,
+      PLAYER_FILTER_GROUPS,
+      this.charCollider
+    );
+    if (!hit) return null;
+    const pt = ray.pointAt(hit.timeOfImpact);
+    return {
+      distance: hit.timeOfImpact,
+      point: { x: pt.x, y: pt.y, z: pt.z },
+      normal: { x: hit.normal.x, y: hit.normal.y, z: hit.normal.z },
+      colliderHandle: hit.collider.handle,
+    };
+  }
+
+  public movePlayer(
+    desiredDx: number,
+    desiredDy: number,
+    desiredDz: number
+  ): { x: number; y: number; z: number; grounded: boolean } {
+    this.controller.computeColliderMovement(
+      this.charCollider,
+      {
+        x: desiredDx,
+        y: desiredDy,
+        z: desiredDz,
+      },
+      undefined,
+      PLAYER_FILTER_GROUPS
+    );
+
+    const corrected = this.controller.computedMovement();
+    const cur = this.charBody.translation();
+    const nextPos = {
+      x: cur.x + corrected.x,
+      y: cur.y + corrected.y,
+      z: cur.z + corrected.z,
+    };
+
+    this.charBody.setNextKinematicTranslation(nextPos);
+    this.world.step();
+
+    this.grounded = this.controller.computedGrounded();
+    const footY = nextPos.y - (GAME_CONFIG.player.capsuleHalfHeight + GAME_CONFIG.player.capsuleRadius);
+
+    return {
+      x: nextPos.x,
+      y: Math.max(0, footY),
+      z: nextPos.z,
+      grounded: this.grounded,
+    };
+  }
+
+  public getPlayerFootPosition(): { x: number; y: number; z: number } {
+    const cur = this.charBody.translation();
+    return {
+      x: cur.x,
+      y: Math.max(0, cur.y - (GAME_CONFIG.player.capsuleHalfHeight + GAME_CONFIG.player.capsuleRadius)),
+      z: cur.z,
+    };
+  }
+
+  public isGrounded(): boolean {
+    return this.grounded;
+  }
+
+  public dispose(): void {
+    this.colliders.clear();
+    this.world.free();
+  }
+}

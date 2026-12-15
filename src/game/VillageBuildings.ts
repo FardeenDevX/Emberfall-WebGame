@@ -1,0 +1,1000 @@
+import * as THREE from 'three';
+import { GAME_CONFIG } from './GameConfig';
+import { SurfaceMaterial } from './ImpactAudio';
+import { PhysicsWorld } from './PhysicsWorld';
+import { VillageTextureSet } from './VillageTextures';
+import { DebrisManager } from './DebrisManager';
+
+export type BuildingDamageStage = 0 | 1 | 2 | 3;
+
+export interface DestructibleTag {
+  kind: 'building' | 'floorboard' | 'prop' | 'tree' | 'ground';
+  buildingId?: string;
+  sectionKey?: string;
+  plankId?: string;
+  propName?: string;
+  surfaceMaterial: SurfaceMaterial;
+}
+
+interface BuildingSection {
+  key: string;
+  mesh: THREE.Object3D;
+  halfExtents: THREE.Vector3;
+  material: SurfaceMaterial;
+  colliderHandles: number[];
+  detached: boolean;
+  priority: number; // 1 = primary wall/roof, 2 = chimney/beam/gable, 3 = minor trim
+  upwardBoost: number;
+}
+
+interface FloorboardPlank {
+  id: string;
+  mesh: THREE.Mesh;
+  mat: THREE.MeshStandardMaterial;
+  halfExtents: THREE.Vector3;
+  colliderHandle: number | null;
+  health: number;
+  maxHealth: number;
+  broken: boolean;
+}
+
+export interface BuildingStructure {
+  id: string;
+  name: string;
+  center: THREE.Vector3;
+  group: THREE.Group;
+  colliderHandles: number[];
+  health: number;
+  maxHealth: number;
+  damageStage: BuildingDamageStage;
+  sections: BuildingSection[];
+  floorboards: FloorboardPlank[];
+  plasterMat: THREE.MeshStandardMaterial;
+  woodMat: THREE.MeshStandardMaterial;
+  roofMat: THREE.MeshStandardMaterial;
+  windowGlowMat: THREE.MeshStandardMaterial;
+  smokeTimer: number;
+}
+
+export interface HouseBlueprint {
+  id: string;
+  name: string;
+  style: 'cottage_porch' | 'two_story_manor' | 'workshop_leanto';
+  x: number;
+  z: number;
+  rotY: number;
+  slateRoof?: boolean;
+  hasForge?: boolean;
+}
+
+const _tmpPos = new THREE.Vector3();
+const _tmpQuat = new THREE.Quaternion();
+const _smokePos = new THREE.Vector3();
+
+function tagRecursive(obj: THREE.Object3D, tag: DestructibleTag): void {
+  obj.traverse((child) => {
+    child.userData.destructible = tag;
+  });
+}
+
+export interface BuildingDamageResult {
+  hitBuilding: boolean;
+  buildingName?: string;
+  newStage?: BuildingDamageStage;
+  stageChanged: boolean;
+  collapsedNow: boolean;
+  floorboardBroken: boolean;
+}
+
+export function buildMedievalHouses(
+  parent: THREE.Group,
+  textures: VillageTextureSet,
+  physics: PhysicsWorld,
+  isSoftwareGl: boolean,
+  track: <T extends { dispose: () => void }>(item: T) => T
+): BuildingStructure[] {
+  const basePlasterMat = track(
+    new THREE.MeshStandardMaterial({
+      map: textures.plasterMap,
+      roughness: 0.88,
+      metalness: 0.02,
+    })
+  );
+  const stoneMat = track(
+    new THREE.MeshStandardMaterial({
+      map: textures.stoneMap,
+      bumpMap: textures.stoneBump,
+      bumpScale: 0.05,
+      roughness: 0.84,
+      metalness: 0.08,
+    })
+  );
+  const baseTimberMat = track(
+    new THREE.MeshStandardMaterial({
+      map: textures.woodMap,
+      bumpMap: textures.woodBump,
+      bumpScale: 0.035,
+      color: 0x8b6245,
+      roughness: 0.78,
+      metalness: 0.06,
+    })
+  );
+  const darkWoodMat = track(
+    new THREE.MeshStandardMaterial({
+      map: textures.woodMap,
+      bumpMap: textures.woodBump,
+      bumpScale: 0.035,
+      color: 0x5c3e2b,
+      roughness: 0.82,
+      metalness: 0.05,
+    })
+  );
+  const baseRoofRedMat = track(
+    new THREE.MeshStandardMaterial({
+      map: textures.roofRedMap,
+      bumpMap: textures.roofBump,
+      bumpScale: 0.05,
+      roughness: 0.78,
+      metalness: 0.05,
+    })
+  );
+  const baseRoofSlateMat = track(
+    new THREE.MeshStandardMaterial({
+      map: textures.roofSlateMap,
+      bumpMap: textures.roofBump,
+      bumpScale: 0.05,
+      roughness: 0.74,
+      metalness: 0.1,
+    })
+  );
+  const baseWindowGlowMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xffdf9a,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 2.1,
+      roughness: 0.25,
+    })
+  );
+  const ironMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x2a2f3a, roughness: 0.45, metalness: 0.82 })
+  );
+  const forgeEmberMat = track(
+    new THREE.MeshStandardMaterial({
+      color: 0xff6b2b,
+      emissive: 0xea580c,
+      emissiveIntensity: 2.8,
+      roughness: 0.4,
+    })
+  );
+  const flowerLeafMat = track(
+    new THREE.MeshStandardMaterial({ color: 0x3b5e2b, roughness: 0.85 })
+  );
+  const flowerBloomMat = track(
+    new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.7 })
+  );
+  const interiorFloorMat = track(
+    new THREE.MeshStandardMaterial({
+      map: textures.woodMap,
+      color: 0x3f2a1d,
+      roughness: 0.9,
+    })
+  );
+
+  // Shared Geometries
+  const plinthGeo = track(new THREE.BoxGeometry(6.7, 0.44, 5.5));
+  const interiorDeckGeo = track(new THREE.BoxGeometry(5.9, 0.16, 4.7));
+  const wallFBGeo = track(new THREE.BoxGeometry(6.1, 2.95, 0.28));
+  const wallSideGeo = track(new THREE.BoxGeometry(0.28, 2.95, 4.9));
+  const lowerStoneFBGeo = track(new THREE.BoxGeometry(6.2, 2.4, 0.34));
+  const lowerStoneSideGeo = track(new THREE.BoxGeometry(0.34, 2.4, 5.0));
+  const cornerBeamGeo = track(new THREE.BoxGeometry(0.26, 3.05, 0.26));
+  const horizBeamGeo = track(new THREE.BoxGeometry(6.3, 0.22, 0.26));
+  const sideHorizBeamGeo = track(new THREE.BoxGeometry(0.26, 0.22, 5.1));
+  const braceGeo = track(new THREE.BoxGeometry(0.14, 2.1, 0.16));
+  const roofSlopeGeo = track(new THREE.BoxGeometry(7.2, 0.2, 3.65));
+  const roofTileClusterGeo = track(new THREE.BoxGeometry(1.15, 0.1, 0.85));
+  const ridgeBeamGeo = track(new THREE.BoxGeometry(7.45, 0.22, 0.24));
+  const rafterGeo = track(new THREE.BoxGeometry(0.14, 0.16, 3.85));
+  const doorFrameGeo = track(new THREE.BoxGeometry(1.36, 2.25, 0.2));
+  const doorLeafGeo = track(new THREE.BoxGeometry(1.06, 2.1, 0.14));
+  const winFrameGeo = track(new THREE.BoxGeometry(1.12, 1.12, 0.18));
+  const winGlassGeo = track(new THREE.BoxGeometry(0.86, 0.86, 0.22));
+  const mullionVGeo = track(new THREE.BoxGeometry(0.06, 0.9, 0.24));
+  const mullionHGeo = track(new THREE.BoxGeometry(0.9, 0.06, 0.24));
+  const shutterGeo = track(new THREE.BoxGeometry(0.26, 0.96, 0.08));
+  const chimneyBaseGeo = track(new THREE.BoxGeometry(0.95, 2.4, 0.95));
+  const chimneyCapGeo = track(new THREE.BoxGeometry(1.18, 0.22, 1.18));
+  const gablePrismGeo = track(createTriangularGableGeometry(6.1, 2.0, 4.85));
+  const handleGeo = track(new THREE.SphereGeometry(0.06, 8, 8));
+
+  // Porch & Balcony Plank Geometries (individual destructible floorboards)
+  const porchPlankGeo = track(new THREE.BoxGeometry(0.62, 0.2, 1.55));
+  const porchPostGeo = track(new THREE.BoxGeometry(0.16, 2.2, 0.16));
+  const porchRoofGeo = track(new THREE.BoxGeometry(2.85, 0.14, 1.75));
+  const balconyPlankGeo = track(new THREE.BoxGeometry(0.82, 0.18, 1.35));
+  const railPostGeo = track(new THREE.BoxGeometry(0.1, 0.85, 0.1));
+  const railBarGeo = track(new THREE.BoxGeometry(3.4, 0.1, 0.1));
+  const flowerBoxGeo = track(new THREE.BoxGeometry(0.95, 0.22, 0.28));
+  const foliageDotGeo = track(new THREE.DodecahedronGeometry(0.14, 0));
+
+  const blueprints: HouseBlueprint[] = [
+    { id: 'house-1', name: 'Bakery Cottage', style: 'cottage_porch', x: -13, z: -10, rotY: 0.15 },
+    { id: 'house-2', name: 'Blacksmith Forge', style: 'workshop_leanto', x: 13, z: -10, rotY: -0.2, slateRoof: true, hasForge: true },
+    { id: 'house-3', name: 'Alderman Manor', style: 'two_story_manor', x: -15, z: 12, rotY: Math.PI * 0.45, slateRoof: true },
+    { id: 'house-4', name: 'Weaver House', style: 'cottage_porch', x: 15, z: 12, rotY: -Math.PI * 0.45 },
+    { id: 'house-5', name: 'Tavern Hall', style: 'two_story_manor', x: -24, z: -2, rotY: Math.PI * 0.5 },
+    { id: 'house-6', name: 'Herbalist Hut', style: 'workshop_leanto', x: 24, z: -1, rotY: -Math.PI * 0.5, slateRoof: true, hasForge: false },
+  ];
+
+  const structures: BuildingStructure[] = [];
+
+  blueprints.forEach((bp) => {
+    const hGroup = new THREE.Group();
+    hGroup.position.set(bp.x, 0, bp.z);
+    hGroup.rotation.y = bp.rotY;
+
+    // Per-building cloned materials so charring/darkening is unique per house
+    const plasterMat = track(basePlasterMat.clone());
+    const woodMat = track(baseTimberMat.clone());
+    const roofMat = track((bp.slateRoof ? baseRoofSlateMat : baseRoofRedMat).clone());
+    const winGlowMat = track(baseWindowGlowMat.clone());
+
+    const sections: BuildingSection[] = [];
+    const floorboards: FloorboardPlank[] = [];
+    const allColliders: number[] = [];
+
+    const addWorldColliderForBox = (
+      localPos: THREE.Vector3,
+      hx: number,
+      hy: number,
+      hz: number,
+      localRotY = 0
+    ): number => {
+      hGroup.updateMatrixWorld(true);
+      _tmpPos.copy(localPos).applyMatrix4(hGroup.matrixWorld);
+      _tmpQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), bp.rotY + localRotY);
+      const handle = physics.addStaticOrientedBoxCollider(
+        _tmpPos.x,
+        _tmpPos.y,
+        _tmpPos.z,
+        hx,
+        hy,
+        hz,
+        _tmpQuat.x,
+        _tmpQuat.y,
+        _tmpQuat.z,
+        _tmpQuat.w
+      );
+      allColliders.push(handle);
+      return handle;
+    };
+
+    const registerSection = (
+      key: string,
+      mesh: THREE.Object3D,
+      halfExtents: THREE.Vector3,
+      material: SurfaceMaterial,
+      colliderHandles: number[],
+      priority: number,
+      upwardBoost = 4.6
+    ) => {
+      tagRecursive(mesh, {
+        kind: 'building',
+        buildingId: bp.id,
+        sectionKey: key,
+        surfaceMaterial: material,
+      });
+      sections.push({
+        key,
+        mesh,
+        halfExtents,
+        material,
+        colliderHandles,
+        detached: false,
+        priority,
+        upwardBoost,
+      });
+    };
+
+    const buildWindow = (
+      wx: number,
+      wy: number,
+      wz: number,
+      ry: number,
+      withFlowerBox: boolean
+    ): THREE.Group => {
+      const winGroup = new THREE.Group();
+      winGroup.position.set(wx, wy, wz);
+      winGroup.rotation.y = ry;
+
+      const frame = new THREE.Mesh(winFrameGeo, darkWoodMat);
+      const glass = new THREE.Mesh(winGlassGeo, winGlowMat);
+      const mv = new THREE.Mesh(mullionVGeo, darkWoodMat);
+      const mh = new THREE.Mesh(mullionHGeo, darkWoodMat);
+      const shutterL = new THREE.Mesh(shutterGeo, woodMat);
+      shutterL.position.set(-0.68, 0, 0.02);
+      const shutterR = new THREE.Mesh(shutterGeo, woodMat);
+      shutterR.position.set(0.68, 0, 0.02);
+
+      winGroup.add(frame, glass, mv, mh, shutterL, shutterR);
+
+      if (withFlowerBox) {
+        const box = new THREE.Mesh(flowerBoxGeo, darkWoodMat);
+        box.position.set(0, -0.62, 0.14);
+        winGroup.add(box);
+        for (let i = -1; i <= 1; i++) {
+          const leaf = new THREE.Mesh(foliageDotGeo, flowerLeafMat);
+          leaf.position.set(i * 0.26, -0.45, 0.16);
+          const bloom = new THREE.Mesh(foliageDotGeo, flowerBloomMat);
+          bloom.scale.setScalar(0.65);
+          bloom.position.set(i * 0.26 + 0.06, -0.37, 0.18);
+          winGroup.add(leaf, bloom);
+        }
+      }
+      return winGroup;
+    };
+
+    const buildDoor = (dx: number, dy: number, dz: number): THREE.Group => {
+      const dGroup = new THREE.Group();
+      dGroup.position.set(dx, dy, dz);
+      const frame = new THREE.Mesh(doorFrameGeo, darkWoodMat);
+      const leaf = new THREE.Mesh(doorLeafGeo, woodMat);
+      leaf.position.z = 0.05;
+      const handle = new THREE.Mesh(handleGeo, ironMat);
+      handle.position.set(0.36, -0.05, 0.14);
+      dGroup.add(frame, leaf, handle);
+      return dGroup;
+    };
+
+    const addModularRoof = (baseY: number) => {
+      const gable = new THREE.Mesh(gablePrismGeo, plasterMat);
+      gable.position.y = baseY;
+      gable.castShadow = !isSoftwareGl;
+      hGroup.add(gable);
+      registerSection('gable', gable, new THREE.Vector3(2.8, 0.9, 2.2), 'stone', [], 2, 5.2);
+
+      // Front Roof Section + Rafters + Loose Tile Cluster
+      const roofFGroup = new THREE.Group();
+      roofFGroup.position.set(0, baseY + 1.02, 1.48);
+      roofFGroup.rotation.x = 0.64;
+      const roofF = new THREE.Mesh(roofSlopeGeo, roofMat);
+      roofF.castShadow = !isSoftwareGl;
+      roofF.receiveShadow = !isSoftwareGl;
+      roofFGroup.add(roofF);
+      for (let x = -2.8; x <= 2.81; x += 1.4) {
+        const raf = new THREE.Mesh(rafterGeo, darkWoodMat);
+        raf.position.set(x, -0.1, -0.06);
+        roofFGroup.add(raf);
+      }
+      hGroup.add(roofFGroup);
+      registerSection('roof_front', roofFGroup, new THREE.Vector3(3.4, 0.25, 1.75), 'roof_tile', [], 1, 5.8);
+
+      // Detachable Roof Tile Clusters (pop off in Stage 1!)
+      const tileF = new THREE.Mesh(roofTileClusterGeo, roofMat);
+      tileF.position.set(-1.3, baseY + 1.24, 1.25);
+      tileF.rotation.x = 0.64;
+      hGroup.add(tileF);
+      registerSection('roof_tile_front', tileF, new THREE.Vector3(0.58, 0.08, 0.44), 'roof_tile', [], 3, 6.2);
+
+      // Back Roof Section + Rafters
+      const roofBGroup = new THREE.Group();
+      roofBGroup.position.set(0, baseY + 1.02, -1.48);
+      roofBGroup.rotation.x = -0.64;
+      const roofB = new THREE.Mesh(roofSlopeGeo, roofMat);
+      roofB.castShadow = !isSoftwareGl;
+      roofB.receiveShadow = !isSoftwareGl;
+      roofBGroup.add(roofB);
+      for (let x = -2.8; x <= 2.81; x += 1.4) {
+        const raf = new THREE.Mesh(rafterGeo, darkWoodMat);
+        raf.position.set(x, -0.1, 0.06);
+        roofBGroup.add(raf);
+      }
+      hGroup.add(roofBGroup);
+      registerSection('roof_back', roofBGroup, new THREE.Vector3(3.4, 0.25, 1.75), 'roof_tile', [], 1, 5.8);
+
+      const tileB = new THREE.Mesh(roofTileClusterGeo, roofMat);
+      tileB.position.set(1.4, baseY + 1.24, -1.25);
+      tileB.rotation.x = -0.64;
+      hGroup.add(tileB);
+      registerSection('roof_tile_back', tileB, new THREE.Vector3(0.58, 0.08, 0.44), 'roof_tile', [], 3, 6.2);
+
+      const ridge = new THREE.Mesh(ridgeBeamGeo, darkWoodMat);
+      ridge.position.set(0, baseY + 2.08, 0);
+      hGroup.add(ridge);
+      registerSection('ridge_beam', ridge, new THREE.Vector3(3.5, 0.14, 0.14), 'wood', [], 2, 6.0);
+    };
+
+    // Permanent Low Stone Foundation Plinth (never disappears, steppable when walls collapse)
+    const plinth = new THREE.Mesh(plinthGeo, stoneMat);
+    plinth.position.y = 0.22;
+    plinth.castShadow = !isSoftwareGl;
+    plinth.receiveShadow = !isSoftwareGl;
+    tagRecursive(plinth, { kind: 'building', buildingId: bp.id, sectionKey: 'plinth', surfaceMaterial: 'stone' });
+    hGroup.add(plinth);
+    addWorldColliderForBox(new THREE.Vector3(0, 0.2, 0), 3.35, 0.2, 2.75);
+
+    // Interior Dark Wood Floorboard Deck (exposed when walls are blasted open)
+    const interiorDeck = new THREE.Mesh(interiorDeckGeo, interiorFloorMat);
+    interiorDeck.position.y = 0.46;
+    interiorDeck.receiveShadow = !isSoftwareGl;
+    tagRecursive(interiorDeck, { kind: 'building', buildingId: bp.id, sectionKey: 'interior_floor', surfaceMaterial: 'wood' });
+    hGroup.add(interiorDeck);
+
+    if (bp.style === 'two_story_manor') {
+      // Lower Story: 4 Separate Stone Wall Panels + Colliders
+      const lowerFrontGroup = new THREE.Group();
+      const lFrontWall = new THREE.Mesh(lowerStoneFBGeo, stoneMat);
+      lFrontWall.position.set(0, 1.65, 2.38);
+      lFrontWall.castShadow = !isSoftwareGl;
+      lFrontWall.receiveShadow = !isSoftwareGl;
+      const door = buildDoor(0, 1.6, 2.58);
+      const winL = buildWindow(-1.85, 1.85, 2.58, 0, false);
+      const winR = buildWindow(1.85, 1.85, 2.58, 0, false);
+      lowerFrontGroup.add(lFrontWall, door, winL, winR);
+      hGroup.add(lowerFrontGroup);
+      const lfCol = addWorldColliderForBox(new THREE.Vector3(0, 1.65, 2.38), 3.1, 1.25, 0.24);
+      registerSection('wall_front', lowerFrontGroup, new THREE.Vector3(2.9, 1.15, 0.24), 'stone', [lfCol], 1, 4.4);
+
+      const lBackWall = new THREE.Mesh(lowerStoneFBGeo, stoneMat);
+      lBackWall.position.set(0, 1.65, -2.38);
+      lBackWall.castShadow = !isSoftwareGl;
+      hGroup.add(lBackWall);
+      const lbCol = addWorldColliderForBox(new THREE.Vector3(0, 1.65, -2.38), 3.1, 1.25, 0.24);
+      registerSection('wall_back', lBackWall, new THREE.Vector3(2.9, 1.15, 0.24), 'stone', [lbCol], 1, 4.4);
+
+      const lLeftWall = new THREE.Mesh(lowerStoneSideGeo, stoneMat);
+      lLeftWall.position.set(-2.98, 1.65, 0);
+      lLeftWall.castShadow = !isSoftwareGl;
+      hGroup.add(lLeftWall);
+      const llCol = addWorldColliderForBox(new THREE.Vector3(-2.98, 1.65, 0), 0.24, 1.25, 2.5);
+      registerSection('wall_left', lLeftWall, new THREE.Vector3(0.24, 1.15, 2.4), 'stone', [llCol], 1, 4.4);
+
+      const lRightWall = new THREE.Mesh(lowerStoneSideGeo, stoneMat);
+      lRightWall.position.set(2.98, 1.65, 0);
+      lRightWall.castShadow = !isSoftwareGl;
+      hGroup.add(lRightWall);
+      const lrCol = addWorldColliderForBox(new THREE.Vector3(2.98, 1.65, 0), 0.24, 1.25, 2.5);
+      registerSection('wall_right', lRightWall, new THREE.Vector3(0.24, 1.15, 2.4), 'stone', [lrCol], 1, 4.4);
+
+      // Upper Story Timber-Framed Walls + Balcony Floorboards
+      const uFrontGroup = new THREE.Group();
+      const uFront = new THREE.Mesh(wallFBGeo, plasterMat);
+      uFront.position.set(0, 4.35, 2.38);
+      uFront.castShadow = !isSoftwareGl;
+      const hbF1 = new THREE.Mesh(horizBeamGeo, darkWoodMat);
+      hbF1.position.set(0, 2.95, 2.46);
+      const hbF2 = new THREE.Mesh(horizBeamGeo, darkWoodMat);
+      hbF2.position.set(0, 5.8, 2.46);
+      const uWinL = buildWindow(-1.5, 4.4, 2.52, 0, true);
+      const uWinR = buildWindow(1.5, 4.4, 2.52, 0, true);
+      uFrontGroup.add(uFront, hbF1, hbF2, uWinL, uWinR);
+      hGroup.add(uFrontGroup);
+      registerSection('upper_front', uFrontGroup, new THREE.Vector3(2.9, 1.35, 0.24), 'wood', [], 1, 5.2);
+
+      const uBack = new THREE.Mesh(wallFBGeo, plasterMat);
+      uBack.position.set(0, 4.35, -2.38);
+      uBack.castShadow = !isSoftwareGl;
+      hGroup.add(uBack);
+      registerSection('upper_back', uBack, new THREE.Vector3(2.9, 1.35, 0.24), 'wood', [], 1, 5.2);
+
+      const uLeftGroup = new THREE.Group();
+      const uLeft = new THREE.Mesh(wallSideGeo, plasterMat);
+      uLeft.position.set(-2.98, 4.35, 0);
+      uLeft.castShadow = !isSoftwareGl;
+      const uWinSideL = buildWindow(-3.12, 4.4, 0, -Math.PI / 2, false);
+      uLeftGroup.add(uLeft, uWinSideL);
+      hGroup.add(uLeftGroup);
+      registerSection('upper_left', uLeftGroup, new THREE.Vector3(0.24, 1.35, 2.4), 'wood', [], 1, 5.2);
+
+      const uRightGroup = new THREE.Group();
+      const uRight = new THREE.Mesh(wallSideGeo, plasterMat);
+      uRight.position.set(2.98, 4.35, 0);
+      uRight.castShadow = !isSoftwareGl;
+      const uWinSideR = buildWindow(3.12, 4.4, 0, Math.PI / 2, false);
+      uRightGroup.add(uRight, uWinSideR);
+      hGroup.add(uRightGroup);
+      registerSection('upper_right', uRightGroup, new THREE.Vector3(0.24, 1.35, 2.4), 'wood', [], 1, 5.2);
+
+      // Upper corner beams
+      [
+        [-3.02, 2.42],
+        [3.02, 2.42],
+        [-3.02, -2.42],
+        [3.02, -2.42],
+      ].forEach(([bx, bz], idx) => {
+        const b = new THREE.Mesh(cornerBeamGeo, darkWoodMat);
+        b.position.set(bx, 4.35, bz);
+        hGroup.add(b);
+        registerSection(`beam_upper_${idx}`, b, new THREE.Vector3(0.14, 1.5, 0.14), 'wood', [], 2, 5.4);
+      });
+
+      // Individual Destructible Balcony Floorboards (4 planks)
+      for (let p = 0; p < 4; p++) {
+        const px = -1.275 + p * 0.85;
+        const plankMat = track(woodMat.clone());
+        const plank = new THREE.Mesh(balconyPlankGeo, plankMat);
+        plank.position.set(px, 2.95, 3.05);
+        plank.castShadow = !isSoftwareGl;
+        const plankId = `${bp.id}-balcony-${p}`;
+        tagRecursive(plank, {
+          kind: 'floorboard',
+          buildingId: bp.id,
+          plankId,
+          surfaceMaterial: 'wood',
+        });
+        hGroup.add(plank);
+        const colH = addWorldColliderForBox(new THREE.Vector3(px, 2.95, 3.05), 0.4, 0.09, 0.67);
+        floorboards.push({
+          id: plankId,
+          mesh: plank,
+          mat: plankMat,
+          halfExtents: new THREE.Vector3(0.4, 0.09, 0.67),
+          colliderHandle: colH,
+          health: GAME_CONFIG.destruction.floorboardMaxHealth,
+          maxHealth: GAME_CONFIG.destruction.floorboardMaxHealth,
+          broken: false,
+        });
+      }
+
+      // Balcony Railings
+      const railGroup = new THREE.Group();
+      const railTop = new THREE.Mesh(railBarGeo, darkWoodMat);
+      railTop.position.set(0, 3.8, 3.65);
+      railGroup.add(railTop);
+      for (let rx = -1.6; rx <= 1.61; rx += 0.8) {
+        const rp = new THREE.Mesh(railPostGeo, darkWoodMat);
+        rp.position.set(rx, 3.4, 3.65);
+        railGroup.add(rp);
+      }
+      hGroup.add(railGroup);
+      registerSection('balcony_rail', railGroup, new THREE.Vector3(1.6, 0.45, 0.12), 'wood', [], 3, 5.5);
+
+      addModularRoof(5.85);
+
+      // Chimney
+      const chimneyGroup = new THREE.Group();
+      chimneyGroup.position.set(2.15, 7.2, -0.9);
+      const chimney = new THREE.Mesh(chimneyBaseGeo, stoneMat);
+      const chCap = new THREE.Mesh(chimneyCapGeo, stoneMat);
+      chCap.position.y = 1.3;
+      chimneyGroup.add(chimney, chCap);
+      hGroup.add(chimneyGroup);
+      registerSection('chimney', chimneyGroup, new THREE.Vector3(0.5, 1.3, 0.5), 'stone', [], 2, 6.2);
+    } else {
+      // 1.5-Story Cottage Porch OR Workshop Lean-To with 4 Separate Wall Colliders
+      const fWallGroup = new THREE.Group();
+      const fWall = new THREE.Mesh(wallFBGeo, plasterMat);
+      fWall.position.set(0, 1.95, 2.36);
+      fWall.castShadow = !isSoftwareGl;
+      fWall.receiveShadow = !isSoftwareGl;
+      const door = buildDoor(0, 1.58, 2.52);
+      const winFL = buildWindow(-1.85, 2.08, 2.52, 0, true);
+      const winFR = buildWindow(1.85, 2.08, 2.52, 0, true);
+      const hbF = new THREE.Mesh(horizBeamGeo, darkWoodMat);
+      hbF.position.set(0, 3.4, 2.44);
+      fWallGroup.add(fWall, door, winFL, winFR, hbF);
+      hGroup.add(fWallGroup);
+      const fCol = addWorldColliderForBox(new THREE.Vector3(0, 1.95, 2.36), 3.05, 1.5, 0.22);
+      registerSection('wall_front', fWallGroup, new THREE.Vector3(2.9, 1.4, 0.22), 'wood', [fCol], 1, 4.8);
+
+      const bWallGroup = new THREE.Group();
+      const bWall = new THREE.Mesh(wallFBGeo, plasterMat);
+      bWall.position.set(0, 1.95, -2.36);
+      bWall.castShadow = !isSoftwareGl;
+      bWall.receiveShadow = !isSoftwareGl;
+      const hbB = new THREE.Mesh(horizBeamGeo, darkWoodMat);
+      hbB.position.set(0, 3.4, -2.44);
+      bWallGroup.add(bWall, hbB);
+      hGroup.add(bWallGroup);
+      const bCol = addWorldColliderForBox(new THREE.Vector3(0, 1.95, -2.36), 3.05, 1.5, 0.22);
+      registerSection('wall_back', bWallGroup, new THREE.Vector3(2.9, 1.4, 0.22), 'wood', [bCol], 1, 4.8);
+
+      const lWallGroup = new THREE.Group();
+      const lWall = new THREE.Mesh(wallSideGeo, plasterMat);
+      lWall.position.set(-2.96, 1.95, 0);
+      lWall.castShadow = !isSoftwareGl;
+      lWall.receiveShadow = !isSoftwareGl;
+      const hbL = new THREE.Mesh(sideHorizBeamGeo, darkWoodMat);
+      hbL.position.set(-3.04, 3.4, 0);
+      const brace1 = new THREE.Mesh(braceGeo, darkWoodMat);
+      brace1.position.set(-3.06, 1.95, 1.1);
+      brace1.rotation.x = 0.55;
+      const winL = buildWindow(-3.1, 2.08, 0, -Math.PI / 2, true);
+      lWallGroup.add(lWall, hbL, brace1, winL);
+      hGroup.add(lWallGroup);
+      const lCol = addWorldColliderForBox(new THREE.Vector3(-2.96, 1.95, 0), 0.22, 1.5, 2.45);
+      registerSection('wall_left', lWallGroup, new THREE.Vector3(0.22, 1.4, 2.35), 'wood', [lCol], 1, 4.8);
+
+      const rWallGroup = new THREE.Group();
+      const rWall = new THREE.Mesh(wallSideGeo, plasterMat);
+      rWall.position.set(2.96, 1.95, 0);
+      rWall.castShadow = !isSoftwareGl;
+      rWall.receiveShadow = !isSoftwareGl;
+      const hbR = new THREE.Mesh(sideHorizBeamGeo, darkWoodMat);
+      hbR.position.set(3.04, 3.4, 0);
+      const brace2 = new THREE.Mesh(braceGeo, darkWoodMat);
+      brace2.position.set(3.06, 1.95, -1.1);
+      brace2.rotation.x = -0.55;
+      const winR = buildWindow(3.1, 2.08, 0, Math.PI / 2, false);
+      rWallGroup.add(rWall, hbR, brace2, winR);
+      hGroup.add(rWallGroup);
+      const rCol = addWorldColliderForBox(new THREE.Vector3(2.96, 1.95, 0), 0.22, 1.5, 2.45);
+      registerSection('wall_right', rWallGroup, new THREE.Vector3(0.22, 1.4, 2.35), 'wood', [rCol], 1, 4.8);
+
+      // Corner Timber Beams
+      [
+        [-3.0, 2.42],
+        [3.0, 2.42],
+        [-3.0, -2.42],
+        [3.0, -2.42],
+      ].forEach(([bx, bz], idx) => {
+        const beam = new THREE.Mesh(cornerBeamGeo, darkWoodMat);
+        beam.position.set(bx, 1.98, bz);
+        beam.castShadow = !isSoftwareGl;
+        hGroup.add(beam);
+        registerSection(`corner_beam_${idx}`, beam, new THREE.Vector3(0.14, 1.5, 0.14), 'wood', [], 2, 5.4);
+      });
+
+      if (bp.style === 'cottage_porch') {
+        // 4 Individual Destructible Porch Floorboard Planks + Colliders
+        for (let p = 0; p < 4; p++) {
+          const px = -0.96 + p * 0.64;
+          const plankMat = track(woodMat.clone());
+          const plank = new THREE.Mesh(porchPlankGeo, plankMat);
+          plank.position.set(px, 0.25, 3.18);
+          plank.castShadow = !isSoftwareGl;
+          plank.receiveShadow = !isSoftwareGl;
+          const plankId = `${bp.id}-porch-${p}`;
+          tagRecursive(plank, {
+            kind: 'floorboard',
+            buildingId: bp.id,
+            plankId,
+            surfaceMaterial: 'wood',
+          });
+          hGroup.add(plank);
+          const colH = addWorldColliderForBox(new THREE.Vector3(px, 0.25, 3.18), 0.3, 0.1, 0.77);
+          floorboards.push({
+            id: plankId,
+            mesh: plank,
+            mat: plankMat,
+            halfExtents: new THREE.Vector3(0.3, 0.1, 0.77),
+            colliderHandle: colH,
+            health: GAME_CONFIG.destruction.floorboardMaxHealth,
+            maxHealth: GAME_CONFIG.destruction.floorboardMaxHealth,
+            broken: false,
+          });
+        }
+
+        const postL = new THREE.Mesh(porchPostGeo, darkWoodMat);
+        postL.position.set(-1.12, 1.45, 3.72);
+        const postR = new THREE.Mesh(porchPostGeo, darkWoodMat);
+        postR.position.set(1.12, 1.45, 3.72);
+        const pRoof = new THREE.Mesh(porchRoofGeo, roofMat);
+        pRoof.position.set(0, 2.75, 3.22);
+        pRoof.rotation.x = 0.34;
+        pRoof.castShadow = !isSoftwareGl;
+
+        const porchTopGroup = new THREE.Group();
+        porchTopGroup.add(postL, postR, pRoof);
+        hGroup.add(porchTopGroup);
+        registerSection('porch_canopy', porchTopGroup, new THREE.Vector3(1.4, 0.3, 0.85), 'roof_tile', [], 2, 5.2);
+      } else {
+        // Side Lean-To Canopy
+        const leanGroup = new THREE.Group();
+        const leanRoof = new THREE.Mesh(
+          track(new THREE.BoxGeometry(1.9, 0.14, 4.2)),
+          roofMat
+        );
+        leanRoof.position.set(3.85, 2.45, 0);
+        leanRoof.rotation.z = -0.32;
+        leanRoof.castShadow = !isSoftwareGl;
+        const lPost1 = new THREE.Mesh(porchPostGeo, darkWoodMat);
+        lPost1.position.set(4.5, 1.15, 1.85);
+        const lPost2 = new THREE.Mesh(porchPostGeo, darkWoodMat);
+        lPost2.position.set(4.5, 1.15, -1.85);
+        leanGroup.add(leanRoof, lPost1, lPost2);
+        hGroup.add(leanGroup);
+        registerSection('lean_to', leanGroup, new THREE.Vector3(0.95, 0.2, 2.0), 'wood', [], 2, 5.0);
+
+        if (bp.hasForge) {
+          const forgeBase = new THREE.Mesh(
+            track(new THREE.BoxGeometry(1.15, 0.9, 1.15)),
+            stoneMat
+          );
+          forgeBase.position.set(3.75, 0.45, -0.75);
+          tagRecursive(forgeBase, { kind: 'prop', propName: 'Forge Hearth', surfaceMaterial: 'stone' });
+          const coals = new THREE.Mesh(
+            track(new THREE.DodecahedronGeometry(0.36, 0)),
+            forgeEmberMat
+          );
+          coals.position.set(3.75, 0.92, -0.75);
+          tagRecursive(coals, { kind: 'prop', propName: 'Forge Coals', surfaceMaterial: 'stone' });
+          const anvil = new THREE.Mesh(
+            track(new THREE.BoxGeometry(0.62, 0.48, 0.34)),
+            ironMat
+          );
+          anvil.position.set(3.85, 0.48, 0.85);
+          tagRecursive(anvil, { kind: 'prop', propName: 'Iron Anvil', surfaceMaterial: 'metal' });
+          hGroup.add(forgeBase, coals, anvil);
+          addWorldColliderForBox(new THREE.Vector3(3.75, 0.5, -0.75), 0.6, 0.5, 0.6);
+          addWorldColliderForBox(new THREE.Vector3(3.85, 0.48, 0.85), 0.36, 0.4, 0.25);
+        }
+      }
+
+      addModularRoof(3.45);
+
+      const chimneyGroup = new THREE.Group();
+      chimneyGroup.position.set(-2.0, 4.9, -0.9);
+      const chimney = new THREE.Mesh(chimneyBaseGeo, stoneMat);
+      const chCap = new THREE.Mesh(chimneyCapGeo, stoneMat);
+      chCap.position.y = 1.25;
+      chimneyGroup.add(chimney, chCap);
+      hGroup.add(chimneyGroup);
+      registerSection('chimney', chimneyGroup, new THREE.Vector3(0.5, 1.2, 0.5), 'stone', [], 2, 6.2);
+    }
+
+    parent.add(hGroup);
+
+    structures.push({
+      id: bp.id,
+      name: bp.name,
+      center: new THREE.Vector3(bp.x, 0, bp.z),
+      group: hGroup,
+      colliderHandles: allColliders,
+      health: GAME_CONFIG.destruction.buildingMaxHealth,
+      maxHealth: GAME_CONFIG.destruction.buildingMaxHealth,
+      damageStage: 0,
+      sections,
+      floorboards,
+      plasterMat,
+      woodMat,
+      roofMat,
+      windowGlowMat: winGlowMat,
+      smokeTimer: 0,
+    });
+  });
+
+  return structures;
+}
+
+export function applyFloorboardImpact(
+  buildings: BuildingStructure[],
+  plankId: string,
+  damage: number,
+  impactPoint: THREE.Vector3,
+  physics: PhysicsWorld,
+  debris: DebrisManager
+): boolean {
+  for (const b of buildings) {
+    const plank = b.floorboards.find((p) => p.id === plankId);
+    if (!plank || plank.broken) continue;
+
+    plank.health = Math.max(0, plank.health - damage);
+    const ratio = plank.health / plank.maxHealth;
+
+    if (ratio <= 0) {
+      plank.broken = true;
+      plank.mat.color.setHex(0x4a3121);
+      if (plank.colliderHandle !== null) {
+        physics.removeCollider(plank.colliderHandle);
+        plank.colliderHandle = null;
+      }
+      debris.spawnDynamicDebris(
+        plank.mesh,
+        plank.halfExtents,
+        impactPoint,
+        3.6,
+        'wood'
+      );
+      return true;
+    } else if (ratio < 0.7) {
+      plank.mat.color.setHex(0x5a3b26);
+    }
+    return false;
+  }
+  return false;
+}
+
+function detachSection(
+  section: BuildingSection,
+  impactPoint: THREE.Vector3,
+  physics: PhysicsWorld,
+  debris: DebrisManager,
+  collapseDropOnly = false
+): void {
+  if (section.detached) return;
+  section.detached = true;
+
+  for (const h of section.colliderHandles) {
+    physics.removeCollider(h);
+  }
+  section.colliderHandles.length = 0;
+
+  if (collapseDropOnly && debris.activeDebrisCount >= GAME_CONFIG.destruction.maxActiveDebris - 4) {
+    // When near the 32-body cap, cleanly drop/hide minor trim so primary roof/walls stay physical
+    section.mesh.visible = false;
+    return;
+  }
+
+  debris.spawnDynamicDebris(
+    section.mesh,
+    section.halfExtents,
+    impactPoint,
+    section.upwardBoost,
+    section.material
+  );
+}
+
+export function applyBuildingImpact(
+  buildings: BuildingStructure[],
+  buildingId: string,
+  damage: number,
+  impactPoint: THREE.Vector3,
+  physics: PhysicsWorld,
+  debris: DebrisManager
+): BuildingDamageResult {
+  const b = buildings.find((item) => item.id === buildingId);
+  if (!b) {
+    return { hitBuilding: false, stageChanged: false, collapsedNow: false, floorboardBroken: false };
+  }
+
+  if (b.damageStage === 3) {
+    return {
+      hitBuilding: true,
+      buildingName: b.name,
+      newStage: 3,
+      stageChanged: false,
+      collapsedNow: false,
+      floorboardBroken: false,
+    };
+  }
+
+  const prevStage = b.damageStage;
+  b.health = Math.max(0, b.health - damage);
+  const ratio = b.health / b.maxHealth;
+
+  let nextStage: BuildingDamageStage = prevStage;
+  if (ratio <= GAME_CONFIG.destruction.stage3Threshold) {
+    nextStage = 3;
+  } else if (ratio <= GAME_CONFIG.destruction.stage2Threshold) {
+    nextStage = Math.max(prevStage, 2) as BuildingDamageStage;
+  } else if (ratio <= GAME_CONFIG.destruction.stage1Threshold) {
+    nextStage = Math.max(prevStage, 1) as BuildingDamageStage;
+  }
+
+  b.damageStage = nextStage;
+  const stageChanged = nextStage !== prevStage;
+  let collapsedNow = false;
+
+  // Progressive charring on building materials
+  if (nextStage === 1) {
+    b.plasterMat.color.setHex(0xb8a391);
+    b.woodMat.color.setHex(0x694630);
+    b.roofMat.color.setHex(0xb89a8c);
+
+    if (stageChanged) {
+      // Pop loose roof tile clusters in Stage 1
+      b.sections
+        .filter((s) => !s.detached && s.priority === 3)
+        .slice(0, 2)
+        .forEach((s) => detachSection(s, impactPoint, physics, debris));
+    }
+  } else if (nextStage === 2) {
+    b.plasterMat.color.setHex(0x7c6a5d);
+    b.woodMat.color.setHex(0x472f20);
+    b.roofMat.color.setHex(0x7d655a);
+    b.windowGlowMat.emissiveIntensity = 0.7;
+
+    if (stageChanged) {
+      // Detach the nearest wall panel + nearest roof section (keeping back/other walls for Stage 3)
+      const intactWalls = b.sections
+        .filter((s) => !s.detached && s.key.startsWith('wall_'))
+        .map((s) => {
+          s.mesh.getWorldPosition(_tmpPos);
+          return { s, dist: _tmpPos.distanceTo(impactPoint) };
+        })
+        .sort((a, b2) => a.dist - b2.dist);
+
+      if (intactWalls[0]) {
+        detachSection(intactWalls[0].s, impactPoint, physics, debris);
+      }
+
+      const intactRoofs = b.sections
+        .filter((s) => !s.detached && (s.key.startsWith('roof_front') || s.key.startsWith('roof_back') || s.key.startsWith('upper_')))
+        .map((s) => {
+          s.mesh.getWorldPosition(_tmpPos);
+          return { s, dist: _tmpPos.distanceTo(impactPoint) };
+        })
+        .sort((a, b2) => a.dist - b2.dist);
+
+      intactRoofs.slice(0, 2).forEach(({ s }) => {
+        detachSection(s, impactPoint, physics, debris);
+      });
+
+      // Snap 2 timber beams / porch / chimney
+      b.sections
+        .filter((s) => !s.detached && s.priority === 2)
+        .slice(0, 2)
+        .forEach((s) => detachSection(s, impactPoint, physics, debris));
+    }
+  } else if (nextStage === 3) {
+    b.plasterMat.color.setHex(0x453b35);
+    b.woodMat.color.setHex(0x2a1d15);
+    b.roofMat.color.setHex(0x42352f);
+    b.windowGlowMat.emissiveIntensity = 0;
+
+    if (stageChanged) {
+      collapsedNow = true;
+      // Detach priority 1 & 2 pieces into Rapier rubble first, clear minor pieces safely
+      const remaining = b.sections
+        .filter((s) => !s.detached)
+        .sort((a, b2) => a.priority - b2.priority);
+
+      for (const s of remaining) {
+        detachSection(s, impactPoint, physics, debris, s.priority >= 2);
+      }
+
+      // Break remaining intact floorboards too on full collapse
+      for (const plank of b.floorboards) {
+        if (!plank.broken) {
+          plank.broken = true;
+          if (plank.colliderHandle !== null) {
+            physics.removeCollider(plank.colliderHandle);
+            plank.colliderHandle = null;
+          }
+          if (debris.activeDebrisCount < GAME_CONFIG.destruction.maxActiveDebris) {
+            debris.spawnDynamicDebris(plank.mesh, plank.halfExtents, impactPoint, 3.8, 'wood');
+          } else {
+            plank.mesh.visible = false;
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    hitBuilding: true,
+    buildingName: b.name,
+    newStage: nextStage,
+    stageChanged,
+    collapsedNow,
+    floorboardBroken: false,
+  };
+}
+
+export function updateDamagedBuildingsSmoke(
+  buildings: BuildingStructure[],
+  delta: number,
+  debris: DebrisManager
+): void {
+  for (const b of buildings) {
+    if (b.damageStage === 0) continue;
+    b.smokeTimer += delta;
+    const interval = b.damageStage === 1 ? 0.55 : b.damageStage === 2 ? 0.28 : 0.45;
+    if (b.smokeTimer >= interval) {
+      b.smokeTimer = 0;
+      _smokePos.set(
+        b.center.x + (Math.random() - 0.5) * 3.2,
+        b.damageStage === 3 ? 0.9 : 2.8 + Math.random() * 1.4,
+        b.center.z + (Math.random() - 0.5) * 2.6
+      );
+      debris.spawnSmokePuff(_smokePos);
+    }
+  }
+}
+
+function createTriangularGableGeometry(width: number, height: number, depth: number): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(-width / 2, 0);
+  shape.lineTo(width / 2, 0);
+  shape.lineTo(0, height);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth,
+    bevelEnabled: false,
+  });
+  geo.translate(0, 0, -depth / 2);
+  geo.computeVertexNormals();
+  return geo;
+}

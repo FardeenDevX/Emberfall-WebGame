@@ -1,0 +1,106 @@
+export type GestureType = 'none' | 'pinch' | 'swipe' | 'open_palm';
+
+export const GAME_CONFIG = {
+  world: {
+    size: 130,
+    villageRadius: 34,
+    forestStartZ: -20,
+    spawnPosition: { x: 0, y: 0.95, z: 12 },
+    gravity: -22.0,
+  },
+  player: {
+    maxHealth: 100,
+    maxMana: 100,
+    manaRegenPerSec: 9,
+    walkSpeed: 6.2,
+    sprintSpeed: 10.2,
+    jumpVelocity: 8.6,
+    capsuleHalfHeight: 0.45,
+    capsuleRadius: 0.36,
+    turnSmoothing: 12,
+  },
+  camera: {
+    followDistance: 5.4,
+    followHeight: 2.35,
+    shoulderOffset: 0.55,
+    minPitch: -0.45,
+    maxPitch: 0.85,
+    followSmoothing: 14,
+    defaultSensitivity: 1.0,
+  },
+  gestures: {
+    pinchRatioEnter: 0.34,
+    pinchRatioExit: 0.48,
+    swipeVelocityBase: 1.25,
+    swipeRefractoryMs: 550,
+    openPalmMinExtended: 4,
+    openPalmMaxSpeed: 0.65,
+    landmarkSmoothingAlpha: 0.45,
+  },
+  spells: {
+    fireball: {
+      damage: 34,
+      manaCost: 16,
+      minChargeMs: 120,
+      maxChargeMs: 1100,
+      cooldownMs: 420,
+      speed: 28,
+      radius: 0.28,
+      blastRadius: 3.6,
+    },
+    lightning: {
+      damage: 34,
+      manaCost: 28,
+      cooldownMs: 1800,
+    },
+    shield: {
+      manaDrainPerSec: 12,
+      activationDelayMs: 150,
+      minManaToActivate: 6,
+    },
+  },
+  destruction: {
+    buildingMaxHealth: 100,
+    stage1Threshold: 0.78,
+    stage2Threshold: 0.48,
+    stage3Threshold: 0,
+    floorboardMaxHealth: 40,
+    maxActiveDebris: 32,
+    debrisLifetimeSec: 16,
+  },
+  mediapipe: {
+    wasmUrl: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm',
+    modelUrl:
+      'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task',
+    numHands: 1,
+    minHandDetectionConfidence: 0.55,
+    minHandPresenceConfidence: 0.55,
+    minTrackingConfidence: 0.55,
+  },
+} as const;
+
+export type RenderQuality = 'low' | 'medium' | 'high';
+
+export interface EmberfallSettings {
+  cameraSensitivity: number; // 0.4 .. 2.0
+  invertY: boolean;
+  renderQuality: RenderQuality;
+  musicVolume: number; // 0 .. 1
+  ambienceVolume: number; // 0 .. 1
+  sfxVolume: number; // 0 .. 1
+  muted: boolean;
+  mirrorCamera: boolean;
+  gestureSensitivity: number; // 0.7 .. 1.4
+}
+
+export const DEFAULT_SETTINGS: EmberfallSettings = {
+  cameraSensitivity: 1.0,
+  invertY: false,
+  renderQuality: 'high',
+  musicVolume: 0.65,
+  ambienceVolume: 0.7,
+  sfxVolume: 0.8,
+  muted: false,
+  mirrorCamera: true,
+  gestureSensitivity: 1.0,
+};

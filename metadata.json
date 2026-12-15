@@ -1,0 +1,6 @@
+{
+  "name": "EMBERFALL: THE ASHEN VILLAGE",
+  "description": "Single-player 3D third-person fantasy magic sandbox set in a golden-hour medieval village.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
