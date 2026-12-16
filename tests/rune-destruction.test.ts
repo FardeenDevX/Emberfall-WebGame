@@ -56,6 +56,7 @@ import { GAME_CONFIG } from "../src/game/GameConfig";
 import { ImpactAudioManager } from "../src/game/ImpactAudio";
 import { PhysicsWorld } from "../src/game/PhysicsWorld";
 import { RunePoint2D } from "../src/game/RuneGeometry";
+import { SandboxEngine } from "../src/game/SandboxEngine";
 import {
   applyBuildingImpact,
   buildMedievalHouses,
@@ -1539,6 +1540,10 @@ async function runTests() {
     const cfg = GAME_CONFIG.player.aetherstep;
     const ctrl = new AetherstepController(cfg);
 
+    assert.equal(cfg.distanceMeters, 6.0, "Aetherstep distance is configured to 6 metres");
+    assert.equal(cfg.durationSec, 0.5, "Aetherstep duration is configured to 0.5 seconds");
+    assert.equal(cfg.cooldownSec, 0.5, "Aetherstep cooldown is configured to 0.5 seconds");
+    assert.equal(cfg.manaCost, 0, "Aetherstep does not consume mana");
     assert.equal(ctrl.phase, "ready", "Aetherstep starts ready");
 
     // Guard checks: menu, modal open, rune drawing must reject
@@ -1599,7 +1604,7 @@ async function runTests() {
       "Diagonal S+A dash is opposite unit vector to W+D",
     );
 
-    // Full READY -> DASHING -> COOLDOWN -> READY lifecycle + exact 3.0m distance
+    // Full READY -> DASHING -> COOLDOWN -> READY lifecycle + exact 6.0m distance
     assert.equal(
       ctrl.tryActivate({
         playing: true,
@@ -1628,17 +1633,44 @@ async function runTests() {
 
     let totalDx = 0;
     let totalDz = 0;
+    let dashElapsed = 0;
+    const stepDistances: number[] = [];
     const lockedDirX = ctrl.dirX;
     const lockedDirZ = ctrl.dirZ;
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 25; i++) {
       const s = ctrl.step(0.02);
       totalDx += s.dx;
       totalDz += s.dz;
+      dashElapsed += 0.02;
+      stepDistances.push(Math.hypot(s.dx, s.dz));
+      assert.equal(
+        ctrl.tryActivate({
+          playing: true,
+          modalOpen: false,
+          runeDrawing: false,
+          camYaw: 1.2,
+          moveForward: -1,
+          moveRight: 0,
+        }),
+        false,
+        "Repeated Q activation is rejected while dashing",
+      );
     }
     const traveled = Math.hypot(totalDx, totalDz);
     assert.ok(
-      Math.abs(traveled - cfg.distanceMeters) < 0.02,
+      Math.abs(traveled - 6.0) < 0.02,
       `Diagonal dash covers exact ${cfg.distanceMeters}m (got ${traveled.toFixed(4)}m)`,
+    );
+    assert.ok(
+      Math.abs(dashElapsed - cfg.durationSec) < 1e-9,
+      `Dash lasts exactly ${cfg.durationSec} seconds`,
+    );
+    assert.ok(
+      stepDistances[1] > stepDistances[0] &&
+        stepDistances[12] > stepDistances[0] &&
+        stepDistances[12] > stepDistances[24] &&
+        stepDistances[24] < stepDistances[23],
+      "Dash eases in, stays strong through the middle, and eases out",
     );
     assert.ok(
       Math.abs(ctrl.dirX - lockedDirX) < 1e-6 &&
@@ -1646,6 +1678,10 @@ async function runTests() {
       "Dash direction stays locked through dash duration",
     );
     assert.equal(ctrl.phase, "cooldown", "Phase enters cooldown after dash completes");
+    assert.ok(
+      Math.abs(ctrl.cooldownRemaining - 0.5) < 1e-9,
+      "Cooldown starts at the configured 0.5 seconds",
+    );
     assert.equal(
       ctrl.tryActivate({
         playing: true,
@@ -1659,14 +1695,142 @@ async function runTests() {
       "Cooldown prevents premature activation",
     );
 
-    ctrl.step(cfg.cooldownSec * 0.5);
+    ctrl.step(0.25);
     assert.equal(ctrl.phase, "cooldown", "Still cooling down halfway through cooldown");
-    ctrl.step(cfg.cooldownSec * 0.6);
-    assert.equal(ctrl.phase, "ready", "Returns to ready after cooldown expires");
+    assert.ok(
+      Math.abs(ctrl.cooldownRatio - 0.5) < 1e-9,
+      "HUD cooldown ratio reaches one-half after 0.25 seconds",
+    );
+    assert.ok(
+      Math.abs(ctrl.cooldownRatio * cfg.cooldownSec - ctrl.cooldownRemaining) < 1e-9,
+      "HUD cooldown seconds stay synchronized with controller state",
+    );
 
-    // Rapier wall collision + airborne gravity preservation + FX cleanup
+    const cameraSwitchProbe = Object.create(SandboxEngine.prototype) as SandboxEngine;
+    Object.assign(cameraSwitchProbe, {
+      cameraMode: "third_person",
+      playing: true,
+      wizard: null,
+      fireballs: null,
+      arcaneRune: null,
+      aetherstep: ctrl,
+      onTelemetry: () => {},
+    });
+    cameraSwitchProbe.toggleCameraMode();
+    assert.equal(
+      ctrl.phase,
+      "cooldown",
+      "F5 camera switch does not reset Aetherstep cooldown",
+    );
+    assert.ok(
+      Math.abs(ctrl.cooldownRemaining - 0.25) < 1e-9,
+      "F5 camera switch preserves remaining cooldown",
+    );
+    assert.equal(
+      ctrl.tryActivate({
+        playing: true,
+        modalOpen: false,
+        runeDrawing: false,
+        camYaw: 0,
+        moveForward: 1,
+        moveRight: 0,
+      }),
+      false,
+      "Repeated Q activation is rejected during cooldown",
+    );
+
+    ctrl.step(0.25);
+    assert.equal(ctrl.phase, "ready", "Returns to ready after cooldown expires");
+    assert.equal(ctrl.cooldownRemaining, 0, "Cooldown reaches zero when ready");
+    assert.equal(
+      ctrl.tryActivate({
+        playing: true,
+        modalOpen: false,
+        runeDrawing: false,
+        camYaw: 0,
+        moveForward: 1,
+        moveRight: 0,
+      }),
+      true,
+      "Q can activate again after the configured cooldown",
+    );
+
+    // Rapier unobstructed dash, wall collision, airborne gravity, and FX cleanup
     const physics = await PhysicsWorld.create();
     const { buildings, debris } = createTestWorld(physics);
+
+    const openPhysics = await PhysicsWorld.create();
+    const openStart = openPhysics.getPlayerFootPosition();
+    const openCtrl = new AetherstepController(cfg);
+    assert.equal(
+      openCtrl.tryActivate({
+        playing: true,
+        modalOpen: false,
+        runeDrawing: false,
+        camYaw: 0,
+        moveForward: 0,
+        moveRight: 1,
+      }),
+      true,
+      "Unobstructed Rapier dash activates",
+    );
+    for (let f = 0; f < 25; f++) {
+      const s = openCtrl.step(0.02);
+      openPhysics.movePlayer(s.dx, -0.04, s.dz);
+    }
+    const openEnd = openPhysics.getPlayerFootPosition();
+    assert.ok(
+      Math.abs(Math.hypot(openEnd.x - openStart.x, openEnd.z - openStart.z) - 6.0) < 0.02,
+      `Unobstructed Rapier dash travels the full 6 metres (${Math.hypot(openEnd.x - openStart.x, openEnd.z - openStart.z).toFixed(3)}m)`,
+    );
+    assert.ok(
+      openEnd.y < 0.02,
+      `Grounded dash remains supported by terrain (${openEnd.y.toFixed(3)}m above ground)`,
+    );
+
+    // Airborne dash preserves vertical velocity & gravity without cancelling jump arc.
+    const airFootBefore = openPhysics.getPlayerFootPosition();
+    openPhysics.movePlayer(0, 3.0, 0); // Lift player 3m into air
+    const airStart = openPhysics.getPlayerFootPosition();
+    assert.ok(airStart.y > airFootBefore.y + 2.5, "Player is airborne for air-dash test");
+
+    const airCtrl = new AetherstepController(cfg);
+    assert.equal(
+      airCtrl.tryActivate({
+        playing: true,
+        modalOpen: false,
+        runeDrawing: false,
+        camYaw: 0,
+        moveForward: 0,
+        moveRight: -1,
+      }),
+      true,
+    );
+    let vy = 1.5;
+    let airEndX = airStart.x;
+    let firstAirDashY = airStart.y;
+    for (let f = 0; f < 25; f++) {
+      const s = airCtrl.step(0.02);
+      vy += GAME_CONFIG.world.gravity * 0.02;
+      const res = openPhysics.movePlayer(s.dx, vy * 0.02, s.dz);
+      airEndX = res.x;
+      if (f === 0) firstAirDashY = res.y;
+    }
+    const airEnd = openPhysics.getPlayerFootPosition();
+    assert.ok(
+      Math.abs(airEndX - airStart.x + 6.0) < 0.02,
+      `Airborne dash travels the full 6 metres horizontally (${(airEndX - airStart.x).toFixed(2)}m)`,
+    );
+    assert.ok(
+      firstAirDashY > airStart.y,
+      "Airborne dash preserves the existing upward vertical velocity",
+    );
+    assert.ok(
+      airEnd.y < airStart.y - 0.35,
+      `Airborne dash preserves gravity fall (${airStart.y.toFixed(2)}m -> ${airEnd.y.toFixed(2)}m)`,
+    );
+    openPhysics.dispose();
+
     const house1 = buildings.find((b) => b.id === "house-1")!;
     house1.group.updateMatrixWorld(true);
 
@@ -1695,7 +1859,7 @@ async function runTests() {
       true,
     );
 
-    for (let f = 0; f < 15; f++) {
+    for (let f = 0; f < 25; f++) {
       const s = wallCtrl.step(0.02);
       physics.movePlayer(s.dx, -0.04, s.dz);
     }
@@ -1707,42 +1871,6 @@ async function runTests() {
     assert.ok(
       distFromCenter > 2.6,
       `Aetherstep stops at intact building wall instead of tunneling (dist=${distFromCenter.toFixed(2)}m)`,
-    );
-
-    // Airborne dash preserves vertical velocity & gravity without cancelling jump arc
-    const airFootBefore = physics.getPlayerFootPosition();
-    physics.movePlayer(0, 3.0, 0); // Lift player 3m into air
-    const airStart = physics.getPlayerFootPosition();
-    assert.ok(airStart.y > airFootBefore.y + 2.5, "Player is airborne for air-dash test");
-
-    const airCtrl = new AetherstepController(cfg);
-    assert.equal(
-      airCtrl.tryActivate({
-        playing: true,
-        modalOpen: false,
-        runeDrawing: false,
-        camYaw: 0,
-        moveForward: 0,
-        moveRight: 1,
-      }),
-      true,
-    );
-    let vy = 0;
-    let peakAirX = airStart.x;
-    for (let f = 0; f < 12; f++) {
-      const s = airCtrl.step(0.02);
-      vy += GAME_CONFIG.world.gravity * 0.02;
-      const res = physics.movePlayer(s.dx, vy * 0.02, s.dz);
-      peakAirX = res.x;
-    }
-    const airEnd = physics.getPlayerFootPosition();
-    assert.ok(
-      peakAirX - airStart.x > 2.5,
-      `Airborne right dash travels ~3m horizontally (dx=${(peakAirX - airStart.x).toFixed(2)}m)`,
-    );
-    assert.ok(
-      airEnd.y < airStart.y - 0.35,
-      `Airborne dash preserves gravity fall (${airStart.y.toFixed(2)}m -> ${airEnd.y.toFixed(2)}m)`,
     );
 
     // Short-lived Aetherstep FX clean up cleanly without accumulating

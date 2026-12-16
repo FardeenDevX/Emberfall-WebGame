@@ -19,9 +19,9 @@ export const GAME_CONFIG = {
     capsuleRadius: 0.36,
     turnSmoothing: 12,
     aetherstep: {
-      durationSec: 0.2,
-      distanceMeters: 3.0,
-      cooldownSec: 1.1,
+      durationSec: 0.5,
+      distanceMeters: 6.0,
+      cooldownSec: 0.5,
       manaCost: 0,
       fovBoostDeg: 4.5,
       fpCameraImpulse: 0.032,
