@@ -13,10 +13,13 @@ import { createPlayableWizard, PlayableWizardRig } from './Wizard';
 import { HandTracker, HandTrackerStatus } from '../vision/HandTracker';
 import { ActiveSpellMode, PlayerGestureRecognizer } from '../vision/GestureRecognizer';
 
+export type CameraMode = 'third_person' | 'first_person';
+
 export interface SandboxTelemetry {
   ready: boolean;
   playing: boolean;
   pointerLocked: boolean;
+  cameraMode: CameraMode;
   zoneName: string;
   speedRatio: number;
   grounded: boolean;
@@ -124,6 +127,7 @@ export class SandboxEngine {
   private lastWebcamHudPushMs = 0;
 
   // Camera & movement state
+  private cameraMode: CameraMode = 'third_person';
   private camYaw = 0; // 0 looks toward -Z (into village square from south spawn)
   private camPitch = 0.24;
   private camCurrentPos = new THREE.Vector3(0, 3.8, 17.5);
@@ -164,7 +168,9 @@ export class SandboxEngine {
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(58, width / height, 0.1, 180);
+    this.camera.rotation.order = 'YXZ';
     this.camera.position.copy(this.camCurrentPos);
+    this.scene.add(this.camera);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const roomEnv = new RoomEnvironment();
@@ -377,17 +383,21 @@ export class SandboxEngine {
     this.wizard.root.position.set(sp.x, 0, sp.z);
     this.wizard.root.rotation.y = this.wizardYaw;
     this.scene.add(this.wizard.root);
+    if (this.wizard.fpViewmodelRoot) {
+      this.camera.add(this.wizard.fpViewmodelRoot);
+    }
 
     this.debris = new DebrisManager(this.scene, this.physics);
     this.fireballs = new FireballSystem(this.scene, this.physics, this.debris, this.audio);
     this.arcaneRune = new ArcaneRuneSystem(this.scene, this.physics, this.debris, this.audio);
+    this.applyCameraModeVisuals();
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
     }
 
     window.addEventListener('resize', this.handleResize);
-    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keydown', this.handleKeyDown, { capture: true });
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('mousedown', this.handleMouseDown);
     window.addEventListener('contextmenu', this.handleContextMenu);
@@ -401,11 +411,19 @@ export class SandboxEngine {
         ready: Boolean(this.physics && this.world && this.wizard),
         playing: this.playing,
         pointerLocked: this.pointerLocked,
+        cameraMode: this.cameraMode,
         zoneName:
           this.world && this.wizard
             ? this.world.getZoneName(this.wizard.root.position.x, this.wizard.root.position.z)
             : 'Ashen Village',
         mana: Math.round(this.mana),
+        position: this.wizard
+          ? {
+              x: Number(this.wizard.root.position.x.toFixed(3)),
+              y: Number(this.wizard.root.position.y.toFixed(3)),
+              z: Number(this.wizard.root.position.z.toFixed(3)),
+            }
+          : { x: 0, y: 0, z: 0 },
         camYaw: Number(this.camYaw.toFixed(4)),
         camPitch: Number(this.camPitch.toFixed(4)),
         runeDrawing: this.arcaneRune?.isDrawing ?? false,
@@ -453,6 +471,34 @@ export class SandboxEngine {
     this.world?.setQuality(next.renderQuality, this.isSoftwareGl);
   }
 
+  private applyCameraModeVisuals(): void {
+    const fpActive = this.cameraMode === 'first_person' && this.playing;
+    this.wizard?.setFirstPersonMode?.(fpActive);
+    this.fireballs?.setFirstPersonMode(fpActive);
+    this.arcaneRune?.setFirstPersonMode(fpActive);
+  }
+
+  public toggleCameraMode(): void {
+    this.cameraMode = this.cameraMode === 'third_person' ? 'first_person' : 'third_person';
+    this.applyCameraModeVisuals();
+
+    if (this.cameraMode === 'third_person' && this.wizard) {
+      const p = this.wizard.root.position;
+      const dist = GAME_CONFIG.camera.followDistance;
+      const horizDist = Math.cos(this.camPitch) * dist;
+      const vertOffset = Math.sin(this.camPitch) * dist + GAME_CONFIG.camera.followHeight;
+      const shoulderX = Math.cos(this.camYaw) * GAME_CONFIG.camera.shoulderOffset;
+      const shoulderZ = -Math.sin(this.camYaw) * GAME_CONFIG.camera.shoulderOffset;
+      this.camCurrentPos.set(
+        p.x + Math.sin(this.camYaw) * horizDist + shoulderX,
+        Math.max(0.55, p.y + vertOffset),
+        p.z + Math.cos(this.camYaw) * horizDist + shoulderZ
+      );
+    }
+
+    this.emitTelemetry();
+  }
+
   public setPlaying(active: boolean): void {
     this.playing = active;
     this.spellInput.setEnabled(active);
@@ -471,6 +517,7 @@ export class SandboxEngine {
         document.exitPointerLock();
       }
     }
+    this.applyCameraModeVisuals();
     this.emitTelemetry();
   }
 
@@ -609,6 +656,16 @@ export class SandboxEngine {
   private handleKeyDown = (e: KeyboardEvent) => {
     if (!this.playing) return;
     const code = e.code;
+
+    if (code === 'F5') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) {
+        this.toggleCameraMode();
+      }
+      return;
+    }
+
     this.keys.add(code);
     this.spellInput.handleKeyDown(e);
 
@@ -687,14 +744,21 @@ export class SandboxEngine {
           vz = dirZ * speed;
           speedRatio = isSprinting ? 1.5 : 1.0;
 
-          // Smoothly rotate wizard toward movement direction (A/D strafe turns character smoothly toward motion)
-          const targetYaw = Math.atan2(dirX, dirZ);
-          this.wizardYaw = dampAngle(
-            this.wizardYaw,
-            targetYaw,
-            GAME_CONFIG.player.turnSmoothing,
-            delta
-          );
+          if (this.cameraMode === 'third_person') {
+            // Smoothly rotate wizard toward movement direction (A/D strafe turns character smoothly toward motion)
+            const targetYaw = Math.atan2(dirX, dirZ);
+            this.wizardYaw = dampAngle(
+              this.wizardYaw,
+              targetYaw,
+              GAME_CONFIG.player.turnSmoothing,
+              delta
+            );
+            this.wizard.root.rotation.y = this.wizardYaw;
+          }
+        }
+
+        if (this.cameraMode === 'first_person') {
+          this.wizardYaw = this.camYaw + Math.PI;
           this.wizard.root.rotation.y = this.wizardYaw;
         }
 
@@ -761,38 +825,58 @@ export class SandboxEngine {
           this.gestureRecognizer.syncExternalRuneEnd();
         }
 
-        // Update Fireball, Arcane Rune, Debris & Building Smoke
+        // Update Camera & Wizard Viewmodel BEFORE Fireball/Rune so wand-tip world position has zero lag
+        this.debris?.sampleCameraShake(delta, elapsed, _shakeOffset);
+
+        if (this.cameraMode === 'first_person') {
+          this.camera.position.set(
+            result.x + _shakeOffset.x * 0.45,
+            result.y + 1.62 + _shakeOffset.y * 0.45,
+            result.z + _shakeOffset.z * 0.45
+          );
+          this.camera.rotation.set(
+            -this.camPitch + _shakeOffset.y * 0.06,
+            this.camYaw + _shakeOffset.x * 0.06,
+            0,
+            'YXZ'
+          );
+          this.camCurrentPos.copy(this.camera.position);
+        } else {
+          // Third-person smooth follow camera behind and slightly above wizard
+          const dist = GAME_CONFIG.camera.followDistance;
+          const horizDist = Math.cos(this.camPitch) * dist;
+          const vertOffset = Math.sin(this.camPitch) * dist + GAME_CONFIG.camera.followHeight;
+
+          const shoulderX = Math.cos(this.camYaw) * GAME_CONFIG.camera.shoulderOffset;
+          const shoulderZ = -Math.sin(this.camYaw) * GAME_CONFIG.camera.shoulderOffset;
+
+          _camDesired.set(
+            result.x + Math.sin(this.camYaw) * horizDist + shoulderX,
+            Math.max(0.55, result.y + vertOffset),
+            result.z + Math.cos(this.camYaw) * horizDist + shoulderZ
+          );
+
+          const alpha = 1 - Math.exp(-GAME_CONFIG.camera.followSmoothing * delta);
+          this.camCurrentPos.lerp(_camDesired, alpha);
+
+          this.camera.position.copy(this.camCurrentPos).add(_shakeOffset);
+
+          _camLook.set(
+            result.x + shoulderX * 0.6 + _shakeOffset.x * 0.5,
+            result.y + 1.55 + _shakeOffset.y * 0.5,
+            result.z + shoulderZ * 0.6 + _shakeOffset.z * 0.5
+          );
+          this.camera.lookAt(_camLook);
+        }
+
+        this.camera.updateMatrixWorld(true);
+        this.wizard.update(elapsed, delta);
+
+        // Update Fireball, Arcane Rune, Debris & Building Smoke using synced camera & wand transforms
         this.fireballs?.update(delta, elapsed, this.wizard, this.world);
         this.arcaneRune?.update(delta, elapsed, this.camera);
         this.debris?.update(delta);
         updateDamagedBuildingsSmoke(this.world.buildings, delta, this.debris!);
-
-        // Third-person smooth follow camera behind and slightly above wizard
-        const dist = GAME_CONFIG.camera.followDistance;
-        const horizDist = Math.cos(this.camPitch) * dist;
-        const vertOffset = Math.sin(this.camPitch) * dist + GAME_CONFIG.camera.followHeight;
-
-        const shoulderX = Math.cos(this.camYaw) * GAME_CONFIG.camera.shoulderOffset;
-        const shoulderZ = -Math.sin(this.camYaw) * GAME_CONFIG.camera.shoulderOffset;
-
-        _camDesired.set(
-          result.x + Math.sin(this.camYaw) * horizDist + shoulderX,
-          Math.max(0.55, result.y + vertOffset),
-          result.z + Math.cos(this.camYaw) * horizDist + shoulderZ
-        );
-
-        const alpha = 1 - Math.exp(-GAME_CONFIG.camera.followSmoothing * delta);
-        this.camCurrentPos.lerp(_camDesired, alpha);
-
-        this.debris?.sampleCameraShake(delta, elapsed, _shakeOffset);
-        this.camera.position.copy(this.camCurrentPos).add(_shakeOffset);
-
-        _camLook.set(
-          result.x + shoulderX * 0.6 + _shakeOffset.x * 0.5,
-          result.y + 1.55 + _shakeOffset.y * 0.5,
-          result.z + shoulderZ * 0.6 + _shakeOffset.z * 0.5
-        );
-        this.camera.lookAt(_camLook);
       } else {
         // Title screen gentle scenic orbit over the golden-hour village
         this.wizard.setMovementState(0, false);
@@ -804,9 +888,9 @@ export class SandboxEngine {
           Math.cos(orbitAngle) * 24
         );
         this.camera.lookAt(0, 2.0, 0);
+        this.wizard.update(elapsed, delta);
       }
 
-      this.wizard.update(elapsed, delta);
       this.world.update(elapsed, delta);
     }
 
@@ -835,6 +919,7 @@ export class SandboxEngine {
       ready: Boolean(this.physics && this.world && this.wizard),
       playing: this.playing,
       pointerLocked: this.pointerLocked,
+      cameraMode: this.cameraMode,
       zoneName,
       speedRatio,
       grounded,
@@ -888,7 +973,7 @@ export class SandboxEngine {
     cancelAnimationFrame(this.rafId);
     window.clearTimeout(this.timeoutId);
     window.removeEventListener('resize', this.handleResize);
-    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keydown', this.handleKeyDown, { capture: true });
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('mousedown', this.handleMouseDown);
     window.removeEventListener('contextmenu', this.handleContextMenu);

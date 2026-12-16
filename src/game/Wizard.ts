@@ -3,7 +3,9 @@ import * as THREE from 'three';
 export interface PlayableWizardRig {
   root: THREE.Group;
   upperBodyPivot: THREE.Group;
+  fpViewmodelRoot?: THREE.Group;
   getStaffTipWorldPosition: (out: THREE.Vector3) => THREE.Vector3;
+  setFirstPersonMode?: (enabled: boolean) => void;
   setMovementState: (speedRatio: number, isAirborne: boolean) => void;
   setUpperBodyAimYawOffset: (yawOffset: number, pitch: number) => void;
   setSpellState?: (charging: boolean, chargeRatio: number, runeDrawing: boolean) => void;
@@ -1255,11 +1257,146 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
   staffLight.position.y = 1.25;
   staffGroup.add(staffLight);
 
+  // =========================================================================
+  // First-Person Viewmodel (Right Forearm, Human Hand & Arcane Wand)
+  // Scaled down uniformly to 0.46x in camera space so it preserves exact
+  // perspective size & silhouette while staying inside the player capsule (<0.35m)
+  // and safely beyond camera.near (0.1m).
+  // =========================================================================
+  const fpViewmodelRoot = new THREE.Group();
+  fpViewmodelRoot.scale.setScalar(0.45);
+  fpViewmodelRoot.visible = false;
+
+  const fpArmPivot = new THREE.Group();
+  fpArmPivot.rotation.order = 'YXZ';
+  const fpBaseArmPos = new THREE.Vector3(0.27, -0.142, -0.25);
+  const fpBaseArmRot = new THREE.Euler(1.38, 0.38, 0.24, 'YXZ');
+  fpArmPivot.position.copy(fpBaseArmPos);
+  fpArmPivot.rotation.copy(fpBaseArmRot);
+  fpViewmodelRoot.add(fpArmPivot);
+
+  // Trim bell sleeve back to mid-forearm so leather bracer & human hand are clearly visible
+  const fpSleeve = new THREE.Mesh(bellSleeveGeo, robeMat);
+  fpSleeve.position.y = 0.03;
+  fpSleeve.scale.set(0.56, 0.74, 0.56);
+  const fpCuff = new THREE.Mesh(cuffTrimGeo, goldTrimMat);
+  fpCuff.position.y = -0.132;
+  fpCuff.scale.setScalar(0.56);
+  const fpBracer = new THREE.Mesh(forearmBracerGeo, leatherMat);
+  fpBracer.position.y = -0.13;
+  fpBracer.scale.set(0.76, 0.88, 0.76);
+  fpArmPivot.add(fpSleeve, fpCuff, fpBracer);
+
+  const fpWristPivot = new THREE.Group();
+  fpWristPivot.position.set(0, -0.22, 0);
+  fpWristPivot.rotation.order = 'YXZ';
+  fpArmPivot.add(fpWristPivot);
+
+  // Anatomical right hand in camera space: palm faces inward (-X), thumb points UP (+Y)
+  const fpHandGroup = createArticulatedHand(
+    1,
+    true,
+    skinMat,
+    leatherMat,
+    goldTrimMat,
+    track
+  );
+  fpHandGroup.rotation.y = -Math.PI * 0.42;
+  fpHandGroup.scale.setScalar(1.1);
+  fpWristPivot.add(fpHandGroup);
+
+  // Sculpted Arcane Wand (reuses woodMat, leatherMat, goldTrimMat & glowing crystalMat)
+  const fpWandGroup = new THREE.Group();
+  fpWandGroup.position.set(0.014, -0.044, 0.026);
+  fpWandGroup.quaternion.setFromUnitVectors(
+    new THREE.Vector3(0, 1, 0),
+    new THREE.Vector3(-0.3, -0.93, 0.2).normalize()
+  );
+  fpHandGroup.add(fpWandGroup);
+
+  const fpWandCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, -0.085, 0),
+    new THREE.Vector3(-0.004, -0.01, 0.003),
+    new THREE.Vector3(0.003, 0.09, -0.002),
+    new THREE.Vector3(-0.004, 0.185, 0.004),
+    new THREE.Vector3(0, 0.245, 0),
+  ]);
+  const fpWandShaft = new THREE.Mesh(
+    track(new THREE.TubeGeometry(fpWandCurve, 14, 0.0135, 8, false)),
+    woodMat
+  );
+  const fpWandPommel = new THREE.Mesh(
+    track(new THREE.ConeGeometry(0.018, 0.048, 8)),
+    goldTrimMat
+  );
+  fpWandPommel.position.y = -0.102;
+  fpWandPommel.rotation.x = Math.PI;
+
+  const fpWandGrip = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(0.0165, 0.0155, 0.09, 10)),
+    leatherMat
+  );
+  fpWandGrip.position.y = 0.004;
+
+  const fpWandCollar = new THREE.Mesh(
+    track(new THREE.CylinderGeometry(0.027, 0.018, 0.046, 10)),
+    goldTrimMat
+  );
+  fpWandCollar.position.y = 0.242;
+
+  const fpWandCradle = new THREE.Mesh(
+    track(new THREE.TorusGeometry(0.056, 0.0085, 7, 16, Math.PI * 1.35)),
+    goldTrimMat
+  );
+  fpWandCradle.position.y = 0.312;
+  fpWandCradle.rotation.z = -Math.PI * 0.18;
+
+  const fpWandProngGeo = track(new THREE.ConeGeometry(0.008, 0.054, 6));
+  [-1, 1].forEach((side) => {
+    const prong = new THREE.Mesh(fpWandProngGeo, goldTrimMat);
+    prong.position.set(side * 0.048, 0.285, 0);
+    prong.rotation.z = -side * 0.42;
+    fpWandGroup.add(prong);
+  });
+
+  const fpWandCrystal = new THREE.Mesh(
+    track(new THREE.OctahedronGeometry(0.042, 0)),
+    crystalMat
+  );
+  fpWandCrystal.position.y = 0.322;
+  fpWandCrystal.scale.set(0.84, 1.36, 0.84);
+
+  const fpOrbitalRing = new THREE.Mesh(
+    track(new THREE.TorusGeometry(0.064, 0.0048, 6, 20)),
+    goldTrimMat
+  );
+  fpOrbitalRing.position.y = 0.322;
+  fpOrbitalRing.rotation.x = 1.05;
+
+  const fpWandTip = new THREE.Object3D();
+  fpWandTip.position.set(0, 0.335, 0);
+
+  const fpWandLight = new THREE.PointLight(0xf59e0b, 0, 3.6, 2);
+  fpWandTip.add(fpWandLight);
+
+  fpWandGroup.add(
+    fpWandShaft,
+    fpWandPommel,
+    fpWandGrip,
+    fpWandCollar,
+    fpWandCradle,
+    fpWandCrystal,
+    fpOrbitalRing,
+    fpWandTip
+  );
+
   // Animation State
+  let isFirstPerson = false;
   let moveSpeedRatio = 0;
   let airborne = false;
   let wasAirborne = false;
   let gaitPhase = 0;
+  let fpBobPhase = 0;
   let targetAimYaw = 0;
   let targetAimPitch = 0;
   let landingSquash = 0;
@@ -1271,8 +1408,20 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
   let castRecoilKind: 'fireball' | 'rune' = 'fireball';
 
   const getStaffTipWorldPosition = (out: THREE.Vector3) => {
+    if (isFirstPerson && fpViewmodelRoot.visible) {
+      fpWandTip.updateWorldMatrix(true, false);
+      return fpWandTip.getWorldPosition(out);
+    }
     staffCrystal.updateWorldMatrix(true, false);
     return staffCrystal.getWorldPosition(out);
+  };
+
+  const setFirstPersonMode = (enabled: boolean) => {
+    isFirstPerson = enabled;
+    root.visible = !enabled;
+    fpViewmodelRoot.visible = enabled;
+    staffLight.intensity = enabled ? 0 : 1.65;
+    fpWandLight.intensity = enabled ? 1.25 : 0;
   };
 
   const setMovementState = (speedRatio: number, isAirborne: boolean) => {
@@ -1309,6 +1458,11 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
     orbitalRing.rotation.z -= delta * 1.5 * chargeBoost;
     orbitalRing.rotation.y += delta * 0.9 * chargeBoost;
 
+    fpWandCrystal.rotation.y += delta * 2.4 * chargeBoost;
+    fpWandCrystal.scale.set(0.84 * crystalScale, 1.36 * crystalScale, 0.84 * crystalScale);
+    fpOrbitalRing.rotation.z -= delta * 1.7 * chargeBoost;
+    fpOrbitalRing.rotation.y += delta * 1.05 * chargeBoost;
+
     if (landingSquash > 0) {
       landingSquash = Math.max(0, landingSquash - delta * 4.2);
     }
@@ -1318,6 +1472,84 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
 
     if (moveSpeedRatio > 0.05 && !airborne) {
       gaitPhase += delta * (6.2 + moveSpeedRatio * 4.4);
+      fpBobPhase += delta * (6.8 + moveSpeedRatio * 4.2);
+    }
+
+    // First-person 3-stage Forearm, Hand & Wand Animation (Resting -> Charging -> Release/Recoil)
+    if (isFirstPerson && fpViewmodelRoot.visible) {
+      const idleFloatY = Math.sin(elapsed * 2.0) * 0.006;
+      const idleFloatX = Math.cos(elapsed * 1.3) * 0.003;
+      const swayAmp = airborne ? 0.003 : Math.min(1.3, moveSpeedRatio) * 0.011;
+      const walkSwayX = Math.cos(fpBobPhase * 0.5) * swayAmp;
+      const walkSwayY = Math.abs(Math.sin(fpBobPhase)) * -swayAmp * 0.85;
+
+      // Stage A — Resting baseline
+      let fpTargetX = fpBaseArmPos.x + idleFloatX + walkSwayX;
+      let fpTargetY = fpBaseArmPos.y + idleFloatY + walkSwayY;
+      let fpTargetZ = fpBaseArmPos.z;
+      let fpTargetRotX = fpBaseArmRot.x + Math.sin(elapsed * 2.0) * 0.012;
+      let fpTargetRotY = fpBaseArmRot.y;
+      let fpTargetRotZ = fpBaseArmRot.z;
+      let fpWristRotX = 0;
+      let fpWristRotY = 0;
+      let fpWristRotZ = 0;
+
+      if (airborne) {
+        fpTargetY -= 0.016;
+        fpTargetRotX -= 0.05;
+      } else if (landingSquash > 0.001) {
+        fpTargetY -= Math.sin(landingSquash * Math.PI) * 0.018;
+      }
+
+      // Stage B — Charging (Key 1 or MediaPipe Pinch): raise forearm & aim wand toward crosshair
+      if (spellCharging) {
+        const c = 0.45 + spellChargeRatio * 0.55;
+        const chargeTremor = Math.sin(elapsed * 28) * 0.0022 * spellChargeRatio;
+        fpTargetX -= 0.058 * c + chargeTremor;
+        fpTargetY += 0.042 * c;
+        fpTargetZ += 0.012 * c;
+        fpTargetRotX += 0.14 * c;
+        fpTargetRotY += 0.16 * c;
+        fpTargetRotZ -= 0.08 * c;
+        fpWristRotX -= 0.06 * c;
+        fpWristRotY += 0.14 * c;
+        fpWandLight.intensity = 1.65 + spellChargeRatio * 2.4;
+      } else if (spellRuneDrawing) {
+        // Hold wand calmly out of drawing path while channeling Arcane Rune
+        fpTargetX += 0.03;
+        fpTargetY -= 0.036;
+        fpTargetRotX -= 0.14;
+        fpWandLight.intensity = 1.5;
+      } else {
+        fpWandLight.intensity = 1.15;
+      }
+
+      // Stage C — Release & Recoil kick + smooth recovery back to Stage A
+      if (castRecoil > 0.001) {
+        const kick = Math.sin(castRecoil * Math.PI);
+        if (castRecoilKind === 'fireball') {
+          fpTargetZ += kick * 0.075;
+          fpTargetY += kick * 0.03;
+          fpTargetRotX += kick * 0.28;
+          fpTargetRotZ -= kick * 0.07;
+          fpWristRotX -= kick * 0.2;
+        } else {
+          fpTargetZ += kick * 0.032;
+          fpTargetY += kick * 0.018;
+          fpTargetRotX += kick * 0.12;
+        }
+      }
+
+      fpArmPivot.position.x = THREE.MathUtils.damp(fpArmPivot.position.x, fpTargetX, 16, delta);
+      fpArmPivot.position.y = THREE.MathUtils.damp(fpArmPivot.position.y, fpTargetY, 16, delta);
+      fpArmPivot.position.z = THREE.MathUtils.damp(fpArmPivot.position.z, fpTargetZ, 18, delta);
+      fpArmPivot.rotation.x = THREE.MathUtils.damp(fpArmPivot.rotation.x, fpTargetRotX, 15, delta);
+      fpArmPivot.rotation.y = THREE.MathUtils.damp(fpArmPivot.rotation.y, fpTargetRotY, 15, delta);
+      fpArmPivot.rotation.z = THREE.MathUtils.damp(fpArmPivot.rotation.z, fpTargetRotZ, 15, delta);
+
+      fpWristPivot.rotation.x = THREE.MathUtils.damp(fpWristPivot.rotation.x, fpWristRotX, 16, delta);
+      fpWristPivot.rotation.y = THREE.MathUtils.damp(fpWristPivot.rotation.y, fpWristRotY, 16, delta);
+      fpWristPivot.rotation.z = THREE.MathUtils.damp(fpWristPivot.rotation.z, fpWristRotZ, 16, delta);
     }
 
     // Idle baseline (feet remain planted at y = 0)
@@ -1526,13 +1758,16 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
   };
 
   const dispose = () => {
+    fpViewmodelRoot.removeFromParent();
     disposables.forEach((d) => d.dispose());
   };
 
   return {
     root,
     upperBodyPivot,
+    fpViewmodelRoot,
     getStaffTipWorldPosition,
+    setFirstPersonMode,
     setMovementState,
     setUpperBodyAimYawOffset,
     setSpellState,

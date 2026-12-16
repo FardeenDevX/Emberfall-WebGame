@@ -101,6 +101,7 @@ export class ArcaneRuneSystem {
   private rawPoints: RunePoint2D[] = [];
   private tipNorm = new THREE.Vector2(0.5, 0.5);
   private lastCommitMs = -9999;
+  private firstPersonMode = false;
 
   private statusMessage: string | null = null;
   private statusTimer = 0;
@@ -215,6 +216,10 @@ export class ArcaneRuneSystem {
     geo.setIndex(indices);
     geo.setDrawRange(0, 0);
     return geo;
+  }
+
+  public setFirstPersonMode(enabled: boolean): void {
+    this.firstPersonMode = enabled;
   }
 
   public get isDrawing(): boolean {
@@ -394,9 +399,10 @@ export class ArcaneRuneSystem {
 
     this.aimRaycaster.setFromCamera(_centerNDC, camera);
     const hits = this.aimRaycaster.intersectObjects(world.collidableTargets, true);
+    const minAimDist = this.firstPersonMode ? 0.35 : 4.2;
     let chosenHit: THREE.Intersection | null = null;
     for (const h of hits) {
-      if (h.distance >= 4.2 && isEffectivelyVisible(h.object)) {
+      if (h.distance >= minAimDist && isEffectivelyVisible(h.object)) {
         chosenHit = h;
         break;
       }

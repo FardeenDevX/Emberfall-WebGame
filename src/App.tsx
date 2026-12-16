@@ -16,6 +16,7 @@ const INITIAL_TELEMETRY: SandboxTelemetry = {
   ready: false,
   playing: false,
   pointerLocked: false,
+  cameraMode: 'third_person',
   zoneName: 'Ashen Village',
   speedRatio: 0,
   grounded: true,

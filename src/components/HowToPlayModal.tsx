@@ -117,6 +117,10 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({ onClose }) => {
             <ul className="text-xs space-y-1.5 text-slate-300">
               <li>Click inside the 3D world to lock the cursor for 360° camera look.</li>
               <li>Move the mouse to aim the center crosshair and orbit around your wizard.</li>
+              <li>
+                Press <span className="font-mono-num text-amber-200">F5</span> to switch between
+                Third-Person and First-Person wizard view.
+              </li>
               <li>Press Escape at any time to release the mouse cursor for menus.</li>
             </ul>
           </div>

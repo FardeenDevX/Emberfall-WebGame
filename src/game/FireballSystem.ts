@@ -27,6 +27,7 @@ interface FireballSlot {
   damage: number;
   power: number;
   radius: number;
+  targetScale: number;
   age: number;
   maxAge: number;
   trailTimer: number;
@@ -92,6 +93,7 @@ export class FireballSystem {
   private chargeMs = 0;
   private lastLaunchMs = -9999;
   private upperBodyAimTimer = 0;
+  private firstPersonMode = false;
 
   // Charging orb attached in world space at staff tip
   private chargeGroup = new THREE.Group();
@@ -164,6 +166,7 @@ export class FireballSystem {
         damage: GAME_CONFIG.spells.fireball.damage,
         power: 1,
         radius: GAME_CONFIG.spells.fireball.radius,
+        targetScale: 1,
         age: 0,
         maxAge: 3.2,
         trailTimer: 0,
@@ -210,6 +213,10 @@ export class FireballSystem {
     return Math.max(0, Math.min(1, (cd - elapsed) / cd));
   }
 
+  public setFirstPersonMode(enabled: boolean): void {
+    this.firstPersonMode = enabled;
+  }
+
   public startCharge(currentMana: number): boolean {
     if (this.charging) return false;
     const now = performance.now();
@@ -219,7 +226,7 @@ export class FireballSystem {
     this.charging = true;
     this.chargeMs = 0;
     this.chargeGroup.visible = true;
-    this.chargeGroup.scale.setScalar(0.35);
+    this.chargeGroup.scale.setScalar(this.firstPersonMode ? 0.14 : 0.35);
     this.audio.startChargeHum();
     return true;
   }
@@ -240,8 +247,8 @@ export class FireballSystem {
     this.aimRaycaster.setFromCamera(_centerNDC, camera);
     const hits = this.aimRaycaster.intersectObjects(world.collidableTargets, true);
 
-    // Ignore hits between camera and wizard (~4.2m from camera)
-    const minAimDist = 4.2;
+    // Third-person camera sits ~5.4m behind wizard; first-person camera sits at eyes (0.35m clears wand tip)
+    const minAimDist = this.firstPersonMode ? 0.35 : 4.2;
     for (const h of hits) {
       if (h.distance >= minAimDist && isEffectivelyVisible(h.object)) {
         outTarget.copy(h.point);
@@ -297,10 +304,11 @@ export class FireballSystem {
     slot.power = power;
     slot.damage = Math.round(GAME_CONFIG.spells.fireball.damage * power);
     slot.radius = GAME_CONFIG.spells.fireball.radius * (0.9 + ratio * 0.35);
+    slot.targetScale = 0.85 + ratio * 0.45;
     slot.pos.copy(_staffPos);
     slot.vel.copy(_moveDir).multiplyScalar(speed);
     slot.group.position.copy(_staffPos);
-    slot.group.scale.setScalar(0.85 + ratio * 0.45);
+    slot.group.scale.setScalar(slot.targetScale * (this.firstPersonMode ? 0.34 : 1.0));
     slot.group.visible = true;
 
     return true;
@@ -332,20 +340,21 @@ export class FireballSystem {
       this.upperBodyAimTimer = Math.max(0, this.upperBodyAimTimer - delta);
     }
 
-    // 1. Update Charging Orb on Wizard's Staff
+    // 1. Update Charging Orb on Wizard's Staff or First-Person Wand
     if (this.charging) {
       this.chargeMs += delta * 1000;
       const r = this.chargeRatio;
       wizard.getStaffTipWorldPosition(_staffPos);
       this.chargeGroup.position.copy(_staffPos);
       const pulse = 1 + Math.sin(elapsed * 22) * 0.08;
-      this.chargeGroup.scale.setScalar((0.38 + r * 0.72) * pulse);
+      const fpChargeScale = this.firstPersonMode ? 0.19 : 1.0;
+      this.chargeGroup.scale.setScalar((0.42 + r * 0.72) * pulse * fpChargeScale);
       this.chargeCorona.rotation.y += delta * 5.2;
       this.chargeCorona.rotation.x += delta * 3.1;
-      this.chargeLight.intensity = 2.4 + r * 3.5;
+      this.chargeLight.intensity = (2.4 + r * 3.5) * (this.firstPersonMode ? 0.55 : 1.0);
       this.audio.updateChargeHum(r);
 
-      if (Math.random() < 0.45) {
+      if (!this.firstPersonMode && Math.random() < 0.45) {
         this.spawnTrailEmber(_staffPos, 0.55 + r * 0.5);
       }
     }
@@ -359,6 +368,13 @@ export class FireballSystem {
         fb.active = false;
         fb.group.visible = false;
         continue;
+      }
+
+      if (fb.age < 0.14) {
+        const ramp = this.firstPersonMode ? THREE.MathUtils.clamp(fb.age / 0.1, 0.34, 1.0) : 1.0;
+        fb.group.scale.setScalar(fb.targetScale * ramp);
+      } else {
+        fb.group.scale.setScalar(fb.targetScale);
       }
 
       // Subtle gravity arc for distant shots while keeping crosshair pinpoint accurate
@@ -455,7 +471,9 @@ export class FireballSystem {
       fb.trailTimer += delta;
       if (fb.trailTimer >= 0.018) {
         fb.trailTimer = 0;
-        this.spawnTrailEmber(fb.pos, 0.85 * fb.power);
+        if (!this.firstPersonMode || fb.age >= 0.08) {
+          this.spawnTrailEmber(fb.pos, 0.85 * fb.power);
+        }
       }
     }
 
