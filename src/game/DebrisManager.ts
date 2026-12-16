@@ -60,6 +60,12 @@ interface FlashLightSlot {
   peakIntensity: number;
 }
 
+interface ScorchDecal {
+  mesh: THREE.Mesh;
+  material: THREE.MeshBasicMaterial;
+  age: number;
+}
+
 const _worldPos = new THREE.Vector3();
 const _worldQuat = new THREE.Quaternion();
 const _dir = new THREE.Vector3();
@@ -72,6 +78,8 @@ const _debrisBox = new THREE.Box3();
 const _boxCenter = new THREE.Vector3();
 const _invQuat = new THREE.Quaternion();
 const _localOffset = new THREE.Vector3();
+const SCORCH_MARK_LIFETIME_SEC = 6;
+const SCORCH_MARK_FADE_START_SEC = 2.5;
 
 function createScorchTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -112,7 +120,7 @@ export class DebrisManager {
   private particles: ParticlePiece[] = [];
   private rings: ExpandingRing[] = [];
   private bursts: ExplosionBurst[] = [];
-  private scorchDecals: THREE.Mesh[] = [];
+  private scorchDecals: ScorchDecal[] = [];
   private flashSlots: FlashLightSlot[] = [];
 
   private shakeTrauma = 0;
@@ -581,7 +589,9 @@ export class DebrisManager {
   }
 
   private spawnScorchDecal(point: THREE.Vector3, normal: THREE.Vector3, scale: number): void {
-    const decal = new THREE.Mesh(this.scorchGeo, this.scorchMat);
+    const material = this.scorchMat.clone();
+    const decal = new THREE.Mesh(this.scorchGeo, material);
+    decal.name = 'Impact scorch decal';
     const n = _scorchNormal.copy(normal);
     if (n.lengthSq() < 0.0001) n.set(0, 1, 0);
     else n.normalize();
@@ -591,11 +601,12 @@ export class DebrisManager {
     decal.scale.setScalar(scale);
 
     this.scorchGroup.add(decal);
-    this.scorchDecals.push(decal);
+    this.scorchDecals.push({ mesh: decal, material, age: 0 });
 
     if (this.scorchDecals.length > 42) {
       const oldest = this.scorchDecals.shift();
-      oldest?.removeFromParent();
+      oldest?.mesh.removeFromParent();
+      oldest?.material.dispose();
     }
   }
 
@@ -798,7 +809,27 @@ export class DebrisManager {
       r.mat.opacity = r.initialOpacity * Math.pow(Math.max(0, 1 - t), 1.6);
     }
 
-    // 5. Update Impact Flash Lights
+    // 5. Fade and remove world-fixed scorch marks so they cannot linger after debris moves.
+    for (let i = this.scorchDecals.length - 1; i >= 0; i--) {
+      const decal = this.scorchDecals[i];
+      decal.age += delta;
+      if (decal.age >= SCORCH_MARK_LIFETIME_SEC) {
+        decal.mesh.removeFromParent();
+        decal.material.dispose();
+        this.scorchDecals.splice(i, 1);
+        continue;
+      }
+
+      const fade = THREE.MathUtils.clamp(
+        (SCORCH_MARK_LIFETIME_SEC - decal.age) /
+          (SCORCH_MARK_LIFETIME_SEC - SCORCH_MARK_FADE_START_SEC),
+        0,
+        1
+      );
+      decal.material.opacity = this.scorchMat.opacity * fade;
+    }
+
+    // 6. Update Impact Flash Lights
     for (const slot of this.flashSlots) {
       if (!slot.light.visible) continue;
       slot.age += delta;
@@ -830,6 +861,10 @@ export class DebrisManager {
       b.coreMat.dispose();
       b.shellMat.dispose();
       b.flameMat.dispose();
+    }
+    for (const decal of this.scorchDecals) {
+      decal.mesh.removeFromParent();
+      decal.material.dispose();
     }
     this.activeDebris = [];
     this.particles = [];

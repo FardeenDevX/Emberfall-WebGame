@@ -230,7 +230,16 @@ export function buildMedievalHouses(
 
   // Shared Geometries
   const plinthGeo = track(new THREE.BoxGeometry(6.7, 0.44, 5.5));
-  const interiorDeckGeo = track(new THREE.BoxGeometry(5.9, 0.16, 4.7));
+  const interiorDeckWidth = 5.9;
+  const interiorDeckDepth = 4.7;
+  const interiorBoardCount = 16;
+  const interiorBoardGap = 0.018;
+  const interiorBoardPitch = interiorDeckWidth / interiorBoardCount;
+  const interiorBoardWidth = interiorBoardPitch - interiorBoardGap;
+  const interiorBoardThickness = 0.16;
+  const interiorPlankGeo = track(
+    new THREE.BoxGeometry(interiorBoardWidth, interiorBoardThickness, interiorDeckDepth)
+  );
   const wallFBGeo = track(new THREE.BoxGeometry(6.1, 2.95, 0.28));
   const wallSideGeo = track(new THREE.BoxGeometry(0.28, 2.95, 4.9));
   const lowerStoneFBGeo = track(new THREE.BoxGeometry(6.2, 2.4, 0.34));
@@ -461,13 +470,47 @@ export function buildMedievalHouses(
     hGroup.add(plinth);
     addWorldColliderForBox(new THREE.Vector3(0, 0.2, 0), 3.35, 0.2, 2.75);
 
-    // Interior Dark Wood Floorboard Deck (exposed when walls are blasted open)
-    const interiorDeck = new THREE.Mesh(interiorDeckGeo, interiorFloorMat);
-    interiorDeck.position.y = 0.46;
-    interiorDeck.receiveShadow = !isSoftwareGl;
-    tagRecursive(interiorDeck, { kind: 'building', buildingId: bp.id, sectionKey: 'interior_floor', surfaceMaterial: 'wood' });
-    hGroup.add(interiorDeck);
+    // Interior floorboards remain independently supported and destructible after wall damage.
+    for (let p = 0; p < interiorBoardCount; p++) {
+      const px = -interiorDeckWidth / 2 + interiorBoardPitch / 2 + p * interiorBoardPitch;
+      const plankMat = track(interiorFloorMat.clone());
+      const plank = new THREE.Mesh(interiorPlankGeo, plankMat);
+      plank.position.set(px, 0.46, 0);
+      plank.castShadow = !isSoftwareGl;
+      plank.receiveShadow = !isSoftwareGl;
+      const plankId = `${bp.id}-interior-${p}`;
+      tagRecursive(plank, {
+        kind: 'floorboard',
+        buildingId: bp.id,
+        plankId,
+        surfaceMaterial: 'wood',
+      });
+      hGroup.add(plank);
 
+      const halfExtents = new THREE.Vector3(
+        interiorBoardWidth / 2,
+        interiorBoardThickness / 2,
+        interiorDeckDepth / 2
+      );
+      const colH = addWorldColliderForBox(
+        new THREE.Vector3(px, 0.46, 0),
+        halfExtents.x,
+        halfExtents.y,
+        halfExtents.z
+      );
+      floorboards.push({
+        id: plankId,
+        mesh: plank,
+        mat: plankMat,
+        halfExtents,
+        colliderHandle: colH,
+        health: GAME_CONFIG.destruction.floorboardMaxHealth,
+        maxHealth: GAME_CONFIG.destruction.floorboardMaxHealth,
+        broken: false,
+      });
+    }
+
+    // Keep detached wall boxes inside the adjoining permanent wall boundaries.
     if (bp.style === 'two_story_manor') {
       // Lower Story: 4 Separate Stone Wall Panels + Colliders
       const lowerFrontGroup = new THREE.Group();
@@ -481,28 +524,28 @@ export function buildMedievalHouses(
       lowerFrontGroup.add(lFrontWall, door, winL, winR);
       hGroup.add(lowerFrontGroup);
       const lfCol = addWorldColliderForBox(new THREE.Vector3(0, 1.65, 2.38), 3.1, 1.25, 0.24);
-      registerSection('wall_front', lowerFrontGroup, new THREE.Vector3(2.9, 1.15, 0.24), 'stone', [lfCol], 1, 4.4);
+      registerSection('wall_front', lowerFrontGroup, new THREE.Vector3(2.6, 1.15, 0.24), 'stone', [lfCol], 1, 4.4);
 
       const lBackWall = new THREE.Mesh(lowerStoneFBGeo, stoneMat);
       lBackWall.position.set(0, 1.65, -2.38);
       lBackWall.castShadow = !isSoftwareGl;
       hGroup.add(lBackWall);
       const lbCol = addWorldColliderForBox(new THREE.Vector3(0, 1.65, -2.38), 3.1, 1.25, 0.24);
-      registerSection('wall_back', lBackWall, new THREE.Vector3(2.9, 1.15, 0.24), 'stone', [lbCol], 1, 4.4);
+      registerSection('wall_back', lBackWall, new THREE.Vector3(2.6, 1.15, 0.24), 'stone', [lbCol], 1, 4.4);
 
       const lLeftWall = new THREE.Mesh(lowerStoneSideGeo, stoneMat);
       lLeftWall.position.set(-2.98, 1.65, 0);
       lLeftWall.castShadow = !isSoftwareGl;
       hGroup.add(lLeftWall);
       const llCol = addWorldColliderForBox(new THREE.Vector3(-2.98, 1.65, 0), 0.24, 1.25, 2.5);
-      registerSection('wall_left', lLeftWall, new THREE.Vector3(0.24, 1.15, 2.4), 'stone', [llCol], 1, 4.4);
+      registerSection('wall_left', lLeftWall, new THREE.Vector3(0.24, 1.15, 1.95), 'stone', [llCol], 1, 4.4);
 
       const lRightWall = new THREE.Mesh(lowerStoneSideGeo, stoneMat);
       lRightWall.position.set(2.98, 1.65, 0);
       lRightWall.castShadow = !isSoftwareGl;
       hGroup.add(lRightWall);
       const lrCol = addWorldColliderForBox(new THREE.Vector3(2.98, 1.65, 0), 0.24, 1.25, 2.5);
-      registerSection('wall_right', lRightWall, new THREE.Vector3(0.24, 1.15, 2.4), 'stone', [lrCol], 1, 4.4);
+      registerSection('wall_right', lRightWall, new THREE.Vector3(0.24, 1.15, 1.95), 'stone', [lrCol], 1, 4.4);
 
       // Upper Story Timber-Framed Walls + Balcony Floorboards
       const uFrontGroup = new THREE.Group();
@@ -623,7 +666,7 @@ export function buildMedievalHouses(
       fWallGroup.add(fWall, door, winFL, winFR, hbF);
       hGroup.add(fWallGroup);
       const fCol = addWorldColliderForBox(new THREE.Vector3(0, 1.95, 2.36), 3.05, 1.5, 0.22);
-      registerSection('wall_front', fWallGroup, new THREE.Vector3(2.9, 1.4, 0.22), 'wood', [fCol], 1, 4.8);
+      registerSection('wall_front', fWallGroup, new THREE.Vector3(2.6, 1.4, 0.22), 'wood', [fCol], 1, 4.8);
 
       const bWallGroup = new THREE.Group();
       const bWall = new THREE.Mesh(wallFBGeo, plasterMat);
@@ -635,7 +678,7 @@ export function buildMedievalHouses(
       bWallGroup.add(bWall, hbB);
       hGroup.add(bWallGroup);
       const bCol = addWorldColliderForBox(new THREE.Vector3(0, 1.95, -2.36), 3.05, 1.5, 0.22);
-      registerSection('wall_back', bWallGroup, new THREE.Vector3(2.9, 1.4, 0.22), 'wood', [bCol], 1, 4.8);
+      registerSection('wall_back', bWallGroup, new THREE.Vector3(2.6, 1.4, 0.22), 'wood', [bCol], 1, 4.8);
 
       const lWallGroup = new THREE.Group();
       const lWall = new THREE.Mesh(wallSideGeo, plasterMat);
@@ -651,7 +694,7 @@ export function buildMedievalHouses(
       lWallGroup.add(lWall, hbL, brace1, winL);
       hGroup.add(lWallGroup);
       const lCol = addWorldColliderForBox(new THREE.Vector3(-2.96, 1.95, 0), 0.22, 1.5, 2.45);
-      registerSection('wall_left', lWallGroup, new THREE.Vector3(0.22, 1.4, 2.35), 'wood', [lCol], 1, 4.8);
+      registerSection('wall_left', lWallGroup, new THREE.Vector3(0.22, 1.4, 1.95), 'wood', [lCol], 1, 4.8);
 
       const rWallGroup = new THREE.Group();
       const rWall = new THREE.Mesh(wallSideGeo, plasterMat);
@@ -667,7 +710,7 @@ export function buildMedievalHouses(
       rWallGroup.add(rWall, hbR, brace2, winR);
       hGroup.add(rWallGroup);
       const rCol = addWorldColliderForBox(new THREE.Vector3(2.96, 1.95, 0), 0.22, 1.5, 2.45);
-      registerSection('wall_right', rWallGroup, new THREE.Vector3(0.22, 1.4, 2.35), 'wood', [rCol], 1, 4.8);
+      registerSection('wall_right', rWallGroup, new THREE.Vector3(0.22, 1.4, 1.95), 'wood', [rCol], 1, 4.8);
 
       // Corner Timber Beams
       [
@@ -999,18 +1042,14 @@ export function applyBuildingImpact(
             physics.removeCollider(plank.colliderHandle);
             plank.colliderHandle = null;
           }
-          if (debris.activeDebrisCount < GAME_CONFIG.destruction.maxActiveDebris) {
-            debris.spawnDynamicDebris(
-              plank.mesh,
-              plank.halfExtents,
-              impactPoint,
-              3.8,
-              'wood',
-              normalPush
-            );
-          } else {
-            plank.mesh.visible = false;
-          }
+          debris.spawnDynamicDebris(
+            plank.mesh,
+            plank.halfExtents,
+            impactPoint,
+            3.8,
+            'wood',
+            normalPush
+          );
         }
       }
     }
@@ -1134,7 +1173,7 @@ export function applyRuneGlyphBlast(
   let primaryMaterial: SurfaceMaterial = input.directHitTag?.surfaceMaterial ?? 'stone';
   const impactPoint = input.hitPoint.clone();
 
-  // 1. Shape-aware floorboard breakage (porch planks & balcony planks)
+  // 1. Shape-aware floorboard breakage (interior, porch, and balcony planks)
   const floorboardDamage = Math.round(damageApplied * 1.28);
   const matchedPlanks: Array<{ id: string; dist: number; point: THREE.Vector3 }> = [];
   for (const b of buildings) {
