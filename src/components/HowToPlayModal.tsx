@@ -1,5 +1,6 @@
 import React from 'react';
-import { X, Compass, Mouse, Flame, Wand2, Camera } from 'lucide-react';
+import { X, Compass, Mouse, Flame, Wand2, Camera, Zap } from 'lucide-react';
+import { GAME_CONFIG } from '../game/GameConfig';
 
 interface HowToPlayModalProps {
   onClose: () => void;
@@ -39,6 +40,29 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({ onClose }) => {
               to dash quickly in your held WASD direction (or camera forward if idle) on the ground
               or in mid-air with no mana cost.
             </p>
+          </div>
+
+          <div className="p-4 rounded-lg bg-[#090c12]/80 border border-white/10">
+            <div className="flex items-center gap-2 font-semibold text-cyan-300 mb-2">
+              <Zap className="w-4 h-4" />
+              <span>Stormcall — Lightning</span>
+            </div>
+            <ul className="text-xs space-y-1.5 text-slate-300">
+              <li>
+                <span className="font-mono-num text-cyan-200">Hold 2</span> — Raise the wand and
+                gather lightning ({(GAME_CONFIG.spells.lightning.chargeDurationMs / 1000).toFixed(2)}s
+                to full charge).
+              </li>
+              <li>
+                <span className="font-mono-num text-cyan-200">Release 2</span> — Strike the
+                center-crosshair target with a branching beam (up to{' '}
+                {GAME_CONFIG.spells.lightning.maxRange}m, {GAME_CONFIG.spells.lightning.manaCost} MP).
+              </li>
+              <li>
+                Lightning stops at solid surfaces and damages supported destructible walls, roofs,
+                and floorboards.
+              </li>
+            </ul>
           </div>
 
           <div className="p-4 rounded-lg bg-[#090c12]/80 border border-white/10">

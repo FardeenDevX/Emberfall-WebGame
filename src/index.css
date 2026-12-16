@@ -37,6 +37,13 @@
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
+@media (max-height: 500px) {
+  #webcam-preview-panel {
+    top: 5rem;
+    bottom: auto;
+  }
+}
+
 .arcane-btn-primary {
   background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
   border: 1px solid rgba(147, 197, 253, 0.35);

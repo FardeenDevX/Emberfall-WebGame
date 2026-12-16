@@ -9,13 +9,14 @@ export interface PlayableWizardRig {
   setMovementState: (speedRatio: number, isAirborne: boolean) => void;
   setUpperBodyAimYawOffset: (yawOffset: number, pitch: number) => void;
   setSpellState?: (charging: boolean, chargeRatio: number, runeDrawing: boolean) => void;
+  setLightningState?: (charging: boolean, chargeRatio: number) => void;
   setDashState?: (
     active: boolean,
     progress: number,
     localForward: number,
     localRight: number
   ) => void;
-  triggerCastRecoil?: (kind: 'fireball' | 'rune') => void;
+  triggerCastRecoil?: (kind: 'fireball' | 'lightning' | 'rune') => void;
   update: (elapsed: number, delta: number) => void;
   dispose: () => void;
 }
@@ -1409,13 +1410,15 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
 
   let spellCharging = false;
   let spellChargeRatio = 0;
+  let lightningCharging = false;
+  let lightningChargeRatio = 0;
   let spellRuneDrawing = false;
   let dashActive = false;
   let dashProgress = 0;
   let dashLocalForward = 1;
   let dashLocalRight = 0;
   let castRecoil = 0;
-  let castRecoilKind: 'fireball' | 'rune' = 'fireball';
+  let castRecoilKind: 'fireball' | 'lightning' | 'rune' = 'fireball';
 
   const getStaffTipWorldPosition = (out: THREE.Vector3) => {
     if (isFirstPerson && fpViewmodelRoot.visible) {
@@ -1454,6 +1457,11 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
     spellRuneDrawing = runeDrawing;
   };
 
+  const setLightningState = (charging: boolean, chargeRatio: number) => {
+    lightningCharging = charging;
+    lightningChargeRatio = THREE.MathUtils.clamp(chargeRatio, 0, 1);
+  };
+
   const setDashState = (
     active: boolean,
     progress: number,
@@ -1466,14 +1474,21 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
     dashLocalRight = localRight;
   };
 
-  const triggerCastRecoil = (kind: 'fireball' | 'rune') => {
+  const triggerCastRecoil = (kind: 'fireball' | 'lightning' | 'rune') => {
     castRecoil = 1.0;
     castRecoilKind = kind;
   };
 
   const update = (elapsed: number, delta: number) => {
     // Staff crystal & orbital ring motion (pulses faster during fireball charge)
-    const chargeBoost = spellCharging ? 1.0 + spellChargeRatio * 2.5 : 1.0;
+    const activeChargeRatio = lightningCharging ? lightningChargeRatio : spellChargeRatio;
+    const isSpellCharging = spellCharging || lightningCharging;
+    const chargeBoost = isSpellCharging ? 1.0 + activeChargeRatio * 2.5 : 1.0;
+    staffLight.color.setHex(lightningCharging ? 0x67e8f9 : 0xf59e0b);
+    staffLight.intensity = isFirstPerson
+      ? 0
+      : 1.65 + (lightningCharging ? lightningChargeRatio * 3.2 : 0);
+    fpWandLight.color.setHex(lightningCharging ? 0x67e8f9 : 0xf59e0b);
     staffCrystal.rotation.y += delta * 2.2 * chargeBoost;
     const crystalScale = spellCharging ? 1.0 + spellChargeRatio * 0.25 : 1.0;
     staffCrystal.scale.set(0.86 * crystalScale, 1.32 * crystalScale, 0.86 * crystalScale);
@@ -1523,8 +1538,20 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
         fpTargetY -= Math.sin(landingSquash * Math.PI) * 0.018;
       }
 
-      // Stage B — Charging (Key 1 or MediaPipe Pinch): raise forearm & aim wand toward crosshair
-      if (spellCharging) {
+      // Stormcall raises the first-person wand more sharply and shifts its crystal light to cyan.
+      if (lightningCharging) {
+        const c = 0.5 + lightningChargeRatio * 0.5;
+        const chargeTremor = Math.sin(elapsed * 32) * 0.0028 * lightningChargeRatio;
+        fpTargetX -= 0.073 * c + chargeTremor;
+        fpTargetY += 0.06 * c;
+        fpTargetZ += 0.022 * c;
+        fpTargetRotX += 0.19 * c;
+        fpTargetRotY += 0.2 * c;
+        fpTargetRotZ -= 0.1 * c;
+        fpWristRotX -= 0.08 * c;
+        fpWristRotY += 0.17 * c;
+        fpWandLight.intensity = 1.7 + lightningChargeRatio * 3.4;
+      } else if (spellCharging) {
         const c = 0.45 + spellChargeRatio * 0.55;
         const chargeTremor = Math.sin(elapsed * 28) * 0.0022 * spellChargeRatio;
         fpTargetX -= 0.058 * c + chargeTremor;
@@ -1555,6 +1582,12 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
           fpTargetRotX += kick * 0.28;
           fpTargetRotZ -= kick * 0.07;
           fpWristRotX -= kick * 0.2;
+        } else if (castRecoilKind === 'lightning') {
+          fpTargetZ += kick * 0.105;
+          fpTargetY += kick * 0.025;
+          fpTargetRotX += kick * 0.32;
+          fpTargetRotZ -= kick * 0.055;
+          fpWristRotX -= kick * 0.17;
         } else {
           fpTargetZ += kick * 0.032;
           fpTargetY += kick * 0.018;
@@ -1563,7 +1596,13 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
       }
 
       // Aetherstep dash arm reaction (kept within view and non-disruptive to active casting)
-      if (dashActive && !spellCharging && !spellRuneDrawing && castRecoil <= 0.001) {
+      if (
+        dashActive &&
+        !spellCharging &&
+        !lightningCharging &&
+        !spellRuneDrawing &&
+        castRecoil <= 0.001
+      ) {
         const dashEnv = Math.sin(dashProgress * Math.PI);
         fpTargetY -= 0.03 * dashEnv;
         fpTargetZ += 0.032 * dashEnv;
@@ -1705,7 +1744,17 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
     }
 
     // Spell-Casting Upper Body & Arm Poses (overridden smoothly while charging/drawing)
-    if (spellCharging) {
+    if (lightningCharging) {
+      const c = 0.5 + lightningChargeRatio * 0.5;
+      targetShoulderRX = -0.75 - c * 0.34;
+      targetShoulderRZ = -0.035;
+      targetElbowRX = -0.54 + c * 0.22;
+      targetShoulderLX = -0.5;
+      targetShoulderLZ = 0.22;
+      targetElbowLX = -1.08;
+      targetPitch -= 0.065;
+      targetHeadX = -0.06;
+    } else if (spellCharging) {
       const c = 0.45 + spellChargeRatio * 0.55;
       // Right arm raises staff forward toward crosshair; left arm pulls into focus stance
       targetShoulderRX = -0.68 - c * 0.32;
@@ -1732,6 +1781,11 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
         targetShoulderRX -= impulse * 0.42;
         targetElbowRX += impulse * 0.25;
         targetPitch -= impulse * 0.1;
+      } else if (castRecoilKind === 'lightning') {
+        targetShoulderRX -= impulse * 0.48;
+        targetElbowRX += impulse * 0.28;
+        targetShoulderLX -= impulse * 0.12;
+        targetPitch -= impulse * 0.13;
       } else {
         targetShoulderLX -= impulse * 0.35;
         targetShoulderRX -= impulse * 0.22;
@@ -1839,6 +1893,7 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
     setMovementState,
     setUpperBodyAimYawOffset,
     setSpellState,
+    setLightningState,
     setDashState,
     triggerCastRecoil,
     update,

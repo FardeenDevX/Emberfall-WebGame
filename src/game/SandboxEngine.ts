@@ -6,6 +6,7 @@ import { DebrisManager } from './DebrisManager';
 import { FireballSystem } from './FireballSystem';
 import { EmberfallSettings, GAME_CONFIG, GestureType } from './GameConfig';
 import { ImpactAudioManager } from './ImpactAudio';
+import { LightningSystem } from './LightningSystem';
 import { PhysicsWorld } from './PhysicsWorld';
 import { SpellInputController } from './SpellInput';
 import { updateDamagedBuildingsSmoke } from './VillageBuildings';
@@ -29,6 +30,10 @@ export interface SandboxTelemetry {
   fireballCharging: boolean;
   fireballChargeRatio: number;
   fireballCooldownRatio: number;
+  lightningCharging: boolean;
+  lightningChargeRatio: number;
+  lightningCooldownRatio: number;
+  lightningFeedback: string | null;
   runeDrawing: boolean;
   runeSource: 'keyboard' | 'webcam' | null;
   runeCursor: { x: number; y: number };
@@ -91,6 +96,7 @@ export class SandboxEngine {
   private debris: DebrisManager | null = null;
   private audio = new ImpactAudioManager();
   private fireballs: FireballSystem | null = null;
+  private lightning: LightningSystem | null = null;
   private arcaneRune: ArcaneRuneSystem | null = null;
   private spellInput: SpellInputController;
   private aetherstep = new AetherstepController();
@@ -206,6 +212,30 @@ export class SandboxEngine {
       },
       onFireballCancel: () => {
         this.fireballs?.cancelCharge();
+        this.emitTelemetry();
+      },
+      onLightningChargeStart: () => {
+        if (!this.playing || !this.lightning) return;
+        this.lightning.startCharge(this.mana);
+        this.emitTelemetry();
+      },
+      onLightningRelease: () => {
+        if (!this.playing || !this.lightning || !this.wizard || !this.world) return;
+        const cast = this.lightning.releaseAndCast(
+          this.camera,
+          this.wizard,
+          this.world,
+          (cost) => {
+            if (this.mana < cost) return false;
+            this.mana = Math.max(0, this.mana - cost);
+            return true;
+          }
+        );
+        if (cast) this.wizard.triggerCastRecoil?.('lightning');
+        this.emitTelemetry();
+      },
+      onLightningCancel: () => {
+        this.lightning?.cancelCharge();
         this.emitTelemetry();
       },
       onRuneDrawStart: (source) => {
@@ -397,6 +427,7 @@ export class SandboxEngine {
 
     this.debris = new DebrisManager(this.scene, this.physics);
     this.fireballs = new FireballSystem(this.scene, this.physics, this.debris, this.audio);
+    this.lightning = new LightningSystem(this.scene, this.physics, this.debris, this.audio);
     this.arcaneRune = new ArcaneRuneSystem(this.scene, this.physics, this.debris, this.audio);
     this.applyCameraModeVisuals();
 
@@ -440,6 +471,9 @@ export class SandboxEngine {
         runeFeedback: this.arcaneRune?.feedbackMessage ?? null,
         runeCastCount: this.runeCastCount,
         runeActiveBursts: this.arcaneRune?.activeBurstCount ?? 0,
+        lightningCharging: this.lightning?.isCharging ?? false,
+        lightningChargeRatio: this.lightning?.chargeRatio ?? 0,
+        lightningCooldownRatio: this.lightning?.getCooldownRemainingRatio() ?? 0,
         activeDebrisCount: this.debris?.activeDebrisCount ?? 0,
         aetherstepState: this.aetherstep.phase,
         aetherstepCooldownRemaining: Number(this.aetherstep.cooldownRemaining.toFixed(3)),
@@ -485,6 +519,7 @@ export class SandboxEngine {
     const fpActive = this.cameraMode === 'first_person' && this.playing;
     this.wizard?.setFirstPersonMode?.(fpActive);
     this.fireballs?.setFirstPersonMode(fpActive);
+    this.lightning?.setFirstPersonMode(fpActive);
     this.arcaneRune?.setFirstPersonMode(fpActive);
   }
 
@@ -515,6 +550,7 @@ export class SandboxEngine {
       this.keys.clear();
       this.spellInput.resetAll();
       this.fireballs?.cancelCharge();
+      this.lightning?.cancelCharge();
       this.arcaneRune?.cancelDrawing(false);
     }
   }
@@ -540,6 +576,7 @@ export class SandboxEngine {
       this.webcamReason = null;
       this.webcamIndexTip = null;
       this.fireballs?.cancelCharge();
+      this.lightning?.cancelCharge();
       this.arcaneRune?.cancelDrawing(true);
       if (document.pointerLockElement === this.renderer.domElement) {
         document.exitPointerLock();
@@ -762,6 +799,7 @@ export class SandboxEngine {
     this.spellInput.resetAll();
     this.gestureRecognizer.reset();
     this.fireballs?.cancelCharge();
+    this.lightning?.cancelCharge();
     this.arcaneRune?.cancelDrawing();
     this.emitTelemetry();
   };
@@ -898,8 +936,12 @@ export class SandboxEngine {
           this.aetherstep.localRight
         );
 
-        // Orient wizard upper body & staff toward center-screen crosshair when charging/drawing
-        if (this.fireballs?.isAimingUpperBody || this.arcaneRune?.isDrawing) {
+        // Orient wizard upper body & staff toward center-screen crosshair while charging/drawing
+        if (
+          this.fireballs?.isAimingUpperBody ||
+          this.lightning?.isCharging ||
+          this.arcaneRune?.isDrawing
+        ) {
           const aimWorldYaw = this.camYaw + Math.PI;
           const yawOffset = THREE.MathUtils.clamp(
             shortestAngleDiff(this.wizardYaw, aimWorldYaw),
@@ -917,10 +959,18 @@ export class SandboxEngine {
           this.fireballs?.chargeRatio ?? 0,
           this.arcaneRune?.isDrawing ?? false
         );
+        this.wizard.setLightningState?.(
+          this.lightning?.isCharging ?? false,
+          this.lightning?.chargeRatio ?? 0
+        );
 
-        // Passive mana regeneration (slower while charging or drawing)
+        // Passive mana regeneration slows while actively charging/drawing a spell.
         const regenFactor =
-          this.fireballs?.isCharging || this.arcaneRune?.isDrawing ? 0.25 : 1.0;
+          this.fireballs?.isCharging ||
+          this.lightning?.isCharging ||
+          this.arcaneRune?.isDrawing
+            ? 0.25
+            : 1.0;
         this.mana = Math.min(
           GAME_CONFIG.player.maxMana,
           this.mana + GAME_CONFIG.player.manaRegenPerSec * regenFactor * delta
@@ -939,7 +989,7 @@ export class SandboxEngine {
           this.gestureRecognizer.syncExternalRuneEnd();
         }
 
-        // Update Camera & Wizard Viewmodel BEFORE Fireball/Rune so wand-tip world position has zero lag
+        // Update Camera & Wizard Viewmodel BEFORE spell effects so wand-tip positions have zero lag
         this.debris?.sampleCameraShake(delta, elapsed, _shakeOffset);
 
         const impulseDecay = Math.exp(-11 * delta);
@@ -1003,8 +1053,9 @@ export class SandboxEngine {
         this.camera.updateMatrixWorld(true);
         this.wizard.update(elapsed, delta);
 
-        // Update Fireball, Arcane Rune, Debris & Building Smoke using synced camera & wand transforms
+        // Update spells, debris & smoke using synced camera and wand transforms
         this.fireballs?.update(delta, elapsed, this.wizard, this.world);
+        this.lightning?.update(delta, elapsed, this.wizard);
         this.arcaneRune?.update(delta, elapsed, this.camera);
         this.debris?.update(delta);
         updateDamagedBuildingsSmoke(this.world.buildings, delta, this.debris!);
@@ -1028,7 +1079,11 @@ export class SandboxEngine {
     this.renderer.render(this.scene, this.camera);
 
     const hudInterval =
-      this.arcaneRune?.isDrawing || this.aetherstep.phase !== 'ready' ? 0.033 : 0.08;
+      this.arcaneRune?.isDrawing ||
+      this.lightning?.isCharging ||
+      this.aetherstep.phase !== 'ready'
+        ? 0.033
+        : 0.08;
     if (elapsed - this.lastHudPush > hudInterval) {
       this.lastHudPush = elapsed;
       this.emitTelemetry(speedRatio, grounded);
@@ -1060,6 +1115,10 @@ export class SandboxEngine {
       fireballCharging: this.fireballs?.isCharging ?? false,
       fireballChargeRatio: this.fireballs?.chargeRatio ?? 0,
       fireballCooldownRatio: this.fireballs?.getCooldownRemainingRatio() ?? 0,
+      lightningCharging: this.lightning?.isCharging ?? false,
+      lightningChargeRatio: this.lightning?.chargeRatio ?? 0,
+      lightningCooldownRatio: this.lightning?.getCooldownRemainingRatio() ?? 0,
+      lightningFeedback: this.lightning?.feedbackMessage ?? null,
       runeDrawing: this.arcaneRune?.isDrawing ?? false,
       runeSource: this.arcaneRune?.activeDrawSource ?? null,
       runeCursor: { x: this.runeCursorX, y: this.runeCursorY },
@@ -1119,6 +1178,7 @@ export class SandboxEngine {
 
     this.handTracker.dispose();
     this.arcaneRune?.dispose();
+    this.lightning?.dispose();
     this.fireballs?.dispose();
     this.debris?.dispose();
     this.audio.dispose();

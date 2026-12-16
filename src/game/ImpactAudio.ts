@@ -5,6 +5,8 @@ export class ImpactAudioManager {
   private noiseBuffer: AudioBuffer | null = null;
   private chargeOsc: OscillatorNode | null = null;
   private chargeGain: GainNode | null = null;
+  private lightningChargeOsc: OscillatorNode | null = null;
+  private lightningChargeGain: GainNode | null = null;
   private muted = false;
   private volume = 0.8;
 
@@ -13,6 +15,9 @@ export class ImpactAudioManager {
     this.volume = Math.max(0, Math.min(1, sfxVolume));
     if (this.muted && this.chargeGain && this.ctx) {
       this.chargeGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.03);
+    }
+    if (this.muted && this.lightningChargeGain && this.ctx) {
+      this.lightningChargeGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.03);
     }
   }
 
@@ -95,6 +100,80 @@ export class ImpactAudioManager {
     }
     this.chargeOsc = null;
     this.chargeGain = null;
+  }
+
+  public startLightningCharge(): void {
+    if (this.muted || this.volume <= 0.01) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    this.stopLightningCharge();
+
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(220, ctx.currentTime);
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(640, ctx.currentTime);
+    filter.Q.value = 1.4;
+    gain.gain.setValueAtTime(0.001, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.045 * this.volume, ctx.currentTime + 0.09);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    this.lightningChargeOsc = osc;
+    this.lightningChargeGain = gain;
+  }
+
+  public updateLightningCharge(chargeRatio: number): void {
+    if (!this.ctx || !this.lightningChargeOsc || !this.lightningChargeGain) return;
+    const now = this.ctx.currentTime;
+    const clamped = Math.max(0, Math.min(1, chargeRatio));
+    this.lightningChargeOsc.frequency.setTargetAtTime(220 + clamped * 420, now, 0.035);
+    const targetVol = this.muted ? 0 : (0.035 + clamped * 0.045) * this.volume;
+    this.lightningChargeGain.gain.setTargetAtTime(targetVol, now, 0.035);
+  }
+
+  public stopLightningCharge(): void {
+    if (this.lightningChargeOsc && this.lightningChargeGain && this.ctx) {
+      const now = this.ctx.currentTime;
+      const osc = this.lightningChargeOsc;
+      const gain = this.lightningChargeGain;
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setTargetAtTime(0.0001, now, 0.025);
+      setTimeout(() => {
+        try {
+          osc.stop();
+          osc.disconnect();
+          gain.disconnect();
+        } catch {
+          // Oscillator may already be stopped while the audio context is closing.
+        }
+      }, 75);
+    }
+    this.lightningChargeOsc = null;
+    this.lightningChargeGain = null;
+  }
+
+  public playLightningDischarge(chargeRatio: number): void {
+    this.stopLightningCharge();
+    if (this.muted || this.volume <= 0.01) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const strength = (0.22 + Math.max(0, Math.min(1, chargeRatio)) * 0.08) * this.volume;
+    this.playNoiseBurst(ctx, now, 3200, 2.2, 0.13, strength);
+    this.playTonePing(ctx, now, 1480, 110, 0.2, 'sawtooth', strength * 0.52);
+    this.playTonePing(ctx, now + 0.018, 920, 420, 0.11, 'triangle', strength * 0.34);
+  }
+
+  public playLightningReject(): void {
+    if (this.muted || this.volume <= 0.01) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    this.playTonePing(ctx, ctx.currentTime, 320, 190, 0.12, 'triangle', 0.1 * this.volume);
   }
 
   public playFireballLaunch(chargeRatio: number): void {
@@ -302,6 +381,7 @@ export class ImpactAudioManager {
 
   public dispose(): void {
     this.stopChargeHum();
+    this.stopLightningCharge();
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;

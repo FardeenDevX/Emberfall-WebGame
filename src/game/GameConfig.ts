@@ -62,6 +62,9 @@ export const GAME_CONFIG = {
       damage: 34,
       manaCost: 28,
       cooldownMs: 1800,
+      chargeDurationMs: 520,
+      maxRange: 60,
+      visualLifetimeSec: 0.28,
     },
     shield: {
       manaDrainPerSec: 12,

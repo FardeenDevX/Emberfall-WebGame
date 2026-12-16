@@ -54,7 +54,9 @@ import { DebrisManager } from "../src/game/DebrisManager";
 import { FireballSystem } from "../src/game/FireballSystem";
 import { GAME_CONFIG } from "../src/game/GameConfig";
 import { ImpactAudioManager } from "../src/game/ImpactAudio";
+import { LightningCastResult, LightningSystem } from "../src/game/LightningSystem";
 import { PhysicsWorld } from "../src/game/PhysicsWorld";
+import { SpellInputController } from "../src/game/SpellInput";
 import { RunePoint2D } from "../src/game/RuneGeometry";
 import { SandboxEngine } from "../src/game/SandboxEngine";
 import {
@@ -65,7 +67,7 @@ import {
 } from "../src/game/VillageBuildings";
 import { VillageTextureSet } from "../src/game/VillageTextures";
 import { VillageWorldHandles } from "../src/game/VillageWorld";
-import { PlayableWizardRig } from "../src/game/Wizard";
+import { createPlayableWizard, PlayableWizardRig } from "../src/game/Wizard";
 import { NormalizedLandmark } from "../src/vision/HandTracker";
 import { PlayerGestureRecognizer } from "../src/vision/GestureRecognizer";
 
@@ -1887,7 +1889,376 @@ async function runTests() {
     );
   }
 
-  console.log("\nALL MILESTONE G AUTOMATED TESTS PASSED!");
+  // =========================================================================
+  // SUITE 5: Stormcall Input, Targeting, Damage, Range, Cooldown & FX Cleanup
+  // =========================================================================
+  {
+    const physics = await PhysicsWorld.create();
+    const fixture = createTestWorld(physics);
+    const { scene, world, buildings, debris, audio, camera } = fixture;
+    const lightning = new LightningSystem(scene, physics, debris, audio);
+    const house = buildings.find((building) => building.id === "house-1")!;
+    house.group.updateMatrixWorld(true);
+
+    const outsideFront = new THREE.Vector3(2.2, 0.9, 4.2).applyMatrix4(
+      house.group.matrixWorld,
+    );
+    const insideTarget = new THREE.Vector3(2.2, 0.9, 0.7).applyMatrix4(
+      house.group.matrixWorld,
+    );
+    const wallDirection = insideTarget.clone().sub(outsideFront).normalize();
+    const wizard = createPlayableWizard(true);
+    wizard.root.position.set(outsideFront.x, 0, outsideFront.z);
+    wizard.root.rotation.y = Math.atan2(-wallDirection.x, -wallDirection.z);
+    scene.add(wizard.root);
+    if (wizard.fpViewmodelRoot) camera.add(wizard.fpViewmodelRoot);
+
+    wizard.setFirstPersonMode?.(false);
+    lightning.setFirstPersonMode(false);
+    camera.position.copy(outsideFront).add(new THREE.Vector3(0, 1.8, 5));
+    camera.lookAt(insideTarget);
+    camera.updateMatrixWorld(true);
+    scene.updateMatrixWorld(true);
+
+    const config = GAME_CONFIG.spells.lightning;
+    assert.ok(config.chargeDurationMs > 0, "Stormcall charge duration is configurable");
+    assert.ok(config.maxRange > 0, "Stormcall range is configurable");
+    assert.ok(config.visualLifetimeSec > 0, "Stormcall VFX lifetime is configurable");
+    assert.equal(config.damage, 34, "Stormcall damage is configured");
+
+    assert.equal(
+      lightning.startCharge(config.manaCost - 1),
+      false,
+      "Insufficient mana prevents Stormcall charging",
+    );
+    assert.equal(lightning.isCharging, false);
+    assert.equal(lightning.feedbackMessage, "Not enough mana for Stormcall");
+
+    let mana = GAME_CONFIG.player.maxMana;
+    let lightningStarts = 0;
+    let lightningReleases = 0;
+    let fireballStarts = 0;
+    let runeStarts = 0;
+    const castResults: LightningCastResult[] = [];
+    const spellInput = new SpellInputController({
+      onFireballChargeStart: () => { fireballStarts += 1; },
+      onFireballRelease: () => {},
+      onLightningChargeStart: () => {
+        lightningStarts += 1;
+        lightning.startCharge(mana);
+      },
+      onLightningRelease: () => {
+        lightningReleases += 1;
+        const cast = lightning.releaseAndCast(camera, wizard, world, (cost) => {
+          if (mana < cost) return false;
+          mana -= cost;
+          return true;
+        });
+        if (cast) castResults.push(cast);
+      },
+      onLightningCancel: () => lightning.cancelCharge(),
+      onRuneDrawStart: () => { runeStarts += 1; },
+    });
+    spellInput.setEnabled(true);
+    const keyEvent = (code: string, repeat = false) =>
+      ({ code, repeat }) as KeyboardEvent;
+
+    spellInput.handleKeyDown(keyEvent("Digit2"));
+    spellInput.handleKeyDown(keyEvent("Digit2", true));
+    spellInput.handleKeyDown(keyEvent("Digit1"));
+    spellInput.handleKeyDown(keyEvent("KeyR"));
+    spellInput.triggerWebcamRuneStart();
+    assert.equal(lightningStarts, 1, "Holding key 2 starts Stormcall once");
+    assert.equal(lightning.isCharging, true, "Key 2 enters Stormcall charging");
+    assert.equal(fireballStarts, 0, "Stormcall charging blocks Fireball input");
+    assert.equal(runeStarts, 0, "Stormcall charging blocks Rune input and webcam starts");
+
+    wizard.setLightningState?.(true, lightning.chargeRatio);
+    wizard.update(0.52, 0.016);
+    lightning.update(config.chargeDurationMs / 1000, 0.52, wizard);
+    assert.equal(lightning.chargeRatio, 1, "Charge progress reaches full over configured duration");
+
+    // Simulate F5 while holding 2 through the engine's existing camera-mode switch.
+    const cameraSwitchProbe = Object.create(SandboxEngine.prototype) as SandboxEngine;
+    Object.assign(cameraSwitchProbe, {
+      cameraMode: "third_person",
+      camYaw: 0,
+      camPitch: 0.24,
+      camCurrentPos: new THREE.Vector3(),
+      playing: true,
+      wizard,
+      world,
+      fireballs: null,
+      lightning,
+      arcaneRune: null,
+      aetherstep: new AetherstepController(),
+      onTelemetry: () => {},
+    });
+    cameraSwitchProbe.toggleCameraMode();
+    assert.equal(cameraSwitchProbe["cameraMode"], "first_person");
+    camera.position.set(
+      wizard.root.position.x,
+      1.62,
+      wizard.root.position.z,
+    );
+    camera.lookAt(insideTarget);
+    wizard.setLightningState?.(true, lightning.chargeRatio);
+    wizard.update(0.54, 0.02);
+    lightning.update(0, 0.54, wizard);
+    camera.updateMatrixWorld(true);
+    const firstPersonTip = wizard.getStaffTipWorldPosition(new THREE.Vector3());
+    assert.equal(spellInput.isLightningHeld, true, "Camera switching preserves held key 2");
+    assert.equal(lightning.isCharging, true, "Camera switching preserves Stormcall charge");
+
+    const centerRay = new THREE.Raycaster();
+    centerRay.setFromCamera(new THREE.Vector2(0, 0), camera);
+    const crosshairHit = centerRay.intersectObjects(world.collidableTargets, true)[0];
+    assert.ok(crosshairHit, "Center crosshair intersects a world target");
+    assert.equal(
+      (crosshairHit.object.userData.destructible as { kind?: string } | undefined)?.kind,
+      "building",
+      "Crosshair ray first encounters the intervening house wall",
+    );
+    const initialHouseHealth = house.health;
+    spellInput.handleKeyUp(keyEvent("Digit2"));
+    spellInput.handleKeyUp(keyEvent("Digit2"));
+    const firstCastResult = castResults[0];
+    assert.equal(lightningReleases, 1, "Releasing key 2 casts exactly once");
+    assert.ok(firstCastResult, "Stormcall casts on key release");
+    assert.equal(firstCastResult.damaged, true, "Stormcall damages the struck house wall");
+    assert.equal(firstCastResult.targetTag?.kind, "building");
+    assert.ok(
+      firstCastResult.endpoint.distanceTo(crosshairHit.point) < 0.5,
+      "Lightning endpoint follows the crosshair wall hit instead of passing through it",
+    );
+    assert.ok(
+      firstCastResult.origin.distanceTo(firstPersonTip) < 0.001,
+      "First-person beam originates at the actual wand tip",
+    );
+    assert.equal(mana, GAME_CONFIG.player.maxMana - config.manaCost, "Mana is deducted once");
+    assert.ok(house.health < initialHouseHealth, "Existing building damage API receives Lightning");
+    assert.equal(lightning.activeLightningCount, 1, "Cast creates a branching lightning beam");
+    assert.ok(lightning.activeEffectCount > 0, "Cast creates temporary endpoint effects");
+    assert.equal(
+      lightning.startCharge(mana),
+      false,
+      "Stormcall cooldown rejects immediate recasting",
+    );
+    assert.equal(lightning.getCooldownRemainingRatio(), 1);
+
+    lightning.update(0.3, 0.84, wizard);
+    assert.equal(lightning.activeLightningCount, 0, "Beam fades after configured visual lifetime");
+    lightning.update(0.25, 1.09, wizard);
+    assert.equal(lightning.activeEffectCount, 0, "Beam and endpoint particles are disposed after expiry");
+
+    fakeNowMs += config.cooldownMs + 1;
+    assert.equal(lightning.getCooldownRemainingRatio(), 0, "Cooldown reaches ready at configured time");
+    cameraSwitchProbe.toggleCameraMode();
+    assert.equal(cameraSwitchProbe["cameraMode"], "third_person");
+    camera.position.copy(outsideFront).add(new THREE.Vector3(0, 1.8, 5));
+    camera.lookAt(insideTarget);
+    wizard.setLightningState?.(false, 0);
+    wizard.update(1.2, 0.016);
+    camera.updateMatrixWorld(true);
+
+    spellInput.handleKeyDown(keyEvent("Digit2"));
+    wizard.setLightningState?.(true, lightning.chargeRatio);
+    wizard.update(1.72, 0.016);
+    lightning.update(config.chargeDurationMs / 1000, 1.72, wizard);
+    wizard.setLightningState?.(true, lightning.chargeRatio);
+    wizard.update(1.74, 0.016);
+    const thirdPersonTip = wizard.getStaffTipWorldPosition(new THREE.Vector3());
+    const secondHouseHealth = house.health;
+    spellInput.handleKeyUp(keyEvent("Digit2"));
+    const secondCastResult = castResults[1];
+    assert.ok(secondCastResult, "Stormcall recasts after cooldown");
+    assert.ok(
+      secondCastResult.origin.distanceTo(thirdPersonTip) < 0.001,
+      "Third-person beam originates at the articulated staff tip",
+    );
+    assert.ok(house.health < secondHouseHealth, "Repeated Stormcall damages the same wall through shared API");
+    assert.equal(mana, GAME_CONFIG.player.maxMana - config.manaCost * 2);
+
+    fakeNowMs += config.cooldownMs + 1;
+    spellInput.handleKeyDown(keyEvent("Digit2"));
+    assert.equal(lightning.isCharging, true, "Stormcall can charge again after cooldown");
+    spellInput.handleKeyDown(keyEvent("Escape"));
+    assert.equal(lightning.isCharging, false, "Escape safely cancels an active Stormcall charge");
+    spellInput.handleKeyUp(keyEvent("Digit2"));
+    assert.equal(lightningReleases, 2, "Cancelled charge does not cast on key release");
+    assert.equal(mana, GAME_CONFIG.player.maxMana - config.manaCost * 2);
+
+    spellInput.handleKeyDown(keyEvent("Digit1"));
+    spellInput.handleKeyUp(keyEvent("Digit1"));
+    assert.equal(fireballStarts, 1, "Fireball key 1 remains functional after Stormcall");
+    spellInput.setEnabled(false);
+    lightning.dispose();
+    wizard.dispose();
+    fixture.runeSystem.dispose();
+    fixture.fireballs.dispose();
+    debris.dispose();
+    audio.dispose();
+    physics.dispose();
+
+    console.log(
+      "✓ Suite 5 passed (Stormcall input, wand origins, wall targeting, mana, cooldown, damage, FX cleanup)",
+    );
+  }
+
+  // =========================================================================
+  // SUITE 6: Stormcall Range Clamp & Floorboard Damage
+  // =========================================================================
+  {
+    const physics = await PhysicsWorld.create();
+    const scene = new THREE.Scene();
+    const debris = new DebrisManager(scene, physics);
+    const audio = new ImpactAudioManager();
+    audio.updateSettings(true, 0);
+    const lightning = new LightningSystem(scene, physics, debris, audio);
+    const target = new THREE.Mesh(
+      new THREE.PlaneGeometry(4, 4),
+      new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }),
+    );
+    target.position.set(0, 1, 65);
+    target.userData.destructible = {
+      kind: "building",
+      buildingId: "out-of-range-target",
+      surfaceMaterial: "stone",
+    };
+    const rangeGroup = new THREE.Group();
+    rangeGroup.add(target);
+    scene.add(rangeGroup);
+    const rangeWorld: VillageWorldHandles = {
+      group: rangeGroup,
+      buildings: [],
+      collidableTargets: [target],
+      getZoneName: () => "Test Range",
+      setQuality: () => {},
+      update: () => {},
+      dispose: () => {},
+    };
+    const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.1, 180);
+    camera.position.set(0, 1, 10);
+    camera.lookAt(0, 1, 65);
+    camera.updateMatrixWorld(true);
+    const rangeWizard = {
+      getStaffTipWorldPosition: (out: THREE.Vector3) => out.copy(rangeWandPosition),
+    };
+    const rangeWandPosition = new THREE.Vector3(0, 1, 0);
+    assert.equal(
+      lightning.startCharge(GAME_CONFIG.spells.lightning.manaCost),
+      true,
+      "Stormcall charges before a range-clamped cast",
+    );
+    lightning.update(
+      GAME_CONFIG.spells.lightning.chargeDurationMs / 1000,
+      0.52,
+      rangeWizard,
+    );
+    let mana = GAME_CONFIG.player.maxMana;
+    const rangeCast = lightning.releaseAndCast(camera, rangeWizard, rangeWorld, (cost) => {
+      if (mana < cost) return false;
+      mana -= cost;
+      return true;
+    });
+    assert.ok(rangeCast, "Stormcall can cast safely when no target is in range");
+    assert.ok(
+      Math.abs(rangeCast!.origin.distanceTo(rangeCast!.endpoint) - GAME_CONFIG.spells.lightning.maxRange) <
+        0.01,
+      "Out-of-range target clamps beam to configured maximum range",
+    );
+    assert.equal(rangeCast!.targetTag, undefined, "Out-of-range destructible is not selected");
+    assert.equal(rangeCast!.damaged, false, "Out-of-range destructible receives no damage");
+
+    lightning.update(0.5, 1.02, rangeWizard);
+    assert.equal(lightning.activeEffectCount, 0, "Out-of-range impact effects expire cleanly");
+    target.removeFromParent();
+
+    const buildingPhysics = await PhysicsWorld.create();
+    const buildingFixture = createTestWorld(buildingPhysics);
+    const house = buildingFixture.buildings.find((building) => building.id === "house-1")!;
+    const plank = house.floorboards.find((floorboard) => floorboard.id.includes("-porch-"))!;
+    plank.mesh.updateWorldMatrix(true, false);
+    const boardPosition = plank.mesh.getWorldPosition(new THREE.Vector3());
+    const boardQuaternion = plank.mesh.getWorldQuaternion(new THREE.Quaternion());
+    const boardScale = plank.mesh.getWorldScale(new THREE.Vector3());
+    const boardTarget = new THREE.Mesh(
+      new THREE.BoxGeometry(
+        plank.halfExtents.x * 2,
+        plank.halfExtents.y * 2,
+        plank.halfExtents.z * 2,
+      ),
+      new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }),
+    );
+    boardTarget.position.copy(boardPosition);
+    boardTarget.quaternion.copy(boardQuaternion);
+    boardTarget.scale.copy(boardScale);
+    boardTarget.userData.destructible = {
+      kind: "floorboard",
+      buildingId: house.id,
+      plankId: plank.id,
+      surfaceMaterial: "wood",
+    };
+    rangeGroup.add(boardTarget);
+    rangeWorld.buildings = buildingFixture.buildings;
+    rangeWorld.collidableTargets = [boardTarget];
+    physics.addStaticBoxCollider(
+      boardPosition.x,
+      boardPosition.y,
+      boardPosition.z,
+      plank.halfExtents.x,
+      plank.halfExtents.y,
+      plank.halfExtents.z,
+      house.group.rotation.y,
+    );
+    rangeWandPosition.set(
+      boardPosition.x,
+      boardPosition.y + 2,
+      boardPosition.z + 2,
+    );
+    camera.position.copy(rangeWandPosition);
+    camera.lookAt(boardPosition);
+    camera.updateMatrixWorld(true);
+    scene.updateMatrixWorld(true);
+    const plankHealth = plank.health;
+    fakeNowMs += GAME_CONFIG.spells.lightning.cooldownMs + 1;
+    assert.equal(
+      lightning.startCharge(GAME_CONFIG.spells.lightning.manaCost),
+      true,
+      "Stormcall recharges before the floorboard test",
+    );
+    lightning.update(
+      GAME_CONFIG.spells.lightning.chargeDurationMs / 1000,
+      1.6,
+      rangeWizard,
+    );
+    const floorboardCast = lightning.releaseAndCast(
+      camera,
+      rangeWizard,
+      rangeWorld,
+      () => true,
+    );
+    assert.equal(floorboardCast?.targetTag?.kind, "floorboard");
+    assert.equal(floorboardCast?.damaged, true, "Lightning uses shared floorboard damage API");
+    assert.equal(plank.health, plankHealth - GAME_CONFIG.spells.lightning.damage);
+
+    lightning.dispose();
+    target.geometry.dispose();
+    (target.material as THREE.Material).dispose();
+    boardTarget.geometry.dispose();
+    (boardTarget.material as THREE.Material).dispose();
+    debris.dispose();
+    audio.dispose();
+    physics.dispose();
+    buildingFixture.runeSystem.dispose();
+    buildingFixture.fireballs.dispose();
+    buildingFixture.debris.dispose();
+    buildingFixture.audio.dispose();
+    buildingPhysics.dispose();
+    console.log("✓ Suite 6 passed (Stormcall range clamp, floorboard damage and safe targeting)");
+  }
+
+  console.log("\nALL MILESTONE G & H AUTOMATED TESTS PASSED!");
 }
 
 runTests().catch((err) => {

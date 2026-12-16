@@ -37,6 +37,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     isWebcamReady &&
     !telemetry.runeDrawing &&
     !telemetry.fireballCharging &&
+    !telemetry.lightningCharging &&
     !telemetry.runeFeedback;
 
   const isReleasedFeedback = telemetry.runeFeedback === 'RUNE RELEASED.';
@@ -142,6 +143,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <span className="font-mono-num text-amber-200 text-right">F5</span>
                 <span className="text-orange-300">Fireball</span>
                 <span className="font-mono-num text-amber-200 text-right">Hold 1 · Pinch</span>
+                <span className="text-cyan-300">Stormcall</span>
+                <span className="font-mono-num text-cyan-200 text-right">Hold 2 · Release</span>
                 <span className="text-sky-300">Arcane Rune</span>
                 <span className="font-mono-num text-sky-200 text-right">Hold R · 1 Finger</span>
                 <span className="text-slate-400">Commit / Cancel</span>
@@ -186,22 +189,38 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         <div
           className="relative flex items-center justify-center transition-transform duration-75"
           style={{
-            width: telemetry.fireballCharging || telemetry.runeDrawing ? '28px' : '20px',
-            height: telemetry.fireballCharging || telemetry.runeDrawing ? '28px' : '20px',
+            width:
+              telemetry.fireballCharging || telemetry.lightningCharging || telemetry.runeDrawing
+                ? '28px'
+                : '20px',
+            height:
+              telemetry.fireballCharging || telemetry.lightningCharging || telemetry.runeDrawing
+                ? '28px'
+                : '20px',
           }}
         >
           <span
             className="rounded-full transition-all duration-75"
             style={{
-              width: telemetry.fireballCharging || telemetry.runeDrawing ? '8px' : '6px',
-              height: telemetry.fireballCharging || telemetry.runeDrawing ? '8px' : '6px',
+              width:
+                telemetry.fireballCharging || telemetry.lightningCharging || telemetry.runeDrawing
+                  ? '8px'
+                  : '6px',
+              height:
+                telemetry.fireballCharging || telemetry.lightningCharging || telemetry.runeDrawing
+                  ? '8px'
+                  : '6px',
               backgroundColor: telemetry.runeDrawing
                 ? '#38bdf8'
+                : telemetry.lightningCharging
+                  ? '#67e8f9'
                 : telemetry.fireballCharging
                   ? '#fb923c'
                   : '#fcd34d',
               boxShadow: telemetry.runeDrawing
                 ? '0 0 14px rgba(56, 189, 248, 0.95)'
+                : telemetry.lightningCharging
+                  ? '0 0 14px rgba(103, 232, 249, 0.95)'
                 : telemetry.fireballCharging
                   ? '0 0 14px rgba(249, 115, 22, 0.95)'
                   : '0 0 6px rgba(251, 191, 36, 0.9)',
@@ -216,7 +235,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
       {/* Bottom Dock: Pointer Lock Prompt + Contextual Spell Prompts + Compact Spell Slots */}
       <div className="mx-auto flex flex-col items-center gap-2">
-        {!telemetry.pointerLocked && !telemetry.runeDrawing && !telemetry.fireballCharging && (
+        {!telemetry.pointerLocked &&
+          !telemetry.runeDrawing &&
+          !telemetry.fireballCharging &&
+          !telemetry.lightningCharging && (
           <div className="pointer-events-auto">
             <button
               type="button"
@@ -264,6 +286,24 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 : 'Release 1 to launch'}
             </span>
           </div>
+        ) : telemetry.lightningCharging ? (
+          <div
+            id="lightning-charging-status"
+            className="hud-panel px-4 py-1.5 rounded-lg border-cyan-300/55 text-xs font-medium text-cyan-100 flex items-center gap-2 shadow-lg"
+          >
+            <span className="font-bold tracking-wide text-cyan-200">CHARGING STORMCALL</span>
+            <span className="text-slate-500">·</span>
+            <span className="text-slate-200">
+              {Math.round(telemetry.lightningChargeRatio * 100)}% · Release 2 to strike
+            </span>
+          </div>
+        ) : telemetry.lightningFeedback ? (
+          <div
+            id="lightning-feedback-banner"
+            className="hud-panel px-4 py-1.5 rounded-lg border-cyan-300/45 text-xs font-semibold text-cyan-100 shadow-lg"
+          >
+            {telemetry.lightningFeedback}
+          </div>
         ) : telemetry.runeFeedback ? (
           <div
             id="rune-feedback-banner"
@@ -284,7 +324,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         ) : null}
 
-        <div className="flex items-stretch gap-2.5">
+        <div className="flex flex-wrap justify-center items-stretch gap-2.5 max-w-full">
           {/* Aetherstep Slot [Q] */}
           <div
             id="aetherstep-slot"
@@ -366,6 +406,45 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       : telemetry.fireballCooldownRatio > 0
                         ? '#64748b'
                         : '#f59e0b',
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Stormcall Slot [2] */}
+          <div
+            id="stormcall-slot"
+            className={`hud-panel px-2.5 py-2 rounded-lg flex items-center gap-2.5 min-w-[152px] transition-colors ${
+              telemetry.lightningCharging ? 'border-cyan-300/60' : ''
+            }`}
+          >
+            <div className="w-6 h-6 rounded bg-cyan-500/20 border border-cyan-300/50 flex items-center justify-center font-mono-num text-xs font-bold text-cyan-200 shrink-0">
+              2
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between gap-2 text-[11px] mb-1">
+                <span className="font-semibold text-cyan-200 truncate">
+                  {telemetry.lightningCharging ? 'Charging...' : 'Stormcall'}
+                </span>
+                <span className="font-mono-num text-[10px] text-sky-300 shrink-0">
+                  {GAME_CONFIG.spells.lightning.manaCost} MP
+                </span>
+              </div>
+              <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                <div
+                  className="h-full transition-all duration-75"
+                  style={{
+                    width: telemetry.lightningCharging
+                      ? `${Math.max(12, Math.round(telemetry.lightningChargeRatio * 100))}%`
+                      : `${Math.round((1 - telemetry.lightningCooldownRatio) * 100)}%`,
+                    backgroundColor: telemetry.lightningCharging
+                      ? '#67e8f9'
+                      : telemetry.lightningCooldownRatio > 0
+                        ? '#64748b'
+                        : telemetry.mana < GAME_CONFIG.spells.lightning.manaCost
+                          ? '#475569'
+                          : '#22d3ee',
                   }}
                 />
               </div>
