@@ -632,7 +632,6 @@ export class ArcaneRuneSystem {
       } else if (outcome.hitAny && b.directHitTag) {
         allowScorch =
           b.directHitTag.kind === 'building' ||
-          b.directHitTag.kind === 'floorboard' ||
           b.directHitTag.kind === 'ground';
       }
 
