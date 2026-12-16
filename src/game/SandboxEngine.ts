@@ -181,11 +181,14 @@ export class SandboxEngine {
       },
       onFireballRelease: () => {
         if (!this.playing || !this.fireballs || !this.wizard || !this.world) return;
-        this.fireballs.releaseAndLaunch(this.camera, this.wizard, this.world, (cost) => {
+        const launched = this.fireballs.releaseAndLaunch(this.camera, this.wizard, this.world, (cost) => {
           if (this.mana < cost) return false;
           this.mana = Math.max(0, this.mana - cost);
           return true;
         });
+        if (launched) {
+          this.wizard.triggerCastRecoil?.('fireball');
+        }
       },
       onFireballCancel: () => {
         this.fireballs?.cancelCharge();
@@ -238,6 +241,7 @@ export class SandboxEngine {
         });
         if (res.committed) {
           this.runeCastCount += 1;
+          this.wizard?.triggerCastRecoil?.('rune');
         }
         this.gestureRecognizer.syncExternalRuneEnd();
         this.emitTelemetry();
@@ -729,6 +733,12 @@ export class SandboxEngine {
         } else {
           this.wizard.setUpperBodyAimYawOffset(0, 0);
         }
+
+        this.wizard.setSpellState?.(
+          this.fireballs?.isCharging ?? false,
+          this.fireballs?.chargeRatio ?? 0,
+          this.arcaneRune?.isDrawing ?? false
+        );
 
         // Passive mana regeneration (slower while charging or drawing)
         const regenFactor =
