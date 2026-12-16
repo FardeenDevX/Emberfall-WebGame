@@ -9,6 +9,12 @@ export interface PlayableWizardRig {
   setMovementState: (speedRatio: number, isAirborne: boolean) => void;
   setUpperBodyAimYawOffset: (yawOffset: number, pitch: number) => void;
   setSpellState?: (charging: boolean, chargeRatio: number, runeDrawing: boolean) => void;
+  setDashState?: (
+    active: boolean,
+    progress: number,
+    localForward: number,
+    localRight: number
+  ) => void;
   triggerCastRecoil?: (kind: 'fireball' | 'rune') => void;
   update: (elapsed: number, delta: number) => void;
   dispose: () => void;
@@ -1404,6 +1410,10 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
   let spellCharging = false;
   let spellChargeRatio = 0;
   let spellRuneDrawing = false;
+  let dashActive = false;
+  let dashProgress = 0;
+  let dashLocalForward = 1;
+  let dashLocalRight = 0;
   let castRecoil = 0;
   let castRecoilKind: 'fireball' | 'rune' = 'fireball';
 
@@ -1442,6 +1452,18 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
     spellCharging = charging;
     spellChargeRatio = THREE.MathUtils.clamp(chargeRatio, 0, 1);
     spellRuneDrawing = runeDrawing;
+  };
+
+  const setDashState = (
+    active: boolean,
+    progress: number,
+    localForward: number,
+    localRight: number
+  ) => {
+    dashActive = active;
+    dashProgress = THREE.MathUtils.clamp(progress, 0, 1);
+    dashLocalForward = localForward;
+    dashLocalRight = localRight;
   };
 
   const triggerCastRecoil = (kind: 'fireball' | 'rune') => {
@@ -1540,6 +1562,17 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
         }
       }
 
+      // Aetherstep dash arm reaction (kept within view and non-disruptive to active casting)
+      if (dashActive && !spellCharging && !spellRuneDrawing && castRecoil <= 0.001) {
+        const dashEnv = Math.sin(dashProgress * Math.PI);
+        fpTargetY -= 0.03 * dashEnv;
+        fpTargetZ += 0.032 * dashEnv;
+        fpTargetX -= dashLocalRight * 0.02 * dashEnv;
+        fpTargetRotX -= 0.14 * dashEnv;
+        fpTargetRotZ += dashLocalRight * 0.1 * dashEnv;
+        fpWristRotX -= 0.08 * dashEnv;
+      }
+
       fpArmPivot.position.x = THREE.MathUtils.damp(fpArmPivot.position.x, fpTargetX, 16, delta);
       fpArmPivot.position.y = THREE.MathUtils.damp(fpArmPivot.position.y, fpTargetY, 16, delta);
       fpArmPivot.position.z = THREE.MathUtils.damp(fpArmPivot.position.z, fpTargetZ, 18, delta);
@@ -1557,6 +1590,7 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
     let targetBodyY = 0;
     let targetTorsoY = 0.94 + breath * 0.008;
     let targetTorsoTwistY = 0;
+    let targetTorsoRollZ = 0;
 
     let targetHipL = 0;
     let targetHipR = 0;
@@ -1640,6 +1674,34 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
       targetHipL -= sq * 0.18;
       targetHipR -= sq * 0.18;
       targetPitch += sq * 0.11;
+    }
+
+    // Aetherstep Magical Dash Burst Pose
+    if (dashActive) {
+      const dashEnv = Math.sin(dashProgress * Math.PI);
+      const fwdSign = dashLocalForward >= -0.1 ? 1 : -1;
+      targetBodyY -= 0.08 * dashEnv;
+      targetPitch += (dashLocalForward >= -0.1 ? 0.24 : -0.16) * dashEnv;
+      targetTorsoRollZ = -dashLocalRight * 0.18 * dashEnv;
+      targetTorsoTwistY += -dashLocalRight * 0.18 * dashEnv;
+
+      targetHipL = -0.58 * fwdSign * dashEnv;
+      targetKneeL = 0.72 * dashEnv;
+      targetAnkleL = 0.12 * dashEnv;
+
+      targetHipR = 0.52 * fwdSign * dashEnv;
+      targetKneeR = 0.45 * dashEnv;
+      targetAnkleR = 0.26 * dashEnv;
+
+      targetShoulderLX = 0.42 * dashEnv;
+      targetShoulderLZ = 0.28 * dashEnv;
+      targetElbowLX = -0.68 * dashEnv;
+
+      targetShoulderRX = 0.22 * dashEnv;
+      targetShoulderRZ = -0.18 * dashEnv;
+      targetElbowRX = -0.72 * dashEnv;
+
+      targetCapeFlare += 0.58 * dashEnv;
     }
 
     // Spell-Casting Upper Body & Arm Poses (overridden smoothly while charging/drawing)
@@ -1752,6 +1814,12 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
       14,
       delta
     );
+    upperBodyPivot.rotation.z = THREE.MathUtils.damp(
+      upperBodyPivot.rotation.z,
+      targetTorsoRollZ,
+      15,
+      delta
+    );
 
     headCenter.rotation.x = THREE.MathUtils.damp(headCenter.rotation.x, targetHeadX, 10, delta);
     headCenter.rotation.y = THREE.MathUtils.damp(headCenter.rotation.y, targetHeadY, 8, delta);
@@ -1771,6 +1839,7 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
     setMovementState,
     setUpperBodyAimYawOffset,
     setSpellState,
+    setDashState,
     triggerCastRecoil,
     update,
     dispose,

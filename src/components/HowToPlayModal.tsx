@@ -25,17 +25,19 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({ onClose }) => {
           <div className="p-4 rounded-lg bg-[#090c12]/80 border border-white/10">
             <div className="flex items-center gap-2 font-semibold text-amber-300 mb-2">
               <Compass className="w-4 h-4" />
-              <span>Third-Person Movement</span>
+              <span>Movement &amp; Aetherstep</span>
             </div>
             <div className="grid grid-cols-2 gap-2 text-xs font-mono-num">
               <p>W / S — Move Forward / Back</p>
               <p>A / D — Strafe Left / Right</p>
               <p>Shift — Sprint</p>
               <p>Space — Jump</p>
+              <p className="text-teal-200 col-span-2">Q — Aetherstep (Magical Dash)</p>
             </div>
             <p className="text-xs text-slate-400 mt-2">
-              Movement is relative to your camera facing. Your wizard smoothly turns in the
-              direction you travel.
+              Movement is relative to your camera facing. Press <span className="font-mono-num text-teal-200">Q</span>{' '}
+              to dash quickly in your held WASD direction (or camera forward if idle) on the ground
+              or in mid-air with no mana cost.
             </p>
           </div>
 

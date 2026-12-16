@@ -43,6 +43,10 @@ const stubCtx = {
 };
 
 import {
+  AetherstepController,
+  computeCameraRelativeDashDirection,
+} from "../src/game/Aetherstep";
+import {
   ArcaneRuneSystem,
   RuneCommitResult,
 } from "../src/game/ArcaneRuneSystem";
@@ -1527,7 +1531,235 @@ async function runTests() {
     );
   }
 
-  console.log("\nALL MILESTONE D AUTOMATED TESTS PASSED!");
+  // =========================================================================
+  // SUITE 4: Aetherstep State Machine, Direction Normalization, Rapier Wall
+  //          Collision, Airborne Gravity & FX Cleanup
+  // =========================================================================
+  {
+    const cfg = GAME_CONFIG.player.aetherstep;
+    const ctrl = new AetherstepController(cfg);
+
+    assert.equal(ctrl.phase, "ready", "Aetherstep starts ready");
+
+    // Guard checks: menu, modal open, rune drawing must reject
+    assert.equal(
+      ctrl.tryActivate({
+        playing: false,
+        modalOpen: false,
+        runeDrawing: false,
+        camYaw: 0,
+        moveForward: 0,
+        moveRight: 0,
+      }),
+      false,
+      "Cannot Aetherstep from menu/title screen",
+    );
+    assert.equal(
+      ctrl.tryActivate({
+        playing: true,
+        modalOpen: true,
+        runeDrawing: false,
+        camYaw: 0,
+        moveForward: 0,
+        moveRight: 0,
+      }),
+      false,
+      "Cannot Aetherstep while modal is open",
+    );
+    assert.equal(
+      ctrl.tryActivate({
+        playing: true,
+        modalOpen: false,
+        runeDrawing: true,
+        camYaw: 0,
+        moveForward: 0,
+        moveRight: 0,
+      }),
+      false,
+      "Cannot Aetherstep during Rune drawing",
+    );
+
+    // Direction normalization & camera-relative angles
+    const idleFwd = computeCameraRelativeDashDirection(Math.PI * 0.5, 0, 0);
+    assert.ok(
+      Math.abs(idleFwd.dirX - -1) < 1e-6 && Math.abs(idleFwd.dirZ) < 1e-6,
+      "Idle dash defaults to camera forward (-sin(yaw), -cos(yaw))",
+    );
+
+    const diag = computeCameraRelativeDashDirection(0.4, 1, 1);
+    assert.ok(
+      Math.abs(Math.hypot(diag.dirX, diag.dirZ) - 1) < 1e-6,
+      "Diagonal W+D dash direction is strictly unit-length",
+    );
+    const backDiag = computeCameraRelativeDashDirection(0.4, -1, -1);
+    assert.ok(
+      Math.abs(Math.hypot(backDiag.dirX, backDiag.dirZ) - 1) < 1e-6 &&
+        Math.abs(backDiag.dirX + diag.dirX) < 1e-6 &&
+        Math.abs(backDiag.dirZ + diag.dirZ) < 1e-6,
+      "Diagonal S+A dash is opposite unit vector to W+D",
+    );
+
+    // Full READY -> DASHING -> COOLDOWN -> READY lifecycle + exact 3.0m distance
+    assert.equal(
+      ctrl.tryActivate({
+        playing: true,
+        modalOpen: false,
+        runeDrawing: false,
+        camYaw: 0,
+        moveForward: 1,
+        moveRight: 1,
+      }),
+      true,
+      "Valid Aetherstep activates from ready",
+    );
+    assert.equal(ctrl.phase, "dashing", "Phase transitions to dashing");
+    assert.equal(
+      ctrl.tryActivate({
+        playing: true,
+        modalOpen: false,
+        runeDrawing: false,
+        camYaw: 0,
+        moveForward: 0,
+        moveRight: 0,
+      }),
+      false,
+      "Repeated input rejected while already dashing",
+    );
+
+    let totalDx = 0;
+    let totalDz = 0;
+    const lockedDirX = ctrl.dirX;
+    const lockedDirZ = ctrl.dirZ;
+    for (let i = 0; i < 10; i++) {
+      const s = ctrl.step(0.02);
+      totalDx += s.dx;
+      totalDz += s.dz;
+    }
+    const traveled = Math.hypot(totalDx, totalDz);
+    assert.ok(
+      Math.abs(traveled - cfg.distanceMeters) < 0.02,
+      `Diagonal dash covers exact ${cfg.distanceMeters}m (got ${traveled.toFixed(4)}m)`,
+    );
+    assert.ok(
+      Math.abs(ctrl.dirX - lockedDirX) < 1e-6 &&
+        Math.abs(ctrl.dirZ - lockedDirZ) < 1e-6,
+      "Dash direction stays locked through dash duration",
+    );
+    assert.equal(ctrl.phase, "cooldown", "Phase enters cooldown after dash completes");
+    assert.equal(
+      ctrl.tryActivate({
+        playing: true,
+        modalOpen: false,
+        runeDrawing: false,
+        camYaw: 0,
+        moveForward: 0,
+        moveRight: 0,
+      }),
+      false,
+      "Cooldown prevents premature activation",
+    );
+
+    ctrl.step(cfg.cooldownSec * 0.5);
+    assert.equal(ctrl.phase, "cooldown", "Still cooling down halfway through cooldown");
+    ctrl.step(cfg.cooldownSec * 0.6);
+    assert.equal(ctrl.phase, "ready", "Returns to ready after cooldown expires");
+
+    // Rapier wall collision + airborne gravity preservation + FX cleanup
+    const physics = await PhysicsWorld.create();
+    const { buildings, debris } = createTestWorld(physics);
+    const house1 = buildings.find((b) => b.id === "house-1")!;
+    house1.group.updateMatrixWorld(true);
+
+    const outsideFront = new THREE.Vector3(2.2, 0.9, 4.2).applyMatrix4(
+      house1.group.matrixWorld,
+    );
+    const insideTarget = new THREE.Vector3(2.2, 0.9, 0.7).applyMatrix4(
+      house1.group.matrixWorld,
+    );
+    const toWall = insideTarget.clone().sub(outsideFront).normalize();
+    const wallYaw = Math.atan2(-toWall.x, -toWall.z);
+
+    const curFoot = physics.getPlayerFootPosition();
+    physics.movePlayer(outsideFront.x - curFoot.x, 0, outsideFront.z - curFoot.z);
+
+    const wallCtrl = new AetherstepController(cfg);
+    assert.equal(
+      wallCtrl.tryActivate({
+        playing: true,
+        modalOpen: false,
+        runeDrawing: false,
+        camYaw: wallYaw,
+        moveForward: 1,
+        moveRight: 0,
+      }),
+      true,
+    );
+
+    for (let f = 0; f < 15; f++) {
+      const s = wallCtrl.step(0.02);
+      physics.movePlayer(s.dx, -0.04, s.dz);
+    }
+    const postWallFoot = physics.getPlayerFootPosition();
+    const distFromCenter = Math.hypot(
+      postWallFoot.x - house1.center.x,
+      postWallFoot.z - house1.center.z,
+    );
+    assert.ok(
+      distFromCenter > 2.6,
+      `Aetherstep stops at intact building wall instead of tunneling (dist=${distFromCenter.toFixed(2)}m)`,
+    );
+
+    // Airborne dash preserves vertical velocity & gravity without cancelling jump arc
+    const airFootBefore = physics.getPlayerFootPosition();
+    physics.movePlayer(0, 3.0, 0); // Lift player 3m into air
+    const airStart = physics.getPlayerFootPosition();
+    assert.ok(airStart.y > airFootBefore.y + 2.5, "Player is airborne for air-dash test");
+
+    const airCtrl = new AetherstepController(cfg);
+    assert.equal(
+      airCtrl.tryActivate({
+        playing: true,
+        modalOpen: false,
+        runeDrawing: false,
+        camYaw: 0,
+        moveForward: 0,
+        moveRight: 1,
+      }),
+      true,
+    );
+    let vy = 0;
+    let peakAirX = airStart.x;
+    for (let f = 0; f < 12; f++) {
+      const s = airCtrl.step(0.02);
+      vy += GAME_CONFIG.world.gravity * 0.02;
+      const res = physics.movePlayer(s.dx, vy * 0.02, s.dz);
+      peakAirX = res.x;
+    }
+    const airEnd = physics.getPlayerFootPosition();
+    assert.ok(
+      peakAirX - airStart.x > 2.5,
+      `Airborne right dash travels ~3m horizontally (dx=${(peakAirX - airStart.x).toFixed(2)}m)`,
+    );
+    assert.ok(
+      airEnd.y < airStart.y - 0.35,
+      `Airborne dash preserves gravity fall (${airStart.y.toFixed(2)}m -> ${airEnd.y.toFixed(2)}m)`,
+    );
+
+    // Short-lived Aetherstep FX clean up cleanly without accumulating
+    debris.spawnAetherstepBurst(new THREE.Vector3(0, 0, 0), 0, -1, true, false);
+    debris.spawnAetherstepTrail(new THREE.Vector3(0, 0, -1), 0, -1, false);
+    for (let f = 0; f < 40; f++) {
+      debris.update(0.02);
+    }
+    debris.dispose();
+    physics.dispose();
+
+    console.log(
+      "✓ Suite 4 passed (Aetherstep state machine, normalization, wall collision, airborne gravity, FX cleanup)",
+    );
+  }
+
+  console.log("\nALL MILESTONE G AUTOMATED TESTS PASSED!");
 }
 
 runTests().catch((err) => {

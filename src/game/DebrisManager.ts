@@ -78,6 +78,8 @@ const _debrisBox = new THREE.Box3();
 const _boxCenter = new THREE.Vector3();
 const _invQuat = new THREE.Quaternion();
 const _localOffset = new THREE.Vector3();
+const _aetherOrigin = new THREE.Vector3();
+const _aetherNormal = new THREE.Vector3();
 const SCORCH_MARK_LIFETIME_SEC = 6;
 const SCORCH_MARK_FADE_START_SEC = 2.5;
 
@@ -147,6 +149,9 @@ export class DebrisManager {
   private smokeMat: THREE.MeshBasicMaterial;
   private dustRingMat: THREE.MeshBasicMaterial;
   private fireRingMat: THREE.MeshBasicMaterial;
+  private aetherRingMat: THREE.MeshBasicMaterial;
+  private aetherMoteMat: THREE.MeshBasicMaterial;
+  private aetherDustMat: THREE.MeshBasicMaterial;
 
   constructor(scene: THREE.Scene, physics: PhysicsWorld) {
     this.scene = scene;
@@ -197,6 +202,27 @@ export class DebrisManager {
       opacity: 0.9,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.aetherRingMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.56,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.aetherMoteMat = new THREE.MeshBasicMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.aetherDustMat = new THREE.MeshBasicMaterial({
+      color: 0xd6c7b2,
+      transparent: true,
+      opacity: 0.26,
       depthWrite: false,
     });
 
@@ -476,6 +502,99 @@ export class DebrisManager {
       true,
       true
     );
+  }
+
+  public spawnAetherstepBurst(
+    footPos: THREE.Vector3,
+    dirX: number,
+    dirZ: number,
+    grounded: boolean,
+    isFirstPerson: boolean
+  ): void {
+    _aetherOrigin.set(footPos.x, footPos.y + 0.05, footPos.z);
+    _aetherNormal.set(0, 1, 0);
+    this.spawnRing(_aetherOrigin, _aetherNormal, this.aetherRingMat, 0.24, isFirstPerson ? 1.1 : 1.45);
+
+    if (grounded && !isFirstPerson) {
+      const dustCount = 4;
+      for (let i = 0; i < dustCount; i++) {
+        _aetherOrigin.set(
+          footPos.x - dirX * 0.15 + (Math.random() - 0.5) * 0.38,
+          footPos.y + 0.12,
+          footPos.z - dirZ * 0.15 + (Math.random() - 0.5) * 0.38
+        );
+        _aetherNormal.set(-dirX * 0.7, 0.45, -dirZ * 0.7).normalize();
+        this.spawnParticle(
+          _aetherOrigin,
+          _aetherNormal,
+          this.smokeGeo,
+          this.aetherDustMat,
+          0.9 + Math.random() * 0.8,
+          0.28 + Math.random() * 0.1,
+          -0.4,
+          0.32 + Math.random() * 0.16,
+          false,
+          true,
+          false
+        );
+      }
+    }
+
+    const moteCount = isFirstPerson ? 3 : 6;
+    const baseHeight = isFirstPerson ? 0.22 : 0.65;
+    for (let i = 0; i < moteCount; i++) {
+      _aetherOrigin.set(
+        footPos.x - dirX * 0.18 + (Math.random() - 0.5) * 0.4,
+        footPos.y + baseHeight + Math.random() * (isFirstPerson ? 0.22 : 0.6),
+        footPos.z - dirZ * 0.18 + (Math.random() - 0.5) * 0.4
+      );
+      _aetherNormal.set(-dirX, 0.25, -dirZ).normalize();
+      this.spawnParticle(
+        _aetherOrigin,
+        _aetherNormal,
+        this.sparkGeo,
+        this.aetherMoteMat,
+        1.6 + Math.random() * 1.4,
+        0.22 + Math.random() * 0.12,
+        0.5,
+        0.48 + Math.random() * 0.32,
+        true,
+        true,
+        false
+      );
+    }
+  }
+
+  public spawnAetherstepTrail(
+    footPos: THREE.Vector3,
+    dirX: number,
+    dirZ: number,
+    isFirstPerson: boolean
+  ): void {
+    const count = isFirstPerson ? 1 : 2;
+    const minY = isFirstPerson ? 0.18 : 0.42;
+    const rangeY = isFirstPerson ? 0.2 : 0.72;
+    for (let i = 0; i < count; i++) {
+      _aetherOrigin.set(
+        footPos.x - dirX * 0.2 + (Math.random() - 0.5) * 0.3,
+        footPos.y + minY + Math.random() * rangeY,
+        footPos.z - dirZ * 0.2 + (Math.random() - 0.5) * 0.3
+      );
+      _aetherNormal.set(-dirX, 0.18, -dirZ).normalize();
+      this.spawnParticle(
+        _aetherOrigin,
+        _aetherNormal,
+        this.sparkGeo,
+        this.aetherMoteMat,
+        1.1 + Math.random() * 1.0,
+        0.2 + Math.random() * 0.08,
+        0.3,
+        0.38 + Math.random() * 0.24,
+        true,
+        true,
+        false
+      );
+    }
   }
 
   private spawnExplosionBurst(
@@ -894,5 +1013,8 @@ export class DebrisManager {
     this.smokeMat.dispose();
     this.dustRingMat.dispose();
     this.fireRingMat.dispose();
+    this.aetherRingMat.dispose();
+    this.aetherMoteMat.dispose();
+    this.aetherDustMat.dispose();
   }
 }

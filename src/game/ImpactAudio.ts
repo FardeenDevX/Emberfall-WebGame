@@ -239,6 +239,17 @@ export class ImpactAudioManager {
     this.playTonePing(ctx, now, 280, 160, 0.16, 'triangle', 0.14 * this.volume);
   }
 
+  public playAetherstep(): void {
+    if (this.muted || this.volume <= 0.01) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const vol = 0.2 * this.volume;
+    this.playNoiseBurst(ctx, now, 1150, 1.3, 0.2, vol * 0.72);
+    this.playTonePing(ctx, now, 340, 720, 0.14, 'sine', vol * 0.42);
+    this.playTonePing(ctx, now + 0.03, 620, 310, 0.16, 'triangle', vol * 0.3);
+  }
+
   private playNoiseBurst(
     ctx: AudioContext,
     startTime: number,

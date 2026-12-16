@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { AetherstepController, AetherstepPhase } from './Aetherstep';
 import { ArcaneRuneSystem } from './ArcaneRuneSystem';
 import { DebrisManager } from './DebrisManager';
 import { FireballSystem } from './FireballSystem';
@@ -43,6 +44,8 @@ export interface SandboxTelemetry {
   webcamConfidence: number;
   webcamReason: string | null;
   webcamIndexTip: { x: number; y: number } | null;
+  aetherstepState: AetherstepPhase;
+  aetherstepCooldownRatio: number;
   position: { x: number; y: number; z: number };
 }
 
@@ -90,6 +93,7 @@ export class SandboxEngine {
   private fireballs: FireballSystem | null = null;
   private arcaneRune: ArcaneRuneSystem | null = null;
   private spellInput: SpellInputController;
+  private aetherstep = new AetherstepController();
   private handTracker = new HandTracker();
   private gestureRecognizer = new PlayerGestureRecognizer();
 
@@ -101,6 +105,7 @@ export class SandboxEngine {
 
   // Game & control state
   private playing = false;
+  private modalOpen = false;
   private pointerLocked = false;
   private settings: EmberfallSettings;
   private keys = new Set<string>();
@@ -128,9 +133,12 @@ export class SandboxEngine {
 
   // Camera & movement state
   private cameraMode: CameraMode = 'third_person';
+  private readonly baseCameraFov = 58;
   private camYaw = 0; // 0 looks toward -Z (into village square from south spawn)
   private camPitch = 0.24;
   private camCurrentPos = new THREE.Vector3(0, 3.8, 17.5);
+  private dashCamImpulse = new THREE.Vector3();
+  private aetherstepTrailTimer = 0;
   private verticalVelocity = 0;
   private coyoteTimer = 0;
   private wizardYaw = Math.PI; // Facing -Z (since local +Z is forward on wizard mesh)
@@ -167,7 +175,7 @@ export class SandboxEngine {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(58, width / height, 0.1, 180);
+    this.camera = new THREE.PerspectiveCamera(this.baseCameraFov, width / height, 0.1, 180);
     this.camera.rotation.order = 'YXZ';
     this.camera.position.copy(this.camCurrentPos);
     this.scene.add(this.camera);
@@ -433,6 +441,8 @@ export class SandboxEngine {
         runeCastCount: this.runeCastCount,
         runeActiveBursts: this.arcaneRune?.activeBurstCount ?? 0,
         activeDebrisCount: this.debris?.activeDebrisCount ?? 0,
+        aetherstepState: this.aetherstep.phase,
+        aetherstepCooldownRemaining: Number(this.aetherstep.cooldownRemaining.toFixed(3)),
         buildings:
           this.world?.buildings.map((b) => ({
             id: b.id,
@@ -499,11 +509,29 @@ export class SandboxEngine {
     this.emitTelemetry();
   }
 
+  public setModalOpen(open: boolean): void {
+    this.modalOpen = open;
+    if (open) {
+      this.keys.clear();
+      this.spellInput.resetAll();
+      this.fireballs?.cancelCharge();
+      this.arcaneRune?.cancelDrawing(false);
+    }
+  }
+
   public setPlaying(active: boolean): void {
     this.playing = active;
     this.spellInput.setEnabled(active);
     if (!active) {
       this.keys.clear();
+      this.aetherstep.reset();
+      this.aetherstepTrailTimer = 0;
+      this.dashCamImpulse.set(0, 0, 0);
+      if (Math.abs(this.camera.fov - this.baseCameraFov) > 0.01) {
+        this.camera.fov = this.baseCameraFov;
+        this.camera.updateProjectionMatrix();
+      }
+      this.wizard?.setDashState?.(false, 0, 1, 0);
       this.gestureRecognizer.reset();
       this.webcamHandDetected = false;
       this.webcamGesture = 'none';
@@ -653,8 +681,18 @@ export class SandboxEngine {
     );
   };
 
+  private getDirectionalInput(): { moveForward: number; moveRight: number } {
+    let moveForward = 0;
+    let moveRight = 0;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveForward += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveForward -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveRight += 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveRight -= 1;
+    return { moveForward, moveRight };
+  }
+
   private handleKeyDown = (e: KeyboardEvent) => {
-    if (!this.playing) return;
+    if (!this.playing || this.modalOpen) return;
     const code = e.code;
 
     if (code === 'F5') {
@@ -668,6 +706,43 @@ export class SandboxEngine {
 
     this.keys.add(code);
     this.spellInput.handleKeyDown(e);
+
+    if (code === 'KeyQ' && !e.repeat) {
+      const { moveForward, moveRight } = this.getDirectionalInput();
+      const activated = this.aetherstep.tryActivate({
+        playing: this.playing,
+        modalOpen: this.modalOpen,
+        runeDrawing: Boolean(this.arcaneRune?.isDrawing || this.spellInput.isRuneHeld),
+        camYaw: this.camYaw,
+        moveForward,
+        moveRight,
+      });
+
+      if (activated) {
+        this.aetherstepTrailTimer = 0;
+        this.audio.playAetherstep();
+        const fpActive = this.cameraMode === 'first_person' && this.playing;
+        if (this.wizard) {
+          this.debris?.spawnAetherstepBurst(
+            this.wizard.root.position,
+            this.aetherstep.dirX,
+            this.aetherstep.dirZ,
+            this.physics?.isGrounded() ?? true,
+            fpActive
+          );
+        }
+        const kickScale = fpActive
+          ? GAME_CONFIG.player.aetherstep.fpCameraImpulse
+          : GAME_CONFIG.player.aetherstep.tpCameraLagOffset;
+        this.dashCamImpulse.set(
+          -this.aetherstep.dirX * kickScale,
+          fpActive ? -0.022 : -0.04,
+          -this.aetherstep.dirZ * kickScale
+        );
+        this.emitTelemetry();
+      }
+      return;
+    }
 
     if (code === 'Space' && !e.repeat) {
       if (this.physics && (this.physics.isGrounded() || this.coyoteTimer > 0)) {
@@ -721,12 +796,7 @@ export class SandboxEngine {
         const rightX = Math.cos(this.camYaw);
         const rightZ = -Math.sin(this.camYaw);
 
-        let moveForward = 0;
-        let moveRight = 0;
-        if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveForward += 1;
-        if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveForward -= 1;
-        if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveRight += 1;
-        if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveRight -= 1;
+        const { moveForward, moveRight } = this.getDirectionalInput();
 
         let dirX = forwardX * moveForward + rightX * moveRight;
         let dirZ = forwardZ * moveForward + rightZ * moveRight;
@@ -735,34 +805,72 @@ export class SandboxEngine {
         const isSprinting = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
         const speed = isSprinting ? GAME_CONFIG.player.sprintSpeed : GAME_CONFIG.player.walkSpeed;
 
-        let vx = 0;
-        let vz = 0;
-        if (mag > 0.001) {
-          dirX /= mag;
-          dirZ /= mag;
-          vx = dirX * speed;
-          vz = dirZ * speed;
-          speedRatio = isSprinting ? 1.5 : 1.0;
+        const dashStep = this.aetherstep.step(delta);
+        let stepDx = 0;
+        let stepDz = 0;
+
+        if (dashStep.active || dashStep.justFinishedDash) {
+          stepDx = dashStep.dx;
+          stepDz = dashStep.dz;
+          speedRatio = dashStep.active ? 1.6 : mag > 0.001 ? (isSprinting ? 1.5 : 1.0) : 0;
 
           if (this.cameraMode === 'third_person') {
-            // Smoothly rotate wizard toward movement direction (A/D strafe turns character smoothly toward motion)
-            const targetYaw = Math.atan2(dirX, dirZ);
-            this.wizardYaw = dampAngle(
-              this.wizardYaw,
-              targetYaw,
-              GAME_CONFIG.player.turnSmoothing,
-              delta
-            );
+            const targetYaw =
+              this.aetherstep.localForward >= -0.1
+                ? Math.atan2(this.aetherstep.dirX, this.aetherstep.dirZ)
+                : this.camYaw + Math.PI;
+            this.wizardYaw = dampAngle(this.wizardYaw, targetYaw, 26, delta);
+            this.wizard.root.rotation.y = this.wizardYaw;
+          } else {
+            this.wizardYaw = this.camYaw + Math.PI;
             this.wizard.root.rotation.y = this.wizardYaw;
           }
+
+          if (dashStep.active) {
+            this.aetherstepTrailTimer += delta;
+            if (this.aetherstepTrailTimer >= 0.048) {
+              this.aetherstepTrailTimer = 0;
+              this.debris?.spawnAetherstepTrail(
+                this.wizard.root.position,
+                this.aetherstep.dirX,
+                this.aetherstep.dirZ,
+                this.cameraMode === 'first_person'
+              );
+            }
+          }
+        } else {
+          let vx = 0;
+          let vz = 0;
+          if (mag > 0.001) {
+            dirX /= mag;
+            dirZ /= mag;
+            vx = dirX * speed;
+            vz = dirZ * speed;
+            speedRatio = isSprinting ? 1.5 : 1.0;
+
+            if (this.cameraMode === 'third_person') {
+              // Smoothly rotate wizard toward movement direction (A/D strafe turns character smoothly toward motion)
+              const targetYaw = Math.atan2(dirX, dirZ);
+              this.wizardYaw = dampAngle(
+                this.wizardYaw,
+                targetYaw,
+                GAME_CONFIG.player.turnSmoothing,
+                delta
+              );
+              this.wizard.root.rotation.y = this.wizardYaw;
+            }
+          }
+
+          if (this.cameraMode === 'first_person') {
+            this.wizardYaw = this.camYaw + Math.PI;
+            this.wizard.root.rotation.y = this.wizardYaw;
+          }
+
+          stepDx = vx * delta;
+          stepDz = vz * delta;
         }
 
-        if (this.cameraMode === 'first_person') {
-          this.wizardYaw = this.camYaw + Math.PI;
-          this.wizard.root.rotation.y = this.wizardYaw;
-        }
-
-        // Gravity & Jump integration
+        // Gravity & Jump integration (unchanged during airborne dash)
         if (this.physics.isGrounded() && this.verticalVelocity <= 0) {
           this.coyoteTimer = 0.12;
           this.verticalVelocity = -2.0; // gentle ground stick
@@ -772,9 +880,9 @@ export class SandboxEngine {
         }
 
         const result = this.physics.movePlayer(
-          vx * delta,
+          stepDx,
           this.verticalVelocity * delta,
-          vz * delta
+          stepDz
         );
         grounded = result.grounded;
         if (grounded && this.verticalVelocity < 0) {
@@ -783,6 +891,12 @@ export class SandboxEngine {
 
         this.wizard.root.position.set(result.x, result.y, result.z);
         this.wizard.setMovementState(speedRatio, !grounded);
+        this.wizard.setDashState?.(
+          dashStep.active,
+          dashStep.progress,
+          this.aetherstep.localForward,
+          this.aetherstep.localRight
+        );
 
         // Orient wizard upper body & staff toward center-screen crosshair when charging/drawing
         if (this.fireballs?.isAimingUpperBody || this.arcaneRune?.isDrawing) {
@@ -828,11 +942,24 @@ export class SandboxEngine {
         // Update Camera & Wizard Viewmodel BEFORE Fireball/Rune so wand-tip world position has zero lag
         this.debris?.sampleCameraShake(delta, elapsed, _shakeOffset);
 
+        const impulseDecay = Math.exp(-11 * delta);
+        this.dashCamImpulse.multiplyScalar(impulseDecay);
+
+        const dashFovBoost =
+          this.cameraMode === 'first_person' && dashStep.active
+            ? Math.sin(dashStep.progress * Math.PI) * GAME_CONFIG.player.aetherstep.fovBoostDeg
+            : 0;
+        const targetFov = this.baseCameraFov + dashFovBoost;
+        if (Math.abs(this.camera.fov - targetFov) > 0.01) {
+          this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 16, delta);
+          this.camera.updateProjectionMatrix();
+        }
+
         if (this.cameraMode === 'first_person') {
           this.camera.position.set(
-            result.x + _shakeOffset.x * 0.45,
-            result.y + 1.62 + _shakeOffset.y * 0.45,
-            result.z + _shakeOffset.z * 0.45
+            result.x + _shakeOffset.x * 0.45 + this.dashCamImpulse.x,
+            result.y + 1.62 + _shakeOffset.y * 0.45 + this.dashCamImpulse.y,
+            result.z + _shakeOffset.z * 0.45 + this.dashCamImpulse.z
           );
           this.camera.rotation.set(
             -this.camPitch + _shakeOffset.y * 0.06,
@@ -851,9 +978,9 @@ export class SandboxEngine {
           const shoulderZ = -Math.sin(this.camYaw) * GAME_CONFIG.camera.shoulderOffset;
 
           _camDesired.set(
-            result.x + Math.sin(this.camYaw) * horizDist + shoulderX,
-            Math.max(0.55, result.y + vertOffset),
-            result.z + Math.cos(this.camYaw) * horizDist + shoulderZ
+            result.x + Math.sin(this.camYaw) * horizDist + shoulderX + this.dashCamImpulse.x,
+            Math.max(0.55, result.y + vertOffset + this.dashCamImpulse.y),
+            result.z + Math.cos(this.camYaw) * horizDist + shoulderZ + this.dashCamImpulse.z
           );
 
           const alpha = 1 - Math.exp(-GAME_CONFIG.camera.followSmoothing * delta);
@@ -867,6 +994,10 @@ export class SandboxEngine {
             result.z + shoulderZ * 0.6 + _shakeOffset.z * 0.5
           );
           this.camera.lookAt(_camLook);
+        }
+
+        if (dashStep.phaseChanged) {
+          this.emitTelemetry(speedRatio, grounded);
         }
 
         this.camera.updateMatrixWorld(true);
@@ -896,7 +1027,8 @@ export class SandboxEngine {
 
     this.renderer.render(this.scene, this.camera);
 
-    const hudInterval = this.arcaneRune?.isDrawing ? 0.033 : 0.08;
+    const hudInterval =
+      this.arcaneRune?.isDrawing || this.aetherstep.phase !== 'ready' ? 0.033 : 0.08;
     if (elapsed - this.lastHudPush > hudInterval) {
       this.lastHudPush = elapsed;
       this.emitTelemetry(speedRatio, grounded);
@@ -943,6 +1075,8 @@ export class SandboxEngine {
       webcamConfidence: this.webcamConfidence,
       webcamReason: this.webcamReason,
       webcamIndexTip: this.webcamIndexTip,
+      aetherstepState: this.aetherstep.phase,
+      aetherstepCooldownRatio: this.aetherstep.cooldownRatio,
       position: { x: pos.x, y: pos.y, z: pos.z },
     });
   }

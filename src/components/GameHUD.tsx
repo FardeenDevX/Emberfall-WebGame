@@ -40,6 +40,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     !telemetry.runeFeedback;
 
   const isReleasedFeedback = telemetry.runeFeedback === 'RUNE RELEASED.';
+  const aetherstepCooldownSec =
+    telemetry.aetherstepCooldownRatio * GAME_CONFIG.player.aetherstep.cooldownSec;
 
   return (
     <div className="absolute inset-0 z-10 pointer-events-none flex flex-col justify-between p-4 md:p-6">
@@ -132,6 +134,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <span className="font-mono-num text-white text-right">WASD / Shift</span>
                 <span className="text-slate-400">Jump</span>
                 <span className="font-mono-num text-white text-right">Space</span>
+                <span className="text-teal-300">Aetherstep</span>
+                <span className="font-mono-num text-teal-200 text-right">Q</span>
                 <span className="text-slate-400">Camera / Free</span>
                 <span className="font-mono-num text-white text-right">Mouse / Esc</span>
                 <span className="text-slate-400">Camera View</span>
@@ -280,22 +284,73 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         ) : null}
 
-        <div className="flex items-stretch gap-3">
+        <div className="flex items-stretch gap-2.5">
+          {/* Aetherstep Slot [Q] */}
+          <div
+            id="aetherstep-slot"
+            className={`hud-panel px-2.5 py-2 rounded-lg flex items-center gap-2.5 min-w-[152px] transition-colors ${
+              telemetry.aetherstepState === 'dashing' ? 'border-teal-300/70' : ''
+            }`}
+          >
+            <div className="w-6 h-6 rounded bg-teal-500/20 border border-teal-400/50 flex items-center justify-center font-mono-num text-xs font-bold text-teal-300 shrink-0">
+              Q
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between gap-2 text-[11px] mb-1">
+                <span className="font-semibold text-teal-200 truncate">
+                  {telemetry.aetherstepState === 'dashing' ? 'Dashing' : 'Aetherstep'}
+                </span>
+                <span
+                  className={`font-mono-num text-[10px] shrink-0 ${
+                    telemetry.aetherstepState === 'ready'
+                      ? 'text-teal-300'
+                      : telemetry.aetherstepState === 'dashing'
+                        ? 'text-cyan-200'
+                        : 'text-slate-400'
+                  }`}
+                >
+                  {telemetry.aetherstepState === 'ready'
+                    ? 'Ready'
+                    : telemetry.aetherstepState === 'dashing'
+                      ? 'Dash'
+                      : `${aetherstepCooldownSec.toFixed(1)}s`}
+                </span>
+              </div>
+              <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                <div
+                  className="h-full transition-all duration-75"
+                  style={{
+                    width:
+                      telemetry.aetherstepState === 'dashing'
+                        ? '100%'
+                        : `${Math.round((1 - telemetry.aetherstepCooldownRatio) * 100)}%`,
+                    backgroundColor:
+                      telemetry.aetherstepState === 'dashing'
+                        ? '#5eead4'
+                        : telemetry.aetherstepState === 'cooldown'
+                          ? '#64748b'
+                          : '#2dd4bf',
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+
           {/* Fireball Slot [1] */}
           <div
-            className={`hud-panel px-3.5 py-2 rounded-lg flex items-center gap-3 min-w-[205px] transition-colors ${
+            className={`hud-panel px-2.5 py-2 rounded-lg flex items-center gap-2.5 min-w-[152px] transition-colors ${
               telemetry.fireballCharging ? 'border-orange-400/60' : ''
             }`}
           >
-            <div className="w-7 h-7 rounded bg-orange-500/20 border border-orange-400/50 flex items-center justify-center font-mono-num text-xs font-bold text-orange-300">
+            <div className="w-6 h-6 rounded bg-orange-500/20 border border-orange-400/50 flex items-center justify-center font-mono-num text-xs font-bold text-orange-300 shrink-0">
               1
             </div>
-            <div className="flex-1">
-              <div className="flex items-center justify-between text-[11px] mb-1">
-                <span className="font-semibold text-amber-200">
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between gap-2 text-[11px] mb-1">
+                <span className="font-semibold text-amber-200 truncate">
                   {telemetry.fireballCharging ? 'Charging...' : 'Fireball'}
                 </span>
-                <span className="font-mono-num text-[10px] text-sky-300">
+                <span className="font-mono-num text-[10px] text-sky-300 shrink-0">
                   {GAME_CONFIG.spells.fireball.manaCost} MP
                 </span>
               </div>
@@ -320,11 +375,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           {/* Arcane Rune Slot [R] */}
           <div
             id="arcane-rune-slot"
-            className={`hud-panel px-3.5 py-2 rounded-lg flex items-center gap-3 min-w-[215px] transition-colors ${
+            className={`hud-panel px-2.5 py-2 rounded-lg flex items-center gap-2.5 min-w-[164px] transition-colors ${
               telemetry.runeDrawing ? 'border-sky-400/60' : ''
             }`}
           >
-            <div className="w-7 h-7 rounded bg-sky-500/20 border border-sky-400/50 flex items-center justify-center font-mono-num text-xs font-bold text-sky-300">
+            <div className="w-6 h-6 rounded bg-sky-500/20 border border-sky-400/50 flex items-center justify-center font-mono-num text-xs font-bold text-sky-300 shrink-0">
               R
             </div>
             <div className="flex-1">

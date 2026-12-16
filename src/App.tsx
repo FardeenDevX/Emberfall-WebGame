@@ -40,6 +40,8 @@ const INITIAL_TELEMETRY: SandboxTelemetry = {
   webcamConfidence: 0,
   webcamReason: null,
   webcamIndexTip: null,
+  aetherstepState: 'ready',
+  aetherstepCooldownRatio: 0,
   position: { ...GAME_CONFIG.world.spawnPosition },
 };
 
@@ -59,6 +61,10 @@ export default function App() {
     saveSettings(settings);
     engineRef.current?.updateSettings(settings);
   }, [settings]);
+
+  useEffect(() => {
+    engineRef.current?.setModalOpen(showHelp || showSettings);
+  }, [showHelp, showSettings]);
 
   useEffect(() => {
     const container = canvasMountRef.current;

@@ -18,6 +18,15 @@ export const GAME_CONFIG = {
     capsuleHalfHeight: 0.45,
     capsuleRadius: 0.36,
     turnSmoothing: 12,
+    aetherstep: {
+      durationSec: 0.2,
+      distanceMeters: 3.0,
+      cooldownSec: 1.1,
+      manaCost: 0,
+      fovBoostDeg: 4.5,
+      fpCameraImpulse: 0.032,
+      tpCameraLagOffset: 0.38,
+    },
   },
   camera: {
     followDistance: 5.4,
