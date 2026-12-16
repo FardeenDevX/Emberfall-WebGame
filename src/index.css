@@ -1,9 +1,41 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: 'Cinzel';
+  src: url('/assets/ui/fonts/Cinzel%5Bwght%5D.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Crimson Text';
+  src: url('/assets/ui/fonts/CrimsonText-Regular.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Crimson Text';
+  src: url('/assets/ui/fonts/CrimsonText-SemiBold.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Crimson Text';
+  src: url('/assets/ui/fonts/CrimsonText-Bold.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
 @layer base {
   :root {
     --font-display: 'Cinzel', Georgia, serif;
-    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-body: 'Crimson Text', Georgia, serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
   }
 
@@ -17,7 +49,7 @@
     overflow: hidden;
     background-color: #090c12;
     color: #f1f5f9;
-    font-family: var(--font-sans);
+    font-family: var(--font-body);
     -webkit-font-smoothing: antialiased;
     user-select: none;
   }
@@ -37,10 +69,250 @@
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
+.rpg-panel,
+.rpg-panel-parchment,
+.rpg-panel-inset {
+  border-style: solid;
+}
+
+.rpg-panel {
+  border-width: 18px;
+  border-color: transparent;
+  border-image-source: url('/assets/ui/panels/panel_iron_dark.png');
+  border-image-slice: 40 fill;
+  border-image-width: 18px;
+  border-image-repeat: stretch;
+  background-color: rgba(12, 12, 13, 0.94);
+}
+
+.rpg-panel-parchment {
+  border-width: 22px;
+  border-color: transparent;
+  border-image-source: url('/assets/ui/panels/panel_parchment_framed.png');
+  border-image-slice: 48 fill;
+  border-image-width: 22px;
+  border-image-repeat: stretch;
+  background-color: rgba(31, 26, 19, 0.96);
+}
+
+.rpg-panel-inset {
+  border-width: 13px;
+  border-color: transparent;
+  border-image-source: url('/assets/ui/panels/panel_recessed_well.png');
+  border-image-slice: 28 fill;
+  border-image-width: 13px;
+  border-image-repeat: stretch;
+  background-color: rgba(8, 9, 12, 0.8);
+}
+
+.rpg-button,
+.rpg-square-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-style: solid;
+  border-color: transparent;
+  color: #e8d4a0;
+  font-family: var(--font-display);
+  font-weight: 600;
+  text-shadow: 0 1px 2px #090909;
+  background-color: rgba(20, 18, 15, 0.5);
+  transition: filter 120ms ease, color 120ms ease;
+}
+
+.rpg-button {
+  border-width: 9px 12px;
+  border-image-source: url('/assets/ui/buttons/btn_primary_normal.png');
+  border-image-slice: 18 24 fill;
+  border-image-width: 9px 12px;
+  border-image-repeat: stretch;
+}
+
+.rpg-button:hover:not(:disabled) {
+  border-image-source: url('/assets/ui/buttons/btn_primary_hover.png');
+  color: #fff0c1;
+  filter: brightness(1.08);
+}
+
+.rpg-button:active:not(:disabled) {
+  border-image-source: url('/assets/ui/buttons/btn_primary_pressed.png');
+  filter: brightness(0.94);
+}
+
+.rpg-button:disabled {
+  border-image-source: url('/assets/ui/buttons/btn_primary_disabled.png');
+  color: #9c9278;
+}
+
+.rpg-square-button {
+  border-width: 9px;
+  border-image-source: url('/assets/ui/buttons/btn_square_normal.png');
+  border-image-slice: 18 fill;
+  border-image-width: 9px;
+  border-image-repeat: stretch;
+}
+
+.rpg-square-button:hover:not(:disabled) {
+  border-image-source: url('/assets/ui/buttons/btn_square_hover.png');
+  filter: brightness(1.1);
+}
+
+.rpg-square-button:active:not(:disabled) {
+  border-image-source: url('/assets/ui/buttons/btn_square_pressed.png');
+}
+
+.rpg-square-button:disabled {
+  border-image-source: url('/assets/ui/buttons/btn_square_disabled.png');
+}
+
+.rpg-button:focus-visible,
+.rpg-square-button:focus-visible {
+  outline: 2px solid #e8c66a;
+  outline-offset: 2px;
+}
+
+.spell-slot {
+  position: relative;
+  display: flex;
+  width: clamp(58px, 5vw, 72px);
+  height: clamp(58px, 5vw, 72px);
+  cursor: pointer;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 9px solid transparent;
+  border-image-source: url('/assets/ui/slots/slot_normal.png');
+  border-image-slice: 18 fill;
+  border-image-width: 9px;
+  border-image-repeat: stretch;
+  background: transparent;
+  color: #f3ead2;
+  touch-action: none;
+  transition: filter 120ms ease, transform 120ms ease;
+}
+
+.spell-slot:hover:not(.is-selected):not(.is-locked) {
+  border-image-source: url('/assets/ui/slots/slot_hover.png');
+  filter: brightness(1.08);
+}
+
+.spell-slot:active {
+  transform: translateY(1px) scale(0.98);
+}
+
+.spell-slot:focus-visible {
+  outline: 2px solid #e8c66a;
+  outline-offset: 2px;
+}
+
+.spell-slot.is-selected {
+  border-image-source: url('/assets/ui/slots/slot_selected.png');
+}
+
+.spell-slot.is-locked {
+  border-image-source: url('/assets/ui/slots/slot_locked.png');
+}
+
+.spell-dock {
+  display: grid;
+  grid-template-columns: repeat(4, clamp(58px, 5vw, 72px));
+  gap: clamp(4px, 0.6vw, 8px);
+}
+
+.spell-cooldown {
+  position: absolute;
+  z-index: 1;
+  inset: 9px 9px 22px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: conic-gradient(
+    from -90deg,
+    rgba(8, 10, 15, 0.7) 0 var(--cooldown-progress),
+    transparent var(--cooldown-progress) 100%
+  );
+  pointer-events: none;
+}
+
+.spell-cooldown img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0.42;
+  mask-image: conic-gradient(
+    from -90deg,
+    #000 0 var(--cooldown-progress),
+    transparent var(--cooldown-progress) 100%
+  );
+}
+
+.mana-orb {
+  position: relative;
+  width: clamp(54px, 5vw, 64px);
+  height: clamp(54px, 5vw, 64px);
+  flex: none;
+}
+
+.mana-orb img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.mana-orb__liquid {
+  clip-path: inset(calc(100% - var(--mana-fill)) 0 0 0);
+  transition: clip-path 180ms ease-out;
+}
+
+.spell-icon {
+  position: relative;
+  z-index: 0;
+  width: 38px;
+  height: 38px;
+  object-fit: contain;
+  mix-blend-mode: screen;
+  filter: sepia(1) saturate(3) hue-rotate(var(--spell-hue, 0deg))
+    drop-shadow(0 1px 3px var(--spell-glow, rgba(220, 210, 190, 0.25)));
+}
+
+.webcam-video-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (max-width: 600px) {
+  .spell-dock {
+    grid-template-columns: repeat(4, 54px);
+    gap: 2px;
+  }
+
+  .spell-slot {
+    width: 54px;
+    height: 54px;
+  }
+
+  .spell-icon {
+    width: 32px;
+    height: 32px;
+  }
+}
+
 @media (max-height: 500px) {
   #webcam-preview-panel {
     top: 5rem;
     bottom: auto;
+    right: 0.5rem;
+    left: auto;
   }
 }
 

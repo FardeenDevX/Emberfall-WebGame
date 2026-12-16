@@ -15,7 +15,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   return (
     <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-[#06080f]/75">
-      <div className="hud-panel w-full max-w-md rounded-xl p-6 shadow-2xl">
+      <div className="hud-panel max-h-[calc(100dvh-2rem)] w-full max-w-md overflow-y-auto rounded-xl p-4 shadow-2xl sm:p-6">
         <div className="flex items-center justify-between pb-4 border-b border-white/10">
           <h2 className="font-display text-2xl font-bold text-white">Settings</h2>
           <button
@@ -117,7 +117,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           <div className="pt-2 border-t border-white/10 space-y-3">
-            <p className="text-xs font-medium text-slate-400">Audio Levels (Prepared for Soundtrack)</p>
+            <p className="text-xs font-medium text-slate-400">Audio Levels</p>
+
+            <div>
+              <div className="flex items-center justify-between text-xs mb-1">
+                <span className="text-slate-300">Master Volume</span>
+                <span className="font-mono-num text-sky-300">
+                  {Math.round(settings.masterVolume * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={settings.masterVolume}
+                onChange={(e) =>
+                  onChange({ ...settings, masterVolume: parseFloat(e.target.value) })
+                }
+                className="w-full accent-sky-500"
+              />
+            </div>
 
             <div>
               <div className="flex items-center justify-between text-xs mb-1">
@@ -137,6 +157,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }
                 className="w-full accent-sky-500"
               />
+              <p className="mt-1 text-[11px] text-slate-500">No soundtrack is currently playing.</p>
             </div>
 
             <div>

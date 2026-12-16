@@ -8,9 +8,9 @@ import { EmberfallSettings, GAME_CONFIG, GestureType } from './GameConfig';
 import { ImpactAudioManager } from './ImpactAudio';
 import { LightningSystem } from './LightningSystem';
 import { PhysicsWorld } from './PhysicsWorld';
-import { SpellInputController } from './SpellInput';
+import { SpellInputController, SpellSlotId } from './SpellInput';
 import { updateDamagedBuildingsSmoke } from './VillageBuildings';
-import { createVillageWorld, VillageWorldHandles } from './VillageWorld';
+import { createVillageWorld, getGroundSurfaceMaterial, VillageWorldHandles } from './VillageWorld';
 import { createPlayableWizard, PlayableWizardRig } from './Wizard';
 import { HandTracker, HandTrackerStatus } from '../vision/HandTracker';
 import { ActiveSpellMode, PlayerGestureRecognizer } from '../vision/GestureRecognizer';
@@ -35,7 +35,7 @@ export interface SandboxTelemetry {
   lightningCooldownRatio: number;
   lightningFeedback: string | null;
   runeDrawing: boolean;
-  runeSource: 'keyboard' | 'webcam' | null;
+  runeSource: 'keyboard' | 'webcam' | 'pointer' | null;
   runeCursor: { x: number; y: number };
   runePointCount: number;
   runeCooldownRatio: number;
@@ -122,6 +122,13 @@ export class SandboxEngine {
   private lastUnlockedNormX = 0.5;
   private lastUnlockedNormY = 0.5;
   private runeCastCount = 0;
+  private footstepTimer = 0;
+  private previousCooldownRatios = {
+    fireball: 0,
+    lightning: 0,
+    rune: 0,
+    aetherstep: 0,
+  };
 
   // Webcam & gesture telemetry
   private webcamEnabled = false;
@@ -193,11 +200,21 @@ export class SandboxEngine {
     roomEnv.dispose();
     pmrem.dispose();
 
-    this.audio.updateSettings(settings.muted, settings.sfxVolume);
+    this.audio.updateSettings(
+      settings.muted,
+      settings.sfxVolume,
+      settings.masterVolume,
+      settings.musicVolume,
+      settings.ambienceVolume
+    );
     this.spellInput = new SpellInputController({
       onFireballChargeStart: () => {
         if (!this.playing || !this.fireballs) return;
-        this.fireballs.startCharge(this.mana);
+        const started = this.fireballs.startCharge(this.mana);
+        if (started) this.audio.playSpellCharge();
+        else if (this.mana < GAME_CONFIG.spells.fireball.manaCost) {
+          this.audio.playInsufficientMana();
+        }
       },
       onFireballRelease: () => {
         if (!this.playing || !this.fireballs || !this.wizard || !this.world) return;
@@ -208,6 +225,7 @@ export class SandboxEngine {
         });
         if (launched) {
           this.wizard.triggerCastRecoil?.('fireball');
+          this.audio.playSpellCast();
         }
       },
       onFireballCancel: () => {
@@ -216,7 +234,7 @@ export class SandboxEngine {
       },
       onLightningChargeStart: () => {
         if (!this.playing || !this.lightning) return;
-        this.lightning.startCharge(this.mana);
+        if (this.lightning.startCharge(this.mana)) this.audio.playSpellCharge();
         this.emitTelemetry();
       },
       onLightningRelease: () => {
@@ -231,7 +249,10 @@ export class SandboxEngine {
             return true;
           }
         );
-        if (cast) this.wizard.triggerCastRecoil?.('lightning');
+        if (cast) {
+          this.wizard.triggerCastRecoil?.('lightning');
+          this.audio.playSpellCast();
+        }
         this.emitTelemetry();
       },
       onLightningCancel: () => {
@@ -242,7 +263,7 @@ export class SandboxEngine {
         if (!this.playing || !this.arcaneRune) return;
         let startX = 0.5;
         let startY = 0.5;
-        if (source === 'keyboard' && !this.pointerLocked) {
+        if (source !== 'webcam' && !this.pointerLocked) {
           startX = this.lastUnlockedNormX;
           startY = this.lastUnlockedNormY;
         } else if (source === 'webcam' && this.webcamIndexTip) {
@@ -259,6 +280,7 @@ export class SandboxEngine {
           this.runeCursorY,
           this.mana
         );
+        if (started) this.audio.playSpellCharge();
         if (!started) {
           this.spellInput.cancelRuneDraw();
           if (source === 'webcam') {
@@ -413,8 +435,15 @@ export class SandboxEngine {
       this.physics.dispose();
       return;
     }
+    await this.audio.loadAssets();
+    if (this.disposed) {
+      this.physics.dispose();
+      return;
+    }
 
     this.world = createVillageWorld(this.scene, this.renderer, this.physics, this.isSoftwareGl);
+    await this.world.ready;
+    if (this.disposed) return;
     this.world.setQuality(this.settings.renderQuality, this.isSoftwareGl);
     this.wizard = createPlayableWizard(this.isSoftwareGl);
     const sp = GAME_CONFIG.world.spawnPosition;
@@ -507,12 +536,119 @@ export class SandboxEngine {
 
   public updateSettings(next: EmberfallSettings): void {
     this.settings = next;
-    this.audio.updateSettings(next.muted, next.sfxVolume);
+    this.audio.updateSettings(
+      next.muted,
+      next.sfxVolume,
+      next.masterVolume,
+      next.musicVolume,
+      next.ambienceVolume
+    );
     this.renderer.setPixelRatio(this.computePixelRatio(next.renderQuality));
     if (!this.isSoftwareGl) {
       this.renderer.shadowMap.enabled = next.renderQuality !== 'low';
     }
     this.world?.setQuality(next.renderQuality, this.isSoftwareGl);
+  }
+
+  public playUiClick(): void {
+    this.audio.playUiClick();
+  }
+
+  public handleSpellSlotPointerDown(
+    slot: SpellSlotId,
+    clientX: number,
+    clientY: number
+  ): void {
+    if (!this.playing || this.modalOpen) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const width = rect.width || window.innerWidth;
+    const height = rect.height || window.innerHeight;
+    this.lastUnlockedNormX = THREE.MathUtils.clamp((clientX - rect.left) / width, 0.06, 0.94);
+    this.lastUnlockedNormY = THREE.MathUtils.clamp((clientY - rect.top) / height, 0.06, 0.94);
+    if (slot !== 'aetherstep') this.audio.playSpellSelection();
+
+    if (slot === 'fireball') {
+      this.spellInput.triggerPointerFireball(true);
+    } else if (slot === 'stormcall') {
+      this.spellInput.triggerPointerLightning(true);
+    } else if (slot === 'rune') {
+      this.spellInput.triggerPointerRuneStart();
+    }
+  }
+
+  public handleSpellSlotPointerUp(slot: SpellSlotId): void {
+    if (slot === 'fireball') {
+      this.spellInput.triggerPointerFireball(false);
+    } else if (slot === 'stormcall') {
+      this.spellInput.triggerPointerLightning(false);
+    } else if (slot === 'rune') {
+      this.spellInput.triggerPointerRuneCommit();
+    }
+  }
+
+  public cancelSpellSlotPointer(slot: SpellSlotId): void {
+    if (slot === 'fireball') {
+      this.spellInput.cancelPointerFireball();
+    } else if (slot === 'stormcall') {
+      this.spellInput.cancelPointerLightning();
+    } else if (slot === 'rune') {
+      this.spellInput.cancelRuneDraw();
+    }
+  }
+
+  public activateSpellSlot(slot: SpellSlotId): void {
+    if (!this.playing || this.modalOpen) return;
+    this.audio.playSpellSelection();
+    if (slot === 'fireball') {
+      this.spellInput.triggerPointerFireball(true);
+      this.spellInput.triggerPointerFireball(false);
+    } else if (slot === 'stormcall') {
+      this.spellInput.triggerPointerLightning(true);
+      this.spellInput.triggerPointerLightning(false);
+    } else if (slot === 'rune') {
+      if (this.spellInput.isRunePointerActive) {
+        this.spellInput.triggerPointerRuneCommit();
+      } else {
+        this.spellInput.triggerPointerRuneStart();
+      }
+    } else {
+      this.activateAetherstep();
+    }
+  }
+
+  private activateAetherstep(): void {
+    const { moveForward, moveRight } = this.getDirectionalInput();
+    const activated = this.aetherstep.tryActivate({
+      playing: this.playing,
+      modalOpen: this.modalOpen,
+      runeDrawing: Boolean(this.arcaneRune?.isDrawing || this.spellInput.isRuneHeld),
+      camYaw: this.camYaw,
+      moveForward,
+      moveRight,
+    });
+
+    if (!activated) return;
+    this.aetherstepTrailTimer = 0;
+    this.audio.playAetherstep();
+    const fpActive = this.cameraMode === 'first_person' && this.playing;
+    if (this.wizard) {
+      this.debris?.spawnAetherstepBurst(
+        this.wizard.root.position,
+        this.aetherstep.dirX,
+        this.aetherstep.dirZ,
+        this.physics?.isGrounded() ?? true,
+        fpActive
+      );
+    }
+    const kickScale = fpActive
+      ? GAME_CONFIG.player.aetherstep.fpCameraImpulse
+      : GAME_CONFIG.player.aetherstep.tpCameraLagOffset;
+    this.dashCamImpulse.set(
+      -this.aetherstep.dirX * kickScale,
+      fpActive ? -0.022 : -0.04,
+      -this.aetherstep.dirZ * kickScale
+    );
+    this.emitTelemetry();
   }
 
   private applyCameraModeVisuals(): void {
@@ -526,6 +662,7 @@ export class SandboxEngine {
   public toggleCameraMode(): void {
     this.cameraMode = this.cameraMode === 'third_person' ? 'first_person' : 'third_person';
     this.applyCameraModeVisuals();
+    if (this.cameraMode === 'first_person') this.audio?.playWandEquip();
 
     if (this.cameraMode === 'third_person' && this.wizard) {
       const p = this.wizard.root.position;
@@ -558,6 +695,11 @@ export class SandboxEngine {
   public setPlaying(active: boolean): void {
     this.playing = active;
     this.spellInput.setEnabled(active);
+    if (active) this.audio.startEnvironment();
+    else {
+      this.audio.stopEnvironment();
+      this.footstepTimer = 0;
+    }
     if (!active) {
       this.keys.clear();
       this.aetherstep.reset();
@@ -630,9 +772,12 @@ export class SandboxEngine {
   public requestPointerLock(): void {
     if (!this.playing || this.disposed) return;
     try {
-      this.renderer.domElement.requestPointerLock();
-    } catch {
-      // ignore pointer lock rejection
+      const request = this.renderer.domElement.requestPointerLock();
+      void Promise.resolve(request).catch((error: unknown) => {
+        console.warn('Could not acquire pointer lock; use the cursor controls or retry.', error);
+      });
+    } catch (error) {
+      console.warn('Could not acquire pointer lock; use the cursor controls or retry.', error);
     }
   }
 
@@ -676,7 +821,11 @@ export class SandboxEngine {
     if (!this.playing) return;
 
     // During Keyboard Rune Drawing: record virtual normalized stroke & freeze camera rotation
-    if (this.arcaneRune?.isDrawing && this.arcaneRune.activeDrawSource === 'keyboard') {
+    if (
+      this.arcaneRune?.isDrawing &&
+      (this.arcaneRune.activeDrawSource === 'keyboard' ||
+        this.arcaneRune.activeDrawSource === 'pointer')
+    ) {
       if (this.pointerLocked) {
         this.runeCursorX = THREE.MathUtils.clamp(
           this.runeCursorX + e.movementX / width,
@@ -745,39 +894,7 @@ export class SandboxEngine {
     this.spellInput.handleKeyDown(e);
 
     if (code === 'KeyQ' && !e.repeat) {
-      const { moveForward, moveRight } = this.getDirectionalInput();
-      const activated = this.aetherstep.tryActivate({
-        playing: this.playing,
-        modalOpen: this.modalOpen,
-        runeDrawing: Boolean(this.arcaneRune?.isDrawing || this.spellInput.isRuneHeld),
-        camYaw: this.camYaw,
-        moveForward,
-        moveRight,
-      });
-
-      if (activated) {
-        this.aetherstepTrailTimer = 0;
-        this.audio.playAetherstep();
-        const fpActive = this.cameraMode === 'first_person' && this.playing;
-        if (this.wizard) {
-          this.debris?.spawnAetherstepBurst(
-            this.wizard.root.position,
-            this.aetherstep.dirX,
-            this.aetherstep.dirZ,
-            this.physics?.isGrounded() ?? true,
-            fpActive
-          );
-        }
-        const kickScale = fpActive
-          ? GAME_CONFIG.player.aetherstep.fpCameraImpulse
-          : GAME_CONFIG.player.aetherstep.tpCameraLagOffset;
-        this.dashCamImpulse.set(
-          -this.aetherstep.dirX * kickScale,
-          fpActive ? -0.022 : -0.04,
-          -this.aetherstep.dirZ * kickScale
-        );
-        this.emitTelemetry();
-      }
+      this.activateAetherstep();
       return;
     }
 
@@ -928,6 +1045,22 @@ export class SandboxEngine {
         }
 
         this.wizard.root.position.set(result.x, result.y, result.z);
+        if (grounded && Math.hypot(stepDx, stepDz) > 0.04 && !dashStep.active) {
+          this.footstepTimer += delta;
+          const interval = isSprinting ? 0.31 : 0.42;
+          if (this.footstepTimer >= interval) {
+            this.footstepTimer -= interval;
+            const onTimber = result.y > 0.18 && this.world.buildings.some(
+              (building) => Math.hypot(result.x - building.center.x, result.z - building.center.z) < 5.2
+            );
+            const surface = getGroundSurfaceMaterial(result.x, result.z);
+            this.audio.playFootstep(
+              onTimber ? 'wood' : surface === 'stone' ? 'stone' : 'grass'
+            );
+          }
+        } else {
+          this.footstepTimer = 0;
+        }
         this.wizard.setMovementState(speedRatio, !grounded);
         this.wizard.setDashState?.(
           dashStep.active,
@@ -1101,6 +1234,22 @@ export class SandboxEngine {
       ? this.wizard.root.position
       : { x: 0, y: 0, z: 0 };
     const zoneName = this.world ? this.world.getZoneName(pos.x, pos.z) : 'Ashen Village';
+    const cooldownRatios = {
+      fireball: this.fireballs?.getCooldownRemainingRatio() ?? 0,
+      lightning: this.lightning?.getCooldownRemainingRatio() ?? 0,
+      rune: this.arcaneRune?.getCooldownRemainingRatio() ?? 0,
+      aetherstep: this.aetherstep.cooldownRatio,
+    };
+    let cooldownReady = false;
+    if (this.previousCooldownRatios) {
+      for (const key of Object.keys(cooldownRatios) as Array<keyof typeof cooldownRatios>) {
+        if (this.playing && this.previousCooldownRatios[key] > 0 && cooldownRatios[key] <= 0) {
+          cooldownReady = true;
+        }
+        this.previousCooldownRatios[key] = cooldownRatios[key];
+      }
+    }
+    if (cooldownReady) this.audio?.playCooldownReady();
 
     this.onTelemetry({
       ready: Boolean(this.physics && this.world && this.wizard),
@@ -1114,16 +1263,16 @@ export class SandboxEngine {
       mana: Math.round(this.mana),
       fireballCharging: this.fireballs?.isCharging ?? false,
       fireballChargeRatio: this.fireballs?.chargeRatio ?? 0,
-      fireballCooldownRatio: this.fireballs?.getCooldownRemainingRatio() ?? 0,
+      fireballCooldownRatio: cooldownRatios.fireball,
       lightningCharging: this.lightning?.isCharging ?? false,
       lightningChargeRatio: this.lightning?.chargeRatio ?? 0,
-      lightningCooldownRatio: this.lightning?.getCooldownRemainingRatio() ?? 0,
+      lightningCooldownRatio: cooldownRatios.lightning,
       lightningFeedback: this.lightning?.feedbackMessage ?? null,
       runeDrawing: this.arcaneRune?.isDrawing ?? false,
       runeSource: this.arcaneRune?.activeDrawSource ?? null,
       runeCursor: { x: this.runeCursorX, y: this.runeCursorY },
       runePointCount: this.arcaneRune?.pointCount ?? 0,
-      runeCooldownRatio: this.arcaneRune?.getCooldownRemainingRatio() ?? 0,
+      runeCooldownRatio: cooldownRatios.rune,
       runeFeedback: this.arcaneRune?.feedbackMessage ?? null,
       webcamEnabled: this.webcamEnabled,
       webcamStatus: this.webcamStatus,
@@ -1135,7 +1284,7 @@ export class SandboxEngine {
       webcamReason: this.webcamReason,
       webcamIndexTip: this.webcamIndexTip,
       aetherstepState: this.aetherstep.phase,
-      aetherstepCooldownRatio: this.aetherstep.cooldownRatio,
+      aetherstepCooldownRatio: cooldownRatios.aetherstep,
       position: { x: pos.x, y: pos.y, z: pos.z },
     });
   }

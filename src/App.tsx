@@ -105,7 +105,14 @@ export default function App() {
   };
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#090c12]">
+    <div
+      className="relative w-screen h-screen overflow-hidden bg-[#090c12]"
+      onClickCapture={(event) => {
+        const target = event.target;
+        if (!(target instanceof Element) || target.closest('.spell-slot')) return;
+        if (target.closest('button')) engineRef.current?.playUiClick();
+      }}
+    >
       <div
         ref={canvasMountRef}
         onClick={() => {
@@ -138,6 +145,18 @@ export default function App() {
           onOpenHelp={() => setShowHelp(true)}
           onOpenSettings={() => setShowSettings(true)}
           onExitToMenu={handleExitToMenu}
+          onSpellSlotPointerDown={(slot, clientX, clientY) =>
+            engineRef.current?.handleSpellSlotPointerDown(slot, clientX, clientY)
+          }
+          onSpellSlotPointerUp={(slot) =>
+            engineRef.current?.handleSpellSlotPointerUp(slot)
+          }
+          onSpellSlotCancel={(slot) =>
+            engineRef.current?.cancelSpellSlotPointer(slot)
+          }
+          onSpellSlotActivate={(slot) =>
+            engineRef.current?.activateSpellSlot(slot)
+          }
         />
       )}
 

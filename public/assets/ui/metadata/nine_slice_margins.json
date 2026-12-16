@@ -1,0 +1,2200 @@
+{
+  "kit_name": "Classic Dark Fantasy RPG UI Kit",
+  "license": "CC0-1.0 (UI assets) / SIL OFL 1.1 (fonts/)",
+  "palette_hex": {
+    "obsidian_bg": "#121014",
+    "slate_well": "#1c1a21",
+    "stone_dark": "#2e2b29",
+    "stone_mid": "#4a443f",
+    "stone_light": "#6c645c",
+    "iron_dark": "#2c2f36",
+    "iron_mid": "#525762",
+    "iron_bright": "#848a98",
+    "brass_dark": "#5c4622",
+    "brass_mid": "#9e7c40",
+    "brass_bright": "#deba6a",
+    "gold_highlight": "#fae096",
+    "parchment_light": "#dac8a2",
+    "parchment_mid": "#bea980",
+    "parchment_edge": "#765f3e",
+    "ink_dark": "#241a12",
+    "ivory_text": "#ece4d4",
+    "hp_dark": "#761018",
+    "hp_bright": "#da2c34",
+    "mp_dark": "#123076",
+    "mp_bright": "#2e76e8",
+    "sp_dark": "#145c30",
+    "sp_bright": "#30ba5c",
+    "xp_dark": "#80560e",
+    "xp_bright": "#ecb62e",
+    "rarity_common": "#949ca8",
+    "rarity_uncommon": "#34c658",
+    "rarity_rare": "#388af5",
+    "rarity_epic": "#b04ef2",
+    "rarity_legendary": "#f5a623"
+  },
+  "fonts": [
+    "fonts/Cinzel-OFL.txt",
+    "fonts/Cinzel[wght].ttf",
+    "fonts/CrimsonText-Bold.ttf",
+    "fonts/CrimsonText-OFL.txt",
+    "fonts/CrimsonText-Regular.ttf",
+    "fonts/CrimsonText-SemiBold.ttf"
+  ],
+  "nine_slice_assets": {
+    "png/windows_panels/panel_stone_ornate.png": {
+      "id": "windows_panels/panel_stone_ornate",
+      "width": 256,
+      "height": 256,
+      "margins": {
+        "left": 48,
+        "top": 48,
+        "right": 48,
+        "bottom": 48
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 48,
+        "patch_margin_top": 48,
+        "patch_margin_right": 48,
+        "patch_margin_bottom": 48
+      },
+      "unity_sprite_border": [
+        48,
+        48,
+        48,
+        48
+      ],
+      "unreal_umg_margin": {
+        "left": 0.1875,
+        "top": 0.1875,
+        "right": 0.1875,
+        "bottom": 0.1875
+      }
+    },
+    "png/windows_panels/title_screen_frame.png": {
+      "id": "windows_panels/title_screen_frame",
+      "width": 512,
+      "height": 320,
+      "margins": {
+        "left": 72,
+        "top": 64,
+        "right": 72,
+        "bottom": 64
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 72,
+        "patch_margin_top": 64,
+        "patch_margin_right": 72,
+        "patch_margin_bottom": 64
+      },
+      "unity_sprite_border": [
+        72,
+        64,
+        72,
+        64
+      ],
+      "unreal_umg_margin": {
+        "left": 0.140625,
+        "top": 0.2,
+        "right": 0.140625,
+        "bottom": 0.2
+      }
+    },
+    "png/windows_panels/panel_iron_dark.png": {
+      "id": "windows_panels/panel_iron_dark",
+      "width": 256,
+      "height": 256,
+      "margins": {
+        "left": 40,
+        "top": 40,
+        "right": 40,
+        "bottom": 40
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 40,
+        "patch_margin_top": 40,
+        "patch_margin_right": 40,
+        "patch_margin_bottom": 40
+      },
+      "unity_sprite_border": [
+        40,
+        40,
+        40,
+        40
+      ],
+      "unreal_umg_margin": {
+        "left": 0.15625,
+        "top": 0.15625,
+        "right": 0.15625,
+        "bottom": 0.15625
+      }
+    },
+    "png/windows_panels/panel_parchment_framed.png": {
+      "id": "windows_panels/panel_parchment_framed",
+      "width": 256,
+      "height": 256,
+      "margins": {
+        "left": 48,
+        "top": 48,
+        "right": 48,
+        "bottom": 48
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 48,
+        "patch_margin_top": 48,
+        "patch_margin_right": 48,
+        "patch_margin_bottom": 48
+      },
+      "unity_sprite_border": [
+        48,
+        48,
+        48,
+        48
+      ],
+      "unreal_umg_margin": {
+        "left": 0.1875,
+        "top": 0.1875,
+        "right": 0.1875,
+        "bottom": 0.1875
+      }
+    },
+    "png/windows_panels/panel_parchment_clean.png": {
+      "id": "windows_panels/panel_parchment_clean",
+      "width": 256,
+      "height": 256,
+      "margins": {
+        "left": 32,
+        "top": 32,
+        "right": 32,
+        "bottom": 32
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 32,
+        "patch_margin_top": 32,
+        "patch_margin_right": 32,
+        "patch_margin_bottom": 32
+      },
+      "unity_sprite_border": [
+        32,
+        32,
+        32,
+        32
+      ],
+      "unreal_umg_margin": {
+        "left": 0.125,
+        "top": 0.125,
+        "right": 0.125,
+        "bottom": 0.125
+      }
+    },
+    "png/windows_panels/panel_recessed_well.png": {
+      "id": "windows_panels/panel_recessed_well",
+      "width": 192,
+      "height": 192,
+      "margins": {
+        "left": 28,
+        "top": 28,
+        "right": 28,
+        "bottom": 28
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 28,
+        "patch_margin_top": 28,
+        "patch_margin_right": 28,
+        "patch_margin_bottom": 28
+      },
+      "unity_sprite_border": [
+        28,
+        28,
+        28,
+        28
+      ],
+      "unreal_umg_margin": {
+        "left": 0.145833,
+        "top": 0.145833,
+        "right": 0.145833,
+        "bottom": 0.145833
+      }
+    },
+    "png/windows_panels/panel_tooltip.png": {
+      "id": "windows_panels/panel_tooltip",
+      "width": 192,
+      "height": 192,
+      "margins": {
+        "left": 24,
+        "top": 24,
+        "right": 24,
+        "bottom": 24
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 24,
+        "patch_margin_top": 24,
+        "patch_margin_right": 24,
+        "patch_margin_bottom": 24
+      },
+      "unity_sprite_border": [
+        24,
+        24,
+        24,
+        24
+      ],
+      "unreal_umg_margin": {
+        "left": 0.125,
+        "top": 0.125,
+        "right": 0.125,
+        "bottom": 0.125
+      }
+    },
+    "png/windows_panels/header_ribbon_gold.png": {
+      "id": "windows_panels/header_ribbon_gold",
+      "width": 384,
+      "height": 80,
+      "margins": {
+        "left": 84,
+        "top": 16,
+        "right": 84,
+        "bottom": 16
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 84,
+        "patch_margin_top": 16,
+        "patch_margin_right": 84,
+        "patch_margin_bottom": 16
+      },
+      "unity_sprite_border": [
+        84,
+        16,
+        84,
+        16
+      ],
+      "unreal_umg_margin": {
+        "left": 0.21875,
+        "top": 0.2,
+        "right": 0.21875,
+        "bottom": 0.2
+      }
+    },
+    "png/buttons_tabs/btn_primary_normal.png": {
+      "id": "buttons_tabs/btn_primary_normal",
+      "width": 256,
+      "height": 72,
+      "margins": {
+        "left": 24,
+        "top": 18,
+        "right": 24,
+        "bottom": 18
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 24,
+        "patch_margin_top": 18,
+        "patch_margin_right": 24,
+        "patch_margin_bottom": 18
+      },
+      "unity_sprite_border": [
+        24,
+        18,
+        24,
+        18
+      ],
+      "unreal_umg_margin": {
+        "left": 0.09375,
+        "top": 0.25,
+        "right": 0.09375,
+        "bottom": 0.25
+      }
+    },
+    "png/buttons_tabs/btn_primary_hover.png": {
+      "id": "buttons_tabs/btn_primary_hover",
+      "width": 256,
+      "height": 72,
+      "margins": {
+        "left": 24,
+        "top": 18,
+        "right": 24,
+        "bottom": 18
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 24,
+        "patch_margin_top": 18,
+        "patch_margin_right": 24,
+        "patch_margin_bottom": 18
+      },
+      "unity_sprite_border": [
+        24,
+        18,
+        24,
+        18
+      ],
+      "unreal_umg_margin": {
+        "left": 0.09375,
+        "top": 0.25,
+        "right": 0.09375,
+        "bottom": 0.25
+      }
+    },
+    "png/buttons_tabs/btn_primary_pressed.png": {
+      "id": "buttons_tabs/btn_primary_pressed",
+      "width": 256,
+      "height": 72,
+      "margins": {
+        "left": 24,
+        "top": 18,
+        "right": 24,
+        "bottom": 18
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 24,
+        "patch_margin_top": 18,
+        "patch_margin_right": 24,
+        "patch_margin_bottom": 18
+      },
+      "unity_sprite_border": [
+        24,
+        18,
+        24,
+        18
+      ],
+      "unreal_umg_margin": {
+        "left": 0.09375,
+        "top": 0.25,
+        "right": 0.09375,
+        "bottom": 0.25
+      }
+    },
+    "png/buttons_tabs/btn_primary_disabled.png": {
+      "id": "buttons_tabs/btn_primary_disabled",
+      "width": 256,
+      "height": 72,
+      "margins": {
+        "left": 24,
+        "top": 18,
+        "right": 24,
+        "bottom": 18
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 24,
+        "patch_margin_top": 18,
+        "patch_margin_right": 24,
+        "patch_margin_bottom": 18
+      },
+      "unity_sprite_border": [
+        24,
+        18,
+        24,
+        18
+      ],
+      "unreal_umg_margin": {
+        "left": 0.09375,
+        "top": 0.25,
+        "right": 0.09375,
+        "bottom": 0.25
+      }
+    },
+    "png/buttons_tabs/btn_crimson_normal.png": {
+      "id": "buttons_tabs/btn_crimson_normal",
+      "width": 256,
+      "height": 72,
+      "margins": {
+        "left": 24,
+        "top": 18,
+        "right": 24,
+        "bottom": 18
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 24,
+        "patch_margin_top": 18,
+        "patch_margin_right": 24,
+        "patch_margin_bottom": 18
+      },
+      "unity_sprite_border": [
+        24,
+        18,
+        24,
+        18
+      ],
+      "unreal_umg_margin": {
+        "left": 0.09375,
+        "top": 0.25,
+        "right": 0.09375,
+        "bottom": 0.25
+      }
+    },
+    "png/buttons_tabs/btn_crimson_hover.png": {
+      "id": "buttons_tabs/btn_crimson_hover",
+      "width": 256,
+      "height": 72,
+      "margins": {
+        "left": 24,
+        "top": 18,
+        "right": 24,
+        "bottom": 18
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 24,
+        "patch_margin_top": 18,
+        "patch_margin_right": 24,
+        "patch_margin_bottom": 18
+      },
+      "unity_sprite_border": [
+        24,
+        18,
+        24,
+        18
+      ],
+      "unreal_umg_margin": {
+        "left": 0.09375,
+        "top": 0.25,
+        "right": 0.09375,
+        "bottom": 0.25
+      }
+    },
+    "png/buttons_tabs/btn_crimson_pressed.png": {
+      "id": "buttons_tabs/btn_crimson_pressed",
+      "width": 256,
+      "height": 72,
+      "margins": {
+        "left": 24,
+        "top": 18,
+        "right": 24,
+        "bottom": 18
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 24,
+        "patch_margin_top": 18,
+        "patch_margin_right": 24,
+        "patch_margin_bottom": 18
+      },
+      "unity_sprite_border": [
+        24,
+        18,
+        24,
+        18
+      ],
+      "unreal_umg_margin": {
+        "left": 0.09375,
+        "top": 0.25,
+        "right": 0.09375,
+        "bottom": 0.25
+      }
+    },
+    "png/buttons_tabs/btn_crimson_disabled.png": {
+      "id": "buttons_tabs/btn_crimson_disabled",
+      "width": 256,
+      "height": 72,
+      "margins": {
+        "left": 24,
+        "top": 18,
+        "right": 24,
+        "bottom": 18
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 24,
+        "patch_margin_top": 18,
+        "patch_margin_right": 24,
+        "patch_margin_bottom": 18
+      },
+      "unity_sprite_border": [
+        24,
+        18,
+        24,
+        18
+      ],
+      "unreal_umg_margin": {
+        "left": 0.09375,
+        "top": 0.25,
+        "right": 0.09375,
+        "bottom": 0.25
+      }
+    },
+    "png/buttons_tabs/btn_square_normal.png": {
+      "id": "buttons_tabs/btn_square_normal",
+      "width": 80,
+      "height": 80,
+      "margins": {
+        "left": 18,
+        "top": 18,
+        "right": 18,
+        "bottom": 18
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 18,
+        "patch_margin_top": 18,
+        "patch_margin_right": 18,
+        "patch_margin_bottom": 18
+      },
+      "unity_sprite_border": [
+        18,
+        18,
+        18,
+        18
+      ],
+      "unreal_umg_margin": {
+        "left": 0.225,
+        "top": 0.225,
+        "right": 0.225,
+        "bottom": 0.225
+      }
+    },
+    "png/buttons_tabs/btn_square_hover.png": {
+      "id": "buttons_tabs/btn_square_hover",
+      "width": 80,
+      "height": 80,
+      "margins": {
+        "left": 18,
+        "top": 18,
+        "right": 18,
+        "bottom": 18
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 18,
+        "patch_margin_top": 18,
+        "patch_margin_right": 18,
+        "patch_margin_bottom": 18
+      },
+      "unity_sprite_border": [
+        18,
+        18,
+        18,
+        18
+      ],
+      "unreal_umg_margin": {
+        "left": 0.225,
+        "top": 0.225,
+        "right": 0.225,
+        "bottom": 0.225
+      }
+    },
+    "png/buttons_tabs/btn_square_pressed.png": {
+      "id": "buttons_tabs/btn_square_pressed",
+      "width": 80,
+      "height": 80,
+      "margins": {
+        "left": 18,
+        "top": 18,
+        "right": 18,
+        "bottom": 18
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 18,
+        "patch_margin_top": 18,
+        "patch_margin_right": 18,
+        "patch_margin_bottom": 18
+      },
+      "unity_sprite_border": [
+        18,
+        18,
+        18,
+        18
+      ],
+      "unreal_umg_margin": {
+        "left": 0.225,
+        "top": 0.225,
+        "right": 0.225,
+        "bottom": 0.225
+      }
+    },
+    "png/buttons_tabs/btn_square_disabled.png": {
+      "id": "buttons_tabs/btn_square_disabled",
+      "width": 80,
+      "height": 80,
+      "margins": {
+        "left": 18,
+        "top": 18,
+        "right": 18,
+        "bottom": 18
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 18,
+        "patch_margin_top": 18,
+        "patch_margin_right": 18,
+        "patch_margin_bottom": 18
+      },
+      "unity_sprite_border": [
+        18,
+        18,
+        18,
+        18
+      ],
+      "unreal_umg_margin": {
+        "left": 0.225,
+        "top": 0.225,
+        "right": 0.225,
+        "bottom": 0.225
+      }
+    },
+    "png/buttons_tabs/tab_active.png": {
+      "id": "buttons_tabs/tab_active",
+      "width": 160,
+      "height": 56,
+      "margins": {
+        "left": 18,
+        "top": 16,
+        "right": 18,
+        "bottom": 8
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 18,
+        "patch_margin_top": 16,
+        "patch_margin_right": 18,
+        "patch_margin_bottom": 8
+      },
+      "unity_sprite_border": [
+        18,
+        8,
+        18,
+        16
+      ],
+      "unreal_umg_margin": {
+        "left": 0.1125,
+        "top": 0.285714,
+        "right": 0.1125,
+        "bottom": 0.142857
+      }
+    },
+    "png/buttons_tabs/tab_hover.png": {
+      "id": "buttons_tabs/tab_hover",
+      "width": 160,
+      "height": 56,
+      "margins": {
+        "left": 18,
+        "top": 16,
+        "right": 18,
+        "bottom": 8
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 18,
+        "patch_margin_top": 16,
+        "patch_margin_right": 18,
+        "patch_margin_bottom": 8
+      },
+      "unity_sprite_border": [
+        18,
+        8,
+        18,
+        16
+      ],
+      "unreal_umg_margin": {
+        "left": 0.1125,
+        "top": 0.285714,
+        "right": 0.1125,
+        "bottom": 0.142857
+      }
+    },
+    "png/buttons_tabs/tab_inactive.png": {
+      "id": "buttons_tabs/tab_inactive",
+      "width": 160,
+      "height": 56,
+      "margins": {
+        "left": 18,
+        "top": 16,
+        "right": 18,
+        "bottom": 8
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 18,
+        "patch_margin_top": 16,
+        "patch_margin_right": 18,
+        "patch_margin_bottom": 8
+      },
+      "unity_sprite_border": [
+        18,
+        8,
+        18,
+        16
+      ],
+      "unreal_umg_margin": {
+        "left": 0.1125,
+        "top": 0.285714,
+        "right": 0.1125,
+        "bottom": 0.142857
+      }
+    },
+    "png/controls_widgets/slider_track.png": {
+      "id": "controls_widgets/slider_track",
+      "width": 192,
+      "height": 24,
+      "margins": {
+        "left": 12,
+        "top": 6,
+        "right": 12,
+        "bottom": 6
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 12,
+        "patch_margin_top": 6,
+        "patch_margin_right": 12,
+        "patch_margin_bottom": 6
+      },
+      "unity_sprite_border": [
+        12,
+        6,
+        12,
+        6
+      ],
+      "unreal_umg_margin": {
+        "left": 0.0625,
+        "top": 0.25,
+        "right": 0.0625,
+        "bottom": 0.25
+      }
+    },
+    "png/controls_widgets/slider_fill.png": {
+      "id": "controls_widgets/slider_fill",
+      "width": 192,
+      "height": 24,
+      "margins": {
+        "left": 12,
+        "top": 6,
+        "right": 12,
+        "bottom": 6
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 12,
+        "patch_margin_top": 6,
+        "patch_margin_right": 12,
+        "patch_margin_bottom": 6
+      },
+      "unity_sprite_border": [
+        12,
+        6,
+        12,
+        6
+      ],
+      "unreal_umg_margin": {
+        "left": 0.0625,
+        "top": 0.25,
+        "right": 0.0625,
+        "bottom": 0.25
+      }
+    },
+    "png/controls_widgets/scrollbar_track_v.png": {
+      "id": "controls_widgets/scrollbar_track_v",
+      "width": 28,
+      "height": 128,
+      "margins": {
+        "left": 8,
+        "top": 12,
+        "right": 8,
+        "bottom": 12
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 8,
+        "patch_margin_top": 12,
+        "patch_margin_right": 8,
+        "patch_margin_bottom": 12
+      },
+      "unity_sprite_border": [
+        8,
+        12,
+        8,
+        12
+      ],
+      "unreal_umg_margin": {
+        "left": 0.285714,
+        "top": 0.09375,
+        "right": 0.285714,
+        "bottom": 0.09375
+      }
+    },
+    "png/controls_widgets/scrollbar_grabber_v.png": {
+      "id": "controls_widgets/scrollbar_grabber_v",
+      "width": 28,
+      "height": 96,
+      "margins": {
+        "left": 8,
+        "top": 12,
+        "right": 8,
+        "bottom": 12
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 8,
+        "patch_margin_top": 12,
+        "patch_margin_right": 8,
+        "patch_margin_bottom": 12
+      },
+      "unity_sprite_border": [
+        8,
+        12,
+        8,
+        12
+      ],
+      "unreal_umg_margin": {
+        "left": 0.285714,
+        "top": 0.125,
+        "right": 0.285714,
+        "bottom": 0.125
+      }
+    },
+    "png/controls_widgets/scrollbar_grabber_hover_v.png": {
+      "id": "controls_widgets/scrollbar_grabber_hover_v",
+      "width": 28,
+      "height": 96,
+      "margins": {
+        "left": 8,
+        "top": 12,
+        "right": 8,
+        "bottom": 12
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 8,
+        "patch_margin_top": 12,
+        "patch_margin_right": 8,
+        "patch_margin_bottom": 12
+      },
+      "unity_sprite_border": [
+        8,
+        12,
+        8,
+        12
+      ],
+      "unreal_umg_margin": {
+        "left": 0.285714,
+        "top": 0.125,
+        "right": 0.285714,
+        "bottom": 0.125
+      }
+    },
+    "png/hud_bars_globes/bar_frame.png": {
+      "id": "hud_bars_globes/bar_frame",
+      "width": 320,
+      "height": 44,
+      "margins": {
+        "left": 24,
+        "top": 10,
+        "right": 24,
+        "bottom": 10
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 24,
+        "patch_margin_top": 10,
+        "patch_margin_right": 24,
+        "patch_margin_bottom": 10
+      },
+      "unity_sprite_border": [
+        24,
+        10,
+        24,
+        10
+      ],
+      "unreal_umg_margin": {
+        "left": 0.075,
+        "top": 0.227273,
+        "right": 0.075,
+        "bottom": 0.227273
+      }
+    },
+    "png/hud_bars_globes/bar_track.png": {
+      "id": "hud_bars_globes/bar_track",
+      "width": 320,
+      "height": 44,
+      "margins": {
+        "left": 24,
+        "top": 10,
+        "right": 24,
+        "bottom": 10
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 24,
+        "patch_margin_top": 10,
+        "patch_margin_right": 24,
+        "patch_margin_bottom": 10
+      },
+      "unity_sprite_border": [
+        24,
+        10,
+        24,
+        10
+      ],
+      "unreal_umg_margin": {
+        "left": 0.075,
+        "top": 0.227273,
+        "right": 0.075,
+        "bottom": 0.227273
+      }
+    },
+    "png/hud_bars_globes/bar_fill_health.png": {
+      "id": "hud_bars_globes/bar_fill_health",
+      "width": 300,
+      "height": 28,
+      "margins": {
+        "left": 8,
+        "top": 6,
+        "right": 8,
+        "bottom": 6
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 8,
+        "patch_margin_top": 6,
+        "patch_margin_right": 8,
+        "patch_margin_bottom": 6
+      },
+      "unity_sprite_border": [
+        8,
+        6,
+        8,
+        6
+      ],
+      "unreal_umg_margin": {
+        "left": 0.026667,
+        "top": 0.214286,
+        "right": 0.026667,
+        "bottom": 0.214286
+      }
+    },
+    "png/hud_bars_globes/bar_fill_mana.png": {
+      "id": "hud_bars_globes/bar_fill_mana",
+      "width": 300,
+      "height": 28,
+      "margins": {
+        "left": 8,
+        "top": 6,
+        "right": 8,
+        "bottom": 6
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 8,
+        "patch_margin_top": 6,
+        "patch_margin_right": 8,
+        "patch_margin_bottom": 6
+      },
+      "unity_sprite_border": [
+        8,
+        6,
+        8,
+        6
+      ],
+      "unreal_umg_margin": {
+        "left": 0.026667,
+        "top": 0.214286,
+        "right": 0.026667,
+        "bottom": 0.214286
+      }
+    },
+    "png/hud_bars_globes/bar_fill_stamina.png": {
+      "id": "hud_bars_globes/bar_fill_stamina",
+      "width": 300,
+      "height": 28,
+      "margins": {
+        "left": 8,
+        "top": 6,
+        "right": 8,
+        "bottom": 6
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 8,
+        "patch_margin_top": 6,
+        "patch_margin_right": 8,
+        "patch_margin_bottom": 6
+      },
+      "unity_sprite_border": [
+        8,
+        6,
+        8,
+        6
+      ],
+      "unreal_umg_margin": {
+        "left": 0.026667,
+        "top": 0.214286,
+        "right": 0.026667,
+        "bottom": 0.214286
+      }
+    },
+    "png/hud_bars_globes/bar_fill_xp.png": {
+      "id": "hud_bars_globes/bar_fill_xp",
+      "width": 300,
+      "height": 28,
+      "margins": {
+        "left": 8,
+        "top": 6,
+        "right": 8,
+        "bottom": 6
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 8,
+        "patch_margin_top": 6,
+        "patch_margin_right": 8,
+        "patch_margin_bottom": 6
+      },
+      "unity_sprite_border": [
+        8,
+        6,
+        8,
+        6
+      ],
+      "unreal_umg_margin": {
+        "left": 0.026667,
+        "top": 0.214286,
+        "right": 0.026667,
+        "bottom": 0.214286
+      }
+    },
+    "png/hud_bars_globes/boss_bar_frame.png": {
+      "id": "hud_bars_globes/boss_bar_frame",
+      "width": 640,
+      "height": 80,
+      "margins": {
+        "left": 96,
+        "top": 22,
+        "right": 96,
+        "bottom": 22
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 96,
+        "patch_margin_top": 22,
+        "patch_margin_right": 96,
+        "patch_margin_bottom": 22
+      },
+      "unity_sprite_border": [
+        96,
+        22,
+        96,
+        22
+      ],
+      "unreal_umg_margin": {
+        "left": 0.15,
+        "top": 0.275,
+        "right": 0.15,
+        "bottom": 0.275
+      }
+    },
+    "png/slots_inventory/slot_normal.png": {
+      "id": "slots_inventory/slot_normal",
+      "width": 128,
+      "height": 128,
+      "margins": {
+        "left": 18,
+        "top": 18,
+        "right": 18,
+        "bottom": 18
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 18,
+        "patch_margin_top": 18,
+        "patch_margin_right": 18,
+        "patch_margin_bottom": 18
+      },
+      "unity_sprite_border": [
+        18,
+        18,
+        18,
+        18
+      ],
+      "unreal_umg_margin": {
+        "left": 0.140625,
+        "top": 0.140625,
+        "right": 0.140625,
+        "bottom": 0.140625
+      }
+    },
+    "png/slots_inventory/slot_hover.png": {
+      "id": "slots_inventory/slot_hover",
+      "width": 128,
+      "height": 128,
+      "margins": {
+        "left": 18,
+        "top": 18,
+        "right": 18,
+        "bottom": 18
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 18,
+        "patch_margin_top": 18,
+        "patch_margin_right": 18,
+        "patch_margin_bottom": 18
+      },
+      "unity_sprite_border": [
+        18,
+        18,
+        18,
+        18
+      ],
+      "unreal_umg_margin": {
+        "left": 0.140625,
+        "top": 0.140625,
+        "right": 0.140625,
+        "bottom": 0.140625
+      }
+    },
+    "png/slots_inventory/slot_selected.png": {
+      "id": "slots_inventory/slot_selected",
+      "width": 128,
+      "height": 128,
+      "margins": {
+        "left": 18,
+        "top": 18,
+        "right": 18,
+        "bottom": 18
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 18,
+        "patch_margin_top": 18,
+        "patch_margin_right": 18,
+        "patch_margin_bottom": 18
+      },
+      "unity_sprite_border": [
+        18,
+        18,
+        18,
+        18
+      ],
+      "unreal_umg_margin": {
+        "left": 0.140625,
+        "top": 0.140625,
+        "right": 0.140625,
+        "bottom": 0.140625
+      }
+    },
+    "png/slots_inventory/slot_locked.png": {
+      "id": "slots_inventory/slot_locked",
+      "width": 128,
+      "height": 128,
+      "margins": {
+        "left": 18,
+        "top": 18,
+        "right": 18,
+        "bottom": 18
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 18,
+        "patch_margin_top": 18,
+        "patch_margin_right": 18,
+        "patch_margin_bottom": 18
+      },
+      "unity_sprite_border": [
+        18,
+        18,
+        18,
+        18
+      ],
+      "unreal_umg_margin": {
+        "left": 0.140625,
+        "top": 0.140625,
+        "right": 0.140625,
+        "bottom": 0.140625
+      }
+    },
+    "png/windows_panels/dialog_frame.png": {
+      "id": "windows_panels/dialog_frame",
+      "width": 384,
+      "height": 192,
+      "margins": {
+        "left": 40,
+        "top": 40,
+        "right": 40,
+        "bottom": 40
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 40,
+        "patch_margin_top": 40,
+        "patch_margin_right": 40,
+        "patch_margin_bottom": 40
+      },
+      "unity_sprite_border": [
+        40,
+        40,
+        40,
+        40
+      ],
+      "unreal_umg_margin": {
+        "left": 0.104167,
+        "top": 0.208333,
+        "right": 0.104167,
+        "bottom": 0.208333
+      }
+    },
+    "png/controls_widgets/loading_bar_track.png": {
+      "id": "controls_widgets/loading_bar_track",
+      "width": 480,
+      "height": 36,
+      "margins": {
+        "left": 14,
+        "top": 12,
+        "right": 14,
+        "bottom": 12
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 14,
+        "patch_margin_top": 12,
+        "patch_margin_right": 14,
+        "patch_margin_bottom": 12
+      },
+      "unity_sprite_border": [
+        14,
+        12,
+        14,
+        12
+      ],
+      "unreal_umg_margin": {
+        "left": 0.029167,
+        "top": 0.333333,
+        "right": 0.029167,
+        "bottom": 0.333333
+      }
+    },
+    "png/controls_widgets/loading_bar_fill.png": {
+      "id": "controls_widgets/loading_bar_fill",
+      "width": 480,
+      "height": 36,
+      "margins": {
+        "left": 10,
+        "top": 8,
+        "right": 10,
+        "bottom": 8
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 10,
+        "patch_margin_top": 8,
+        "patch_margin_right": 10,
+        "patch_margin_bottom": 8
+      },
+      "unity_sprite_border": [
+        10,
+        8,
+        10,
+        8
+      ],
+      "unreal_umg_margin": {
+        "left": 0.020833,
+        "top": 0.222222,
+        "right": 0.020833,
+        "bottom": 0.222222
+      }
+    },
+    "png/controls_widgets/input_normal.png": {
+      "id": "controls_widgets/input_normal",
+      "width": 256,
+      "height": 48,
+      "margins": {
+        "left": 14,
+        "top": 14,
+        "right": 14,
+        "bottom": 14
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 14,
+        "patch_margin_top": 14,
+        "patch_margin_right": 14,
+        "patch_margin_bottom": 14
+      },
+      "unity_sprite_border": [
+        14,
+        14,
+        14,
+        14
+      ],
+      "unreal_umg_margin": {
+        "left": 0.054688,
+        "top": 0.291667,
+        "right": 0.054688,
+        "bottom": 0.291667
+      }
+    },
+    "png/controls_widgets/input_focus.png": {
+      "id": "controls_widgets/input_focus",
+      "width": 256,
+      "height": 48,
+      "margins": {
+        "left": 14,
+        "top": 14,
+        "right": 14,
+        "bottom": 14
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 14,
+        "patch_margin_top": 14,
+        "patch_margin_right": 14,
+        "patch_margin_bottom": 14
+      },
+      "unity_sprite_border": [
+        14,
+        14,
+        14,
+        14
+      ],
+      "unreal_umg_margin": {
+        "left": 0.054688,
+        "top": 0.291667,
+        "right": 0.054688,
+        "bottom": 0.291667
+      }
+    },
+    "png/controls_widgets/input_disabled.png": {
+      "id": "controls_widgets/input_disabled",
+      "width": 256,
+      "height": 48,
+      "margins": {
+        "left": 14,
+        "top": 14,
+        "right": 14,
+        "bottom": 14
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 14,
+        "patch_margin_top": 14,
+        "patch_margin_right": 14,
+        "patch_margin_bottom": 14
+      },
+      "unity_sprite_border": [
+        14,
+        14,
+        14,
+        14
+      ],
+      "unreal_umg_margin": {
+        "left": 0.054688,
+        "top": 0.291667,
+        "right": 0.054688,
+        "bottom": 0.291667
+      }
+    },
+    "png/controls_widgets/dropdown_normal.png": {
+      "id": "controls_widgets/dropdown_normal",
+      "width": 256,
+      "height": 48,
+      "margins": {
+        "left": 14,
+        "top": 14,
+        "right": 46,
+        "bottom": 14
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 14,
+        "patch_margin_top": 14,
+        "patch_margin_right": 46,
+        "patch_margin_bottom": 14
+      },
+      "unity_sprite_border": [
+        14,
+        14,
+        46,
+        14
+      ],
+      "unreal_umg_margin": {
+        "left": 0.054688,
+        "top": 0.291667,
+        "right": 0.179688,
+        "bottom": 0.291667
+      }
+    },
+    "png/controls_widgets/dropdown_hover.png": {
+      "id": "controls_widgets/dropdown_hover",
+      "width": 256,
+      "height": 48,
+      "margins": {
+        "left": 14,
+        "top": 14,
+        "right": 46,
+        "bottom": 14
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 14,
+        "patch_margin_top": 14,
+        "patch_margin_right": 46,
+        "patch_margin_bottom": 14
+      },
+      "unity_sprite_border": [
+        14,
+        14,
+        46,
+        14
+      ],
+      "unreal_umg_margin": {
+        "left": 0.054688,
+        "top": 0.291667,
+        "right": 0.179688,
+        "bottom": 0.291667
+      }
+    },
+    "png/controls_widgets/dropdown_pressed.png": {
+      "id": "controls_widgets/dropdown_pressed",
+      "width": 256,
+      "height": 48,
+      "margins": {
+        "left": 14,
+        "top": 14,
+        "right": 46,
+        "bottom": 14
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 14,
+        "patch_margin_top": 14,
+        "patch_margin_right": 46,
+        "patch_margin_bottom": 14
+      },
+      "unity_sprite_border": [
+        14,
+        14,
+        46,
+        14
+      ],
+      "unreal_umg_margin": {
+        "left": 0.054688,
+        "top": 0.291667,
+        "right": 0.179688,
+        "bottom": 0.291667
+      }
+    },
+    "png/controls_widgets/dropdown_disabled.png": {
+      "id": "controls_widgets/dropdown_disabled",
+      "width": 256,
+      "height": 48,
+      "margins": {
+        "left": 14,
+        "top": 14,
+        "right": 46,
+        "bottom": 14
+      },
+      "godot_ninepatch": {
+        "patch_margin_left": 14,
+        "patch_margin_top": 14,
+        "patch_margin_right": 46,
+        "patch_margin_bottom": 14
+      },
+      "unity_sprite_border": [
+        14,
+        14,
+        46,
+        14
+      ],
+      "unreal_umg_margin": {
+        "left": 0.054688,
+        "top": 0.291667,
+        "right": 0.179688,
+        "bottom": 0.291667
+      }
+    }
+  },
+  "cursors": {
+    "png/cursors/cursor_gauntlet.png": {
+      "id": "cursors/cursor_gauntlet",
+      "width": 64,
+      "height": 64,
+      "hotspot": {
+        "x": 8,
+        "y": 6
+      }
+    },
+    "png/cursors/cursor_sword.png": {
+      "id": "cursors/cursor_sword",
+      "width": 64,
+      "height": 64,
+      "hotspot": {
+        "x": 8,
+        "y": 8
+      }
+    },
+    "png/cursors/cursor_interact.png": {
+      "id": "cursors/cursor_interact",
+      "width": 64,
+      "height": 64,
+      "hotspot": {
+        "x": 22,
+        "y": 10
+      }
+    },
+    "png/cursors/cursor_spell.png": {
+      "id": "cursors/cursor_spell",
+      "width": 64,
+      "height": 64,
+      "hotspot": {
+        "x": 32,
+        "y": 32
+      }
+    },
+    "png/cursors/cursor_locked.png": {
+      "id": "cursors/cursor_locked",
+      "width": 64,
+      "height": 64,
+      "hotspot": {
+        "x": 32,
+        "y": 32
+      }
+    }
+  },
+  "all_assets": [
+    {
+      "file": "png/buttons_tabs/btn_crimson_disabled.png",
+      "width": 256,
+      "height": 72,
+      "has_svg": true
+    },
+    {
+      "file": "png/buttons_tabs/btn_crimson_hover.png",
+      "width": 256,
+      "height": 72,
+      "has_svg": true
+    },
+    {
+      "file": "png/buttons_tabs/btn_crimson_normal.png",
+      "width": 256,
+      "height": 72,
+      "has_svg": true
+    },
+    {
+      "file": "png/buttons_tabs/btn_crimson_pressed.png",
+      "width": 256,
+      "height": 72,
+      "has_svg": true
+    },
+    {
+      "file": "png/buttons_tabs/btn_primary_disabled.png",
+      "width": 256,
+      "height": 72,
+      "has_svg": true
+    },
+    {
+      "file": "png/buttons_tabs/btn_primary_hover.png",
+      "width": 256,
+      "height": 72,
+      "has_svg": true
+    },
+    {
+      "file": "png/buttons_tabs/btn_primary_normal.png",
+      "width": 256,
+      "height": 72,
+      "has_svg": true
+    },
+    {
+      "file": "png/buttons_tabs/btn_primary_pressed.png",
+      "width": 256,
+      "height": 72,
+      "has_svg": true
+    },
+    {
+      "file": "png/buttons_tabs/btn_square_disabled.png",
+      "width": 80,
+      "height": 80,
+      "has_svg": true
+    },
+    {
+      "file": "png/buttons_tabs/btn_square_hover.png",
+      "width": 80,
+      "height": 80,
+      "has_svg": true
+    },
+    {
+      "file": "png/buttons_tabs/btn_square_normal.png",
+      "width": 80,
+      "height": 80,
+      "has_svg": true
+    },
+    {
+      "file": "png/buttons_tabs/btn_square_pressed.png",
+      "width": 80,
+      "height": 80,
+      "has_svg": true
+    },
+    {
+      "file": "png/buttons_tabs/tab_active.png",
+      "width": 160,
+      "height": 56,
+      "has_svg": false
+    },
+    {
+      "file": "png/buttons_tabs/tab_hover.png",
+      "width": 160,
+      "height": 56,
+      "has_svg": false
+    },
+    {
+      "file": "png/buttons_tabs/tab_inactive.png",
+      "width": 160,
+      "height": 56,
+      "has_svg": false
+    },
+    {
+      "file": "png/controls_widgets/checkbox_checked.png",
+      "width": 48,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/checkbox_disabled.png",
+      "width": 48,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/checkbox_hover.png",
+      "width": 48,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/checkbox_unchecked.png",
+      "width": 48,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/dropdown_disabled.png",
+      "width": 256,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/dropdown_hover.png",
+      "width": 256,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/dropdown_normal.png",
+      "width": 256,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/dropdown_pressed.png",
+      "width": 256,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/glyph_arrow_left.png",
+      "width": 48,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/glyph_arrow_right.png",
+      "width": 48,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/glyph_checkmark.png",
+      "width": 48,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/glyph_close.png",
+      "width": 48,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/glyph_info.png",
+      "width": 48,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/glyph_minus.png",
+      "width": 48,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/glyph_plus.png",
+      "width": 48,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/glyph_settings.png",
+      "width": 48,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/input_disabled.png",
+      "width": 256,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/input_focus.png",
+      "width": 256,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/input_normal.png",
+      "width": 256,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/loading_bar_fill.png",
+      "width": 480,
+      "height": 36,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/loading_bar_track.png",
+      "width": 480,
+      "height": 36,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/radio_checked.png",
+      "width": 48,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/radio_hover.png",
+      "width": 48,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/radio_unchecked.png",
+      "width": 48,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/scrollbar_grabber_hover_v.png",
+      "width": 28,
+      "height": 96,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/scrollbar_grabber_v.png",
+      "width": 28,
+      "height": 96,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/scrollbar_track_v.png",
+      "width": 28,
+      "height": 128,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/slider_fill.png",
+      "width": 192,
+      "height": 24,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/slider_grabber_hover.png",
+      "width": 40,
+      "height": 40,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/slider_grabber_normal.png",
+      "width": 40,
+      "height": 40,
+      "has_svg": true
+    },
+    {
+      "file": "png/controls_widgets/slider_track.png",
+      "width": 192,
+      "height": 24,
+      "has_svg": true
+    },
+    {
+      "file": "png/cursors/cursor_gauntlet.png",
+      "width": 64,
+      "height": 64,
+      "has_svg": true
+    },
+    {
+      "file": "png/cursors/cursor_interact.png",
+      "width": 64,
+      "height": 64,
+      "has_svg": true
+    },
+    {
+      "file": "png/cursors/cursor_locked.png",
+      "width": 64,
+      "height": 64,
+      "has_svg": true
+    },
+    {
+      "file": "png/cursors/cursor_spell.png",
+      "width": 64,
+      "height": 64,
+      "has_svg": true
+    },
+    {
+      "file": "png/cursors/cursor_sword.png",
+      "width": 64,
+      "height": 64,
+      "has_svg": true
+    },
+    {
+      "file": "png/hud_bars_globes/bar_fill_health.png",
+      "width": 300,
+      "height": 28,
+      "has_svg": true
+    },
+    {
+      "file": "png/hud_bars_globes/bar_fill_mana.png",
+      "width": 300,
+      "height": 28,
+      "has_svg": true
+    },
+    {
+      "file": "png/hud_bars_globes/bar_fill_stamina.png",
+      "width": 300,
+      "height": 28,
+      "has_svg": true
+    },
+    {
+      "file": "png/hud_bars_globes/bar_fill_xp.png",
+      "width": 300,
+      "height": 28,
+      "has_svg": true
+    },
+    {
+      "file": "png/hud_bars_globes/bar_frame.png",
+      "width": 320,
+      "height": 44,
+      "has_svg": false
+    },
+    {
+      "file": "png/hud_bars_globes/bar_track.png",
+      "width": 320,
+      "height": 44,
+      "has_svg": false
+    },
+    {
+      "file": "png/hud_bars_globes/boss_bar_frame.png",
+      "width": 640,
+      "height": 80,
+      "has_svg": false
+    },
+    {
+      "file": "png/hud_bars_globes/cooldown_overlay_radial.png",
+      "width": 128,
+      "height": 128,
+      "has_svg": true
+    },
+    {
+      "file": "png/hud_bars_globes/globe_bezel_ornate.png",
+      "width": 256,
+      "height": 256,
+      "has_svg": false
+    },
+    {
+      "file": "png/hud_bars_globes/globe_glass_overlay.png",
+      "width": 256,
+      "height": 256,
+      "has_svg": false
+    },
+    {
+      "file": "png/hud_bars_globes/globe_liquid_cobalt.png",
+      "width": 256,
+      "height": 256,
+      "has_svg": true
+    },
+    {
+      "file": "png/hud_bars_globes/globe_liquid_crimson.png",
+      "width": 256,
+      "height": 256,
+      "has_svg": true
+    },
+    {
+      "file": "png/hud_bars_globes/globe_liquid_emerald.png",
+      "width": 256,
+      "height": 256,
+      "has_svg": true
+    },
+    {
+      "file": "png/hud_bars_globes/globe_liquid_gold.png",
+      "width": 256,
+      "height": 256,
+      "has_svg": true
+    },
+    {
+      "file": "png/hud_bars_globes/globe_preview_hp.png",
+      "width": 256,
+      "height": 256,
+      "has_svg": false
+    },
+    {
+      "file": "png/hud_bars_globes/globe_preview_mp.png",
+      "width": 256,
+      "height": 256,
+      "has_svg": false
+    },
+    {
+      "file": "png/hud_bars_globes/globe_socket_back.png",
+      "width": 256,
+      "height": 256,
+      "has_svg": false
+    },
+    {
+      "file": "png/hud_bars_globes/hotbar_endcap_left.png",
+      "width": 72,
+      "height": 128,
+      "has_svg": false
+    },
+    {
+      "file": "png/hud_bars_globes/hotbar_endcap_right.png",
+      "width": 72,
+      "height": 128,
+      "has_svg": false
+    },
+    {
+      "file": "png/hud_bars_globes/minimap_circle_frame.png",
+      "width": 256,
+      "height": 256,
+      "has_svg": false
+    },
+    {
+      "file": "png/hud_bars_globes/minimap_marker_boss.png",
+      "width": 48,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/hud_bars_globes/minimap_marker_chest.png",
+      "width": 48,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/hud_bars_globes/minimap_marker_portal.png",
+      "width": 48,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/hud_bars_globes/minimap_marker_quest.png",
+      "width": 48,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/hud_bars_globes/minimap_player_arrow.png",
+      "width": 48,
+      "height": 48,
+      "has_svg": true
+    },
+    {
+      "file": "png/hud_bars_globes/minimap_square_frame.png",
+      "width": 256,
+      "height": 256,
+      "has_svg": false
+    },
+    {
+      "file": "png/slots_inventory/equip_amulet.png",
+      "width": 128,
+      "height": 128,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/equip_belt.png",
+      "width": 128,
+      "height": 128,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/equip_boots.png",
+      "width": 128,
+      "height": 128,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/equip_chest.png",
+      "width": 128,
+      "height": 128,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/equip_gloves.png",
+      "width": 128,
+      "height": 128,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/equip_helm.png",
+      "width": 128,
+      "height": 128,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/equip_ring.png",
+      "width": 128,
+      "height": 128,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/equip_shield.png",
+      "width": 128,
+      "height": 128,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/equip_weapon.png",
+      "width": 128,
+      "height": 128,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/rarity_common.png",
+      "width": 128,
+      "height": 128,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/rarity_epic.png",
+      "width": 128,
+      "height": 128,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/rarity_legendary.png",
+      "width": 128,
+      "height": 128,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/rarity_rare.png",
+      "width": 128,
+      "height": 128,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/rarity_uncommon.png",
+      "width": 128,
+      "height": 128,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/skill_link_active.png",
+      "width": 64,
+      "height": 12,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/skill_link_inactive.png",
+      "width": 64,
+      "height": 12,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/skill_node_active.png",
+      "width": 72,
+      "height": 72,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/skill_node_available.png",
+      "width": 72,
+      "height": 72,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/skill_node_locked.png",
+      "width": 72,
+      "height": 72,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/skill_node_normal.png",
+      "width": 72,
+      "height": 72,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/slot_hover.png",
+      "width": 128,
+      "height": 128,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/slot_locked.png",
+      "width": 128,
+      "height": 128,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/slot_normal.png",
+      "width": 128,
+      "height": 128,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/slot_selected.png",
+      "width": 128,
+      "height": 128,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/status_frame_buff.png",
+      "width": 64,
+      "height": 64,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/status_frame_debuff.png",
+      "width": 64,
+      "height": 64,
+      "has_svg": true
+    },
+    {
+      "file": "png/slots_inventory/status_frame_neutral.png",
+      "width": 64,
+      "height": 64,
+      "has_svg": true
+    },
+    {
+      "file": "png/windows_panels/dialog_frame.png",
+      "width": 384,
+      "height": 192,
+      "has_svg": true
+    },
+    {
+      "file": "png/windows_panels/divider_ornate_gold.png",
+      "width": 512,
+      "height": 32,
+      "has_svg": true
+    },
+    {
+      "file": "png/windows_panels/header_ribbon_gold.png",
+      "width": 384,
+      "height": 80,
+      "has_svg": false
+    },
+    {
+      "file": "png/windows_panels/panel_iron_dark.png",
+      "width": 256,
+      "height": 256,
+      "has_svg": true
+    },
+    {
+      "file": "png/windows_panels/panel_parchment_clean.png",
+      "width": 256,
+      "height": 256,
+      "has_svg": true
+    },
+    {
+      "file": "png/windows_panels/panel_parchment_framed.png",
+      "width": 256,
+      "height": 256,
+      "has_svg": true
+    },
+    {
+      "file": "png/windows_panels/panel_recessed_well.png",
+      "width": 192,
+      "height": 192,
+      "has_svg": true
+    },
+    {
+      "file": "png/windows_panels/panel_stone_ornate.png",
+      "width": 256,
+      "height": 256,
+      "has_svg": true
+    },
+    {
+      "file": "png/windows_panels/panel_tooltip.png",
+      "width": 192,
+      "height": 192,
+      "has_svg": true
+    },
+    {
+      "file": "png/windows_panels/title_screen_frame.png",
+      "width": 512,
+      "height": 320,
+      "has_svg": true
+    }
+  ]
+}

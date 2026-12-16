@@ -1319,7 +1319,18 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
     new THREE.Vector3(0, 1, 0),
     new THREE.Vector3(-0.3, -0.93, 0.2).normalize()
   );
+  const fpWandAimQuaternion = fpWandGroup.quaternion.clone();
   fpHandGroup.add(fpWandGroup);
+  fpHandGroup.updateWorldMatrix(true, false);
+  const fpHandWorldQuaternion = new THREE.Quaternion();
+  fpHandGroup.getWorldQuaternion(fpHandWorldQuaternion);
+  const fpWandRestDirection = new THREE.Vector3(0.18, -0.5, -0.84)
+    .applyQuaternion(fpHandWorldQuaternion.invert())
+    .normalize();
+  const fpWandRestQuaternion = new THREE.Quaternion().setFromUnitVectors(
+    new THREE.Vector3(0, 1, 0),
+    fpWandRestDirection
+  );
 
   const fpWandCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0, -0.085, 0),
@@ -1419,6 +1430,7 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
   let dashLocalRight = 0;
   let castRecoil = 0;
   let castRecoilKind: 'fireball' | 'lightning' | 'rune' = 'fireball';
+  let fpWandPose = 0;
 
   const getStaffTipWorldPosition = (out: THREE.Vector3) => {
     if (isFirstPerson && fpViewmodelRoot.visible) {
@@ -1434,7 +1446,7 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
     root.visible = !enabled;
     fpViewmodelRoot.visible = enabled;
     staffLight.intensity = enabled ? 0 : 1.65;
-    fpWandLight.intensity = enabled ? 1.25 : 0;
+    fpWandLight.intensity = enabled ? 0.28 : 0;
   };
 
   const setMovementState = (speedRatio: number, isAirborne: boolean) => {
@@ -1495,10 +1507,10 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
     orbitalRing.rotation.z -= delta * 1.5 * chargeBoost;
     orbitalRing.rotation.y += delta * 0.9 * chargeBoost;
 
-    fpWandCrystal.rotation.y += delta * 2.4 * chargeBoost;
+    fpWandCrystal.rotation.y += delta * (isSpellCharging ? 1.25 * chargeBoost : 0.38);
     fpWandCrystal.scale.set(0.84 * crystalScale, 1.36 * crystalScale, 0.84 * crystalScale);
-    fpOrbitalRing.rotation.z -= delta * 1.7 * chargeBoost;
-    fpOrbitalRing.rotation.y += delta * 1.05 * chargeBoost;
+    fpOrbitalRing.rotation.z -= delta * (isSpellCharging ? 0.95 * chargeBoost : 0.28);
+    fpOrbitalRing.rotation.y += delta * (isSpellCharging ? 0.62 * chargeBoost : 0.2);
 
     if (landingSquash > 0) {
       landingSquash = Math.max(0, landingSquash - delta * 4.2);
@@ -1519,6 +1531,18 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
       const swayAmp = airborne ? 0.003 : Math.min(1.3, moveSpeedRatio) * 0.011;
       const walkSwayX = Math.cos(fpBobPhase * 0.5) * swayAmp;
       const walkSwayY = Math.abs(Math.sin(fpBobPhase)) * -swayAmp * 0.85;
+      const chargeRatio = lightningCharging ? lightningChargeRatio : spellChargeRatio;
+      const targetWandPose = isSpellCharging
+        ? 0.58 + chargeRatio * 0.3
+        : castRecoil > 0.001
+          ? castRecoil
+          : 0;
+      fpWandPose = THREE.MathUtils.damp(fpWandPose, targetWandPose, 11, delta);
+      fpWandGroup.quaternion.slerpQuaternions(
+        fpWandRestQuaternion,
+        fpWandAimQuaternion,
+        fpWandPose
+      );
 
       // Stage A — Resting baseline
       let fpTargetX = fpBaseArmPos.x + idleFloatX + walkSwayX;
@@ -1570,7 +1594,7 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
         fpTargetRotX -= 0.14;
         fpWandLight.intensity = 1.5;
       } else {
-        fpWandLight.intensity = 1.15;
+        fpWandLight.intensity = castRecoil > 0.001 ? 0.95 : 0.28;
       }
 
       // Stage C — Release & Recoil kick + smooth recovery back to Stage A

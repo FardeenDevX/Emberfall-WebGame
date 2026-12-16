@@ -17,6 +17,10 @@ export function loadSettings(): EmberfallSettings {
         p.renderQuality === 'low' || p.renderQuality === 'medium' || p.renderQuality === 'high'
           ? p.renderQuality
           : DEFAULT_SETTINGS.renderQuality,
+      masterVolume:
+        typeof p.masterVolume === 'number'
+          ? Math.max(0, Math.min(1, p.masterVolume))
+          : DEFAULT_SETTINGS.masterVolume,
       musicVolume:
         typeof p.musicVolume === 'number'
           ? Math.max(0, Math.min(1, p.musicVolume))

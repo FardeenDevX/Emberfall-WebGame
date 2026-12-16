@@ -118,6 +118,7 @@ export interface EmberfallSettings {
   cameraSensitivity: number; // 0.4 .. 2.0
   invertY: boolean;
   renderQuality: RenderQuality;
+  masterVolume: number; // 0 .. 1
   musicVolume: number; // 0 .. 1
   ambienceVolume: number; // 0 .. 1
   sfxVolume: number; // 0 .. 1
@@ -130,6 +131,7 @@ export const DEFAULT_SETTINGS: EmberfallSettings = {
   cameraSensitivity: 1.0,
   invertY: false,
   renderQuality: 'high',
+  masterVolume: 1.0,
   musicVolume: 0.65,
   ambienceVolume: 0.7,
   sfxVolume: 0.8,

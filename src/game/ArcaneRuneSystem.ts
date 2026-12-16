@@ -97,7 +97,7 @@ export class ArcaneRuneSystem {
   public onBurstImpact?: (outcome: RuneBlastOutcome) => void;
 
   private drawing = false;
-  private drawSource: 'keyboard' | 'webcam' | null = null;
+  private drawSource: 'keyboard' | 'webcam' | 'pointer' | null = null;
   private rawPoints: RunePoint2D[] = [];
   private tipNorm = new THREE.Vector2(0.5, 0.5);
   private lastCommitMs = -9999;
@@ -226,7 +226,7 @@ export class ArcaneRuneSystem {
     return this.drawing;
   }
 
-  public get activeDrawSource(): 'keyboard' | 'webcam' | null {
+  public get activeDrawSource(): 'keyboard' | 'webcam' | 'pointer' | null {
     return this.drawSource;
   }
 
@@ -250,7 +250,7 @@ export class ArcaneRuneSystem {
   }
 
   public startDrawing(
-    source: 'keyboard' | 'webcam',
+    source: 'keyboard' | 'webcam' | 'pointer',
     initialNormX: number,
     initialNormY: number,
     currentMana: number
