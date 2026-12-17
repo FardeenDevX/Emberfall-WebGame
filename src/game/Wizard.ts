@@ -4,6 +4,7 @@ export interface PlayableWizardRig {
   root: THREE.Group;
   upperBodyPivot: THREE.Group;
   fpViewmodelRoot?: THREE.Group;
+  replaceThirdPersonVisual?: (visual: THREE.Object3D) => void;
   getStaffTipWorldPosition: (out: THREE.Vector3) => THREE.Vector3;
   setFirstPersonMode?: (enabled: boolean) => void;
   setMovementState: (speedRatio: number, isAirborne: boolean) => void;
@@ -19,6 +20,10 @@ export interface PlayableWizardRig {
   triggerCastRecoil?: (kind: 'fireball' | 'lightning' | 'rune') => void;
   update: (elapsed: number, delta: number) => void;
   dispose: () => void;
+}
+
+export interface PlayableWizardOptions {
+  externalAnimation?: boolean;
 }
 
 function createContactShadowTexture(): THREE.CanvasTexture {
@@ -400,7 +405,10 @@ function createArticulatedHand(
   return hand;
 }
 
-export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
+export function createPlayableWizard(
+  isSoftwareGl: boolean,
+  options: PlayableWizardOptions = {}
+): PlayableWizardRig {
   const disposables: Array<{ dispose: () => void }> = [];
   const track = <T extends { dispose: () => void }>(item: T): T => {
     disposables.push(item);
@@ -408,6 +416,8 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
   };
 
   const root = new THREE.Group();
+  const thirdPersonVisualRoot = new THREE.Group();
+  root.add(thirdPersonVisualRoot);
 
   // Ground contact shadow
   const shadowTex = track(createContactShadowTexture());
@@ -559,7 +569,7 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
 
   // Locomotion root (slight stride bob & landing compression; y=0 at idle so boots rest flush)
   const bodyPivot = new THREE.Group();
-  root.add(bodyPivot);
+  thirdPersonVisualRoot.add(bodyPivot);
 
   // Pelvis / inner tunic core so thighs join cleanly into hips
   const pelvisGeo = track(
@@ -1441,6 +1451,11 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
     return staffCrystal.getWorldPosition(out);
   };
 
+  const replaceThirdPersonVisual = (visual: THREE.Object3D) => {
+    thirdPersonVisualRoot.clear();
+    thirdPersonVisualRoot.add(visual);
+  };
+
   const setFirstPersonMode = (enabled: boolean) => {
     isFirstPerson = enabled;
     root.visible = !enabled;
@@ -1496,16 +1511,20 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
     const activeChargeRatio = lightningCharging ? lightningChargeRatio : spellChargeRatio;
     const isSpellCharging = spellCharging || lightningCharging;
     const chargeBoost = isSpellCharging ? 1.0 + activeChargeRatio * 2.5 : 1.0;
-    staffLight.color.setHex(lightningCharging ? 0x67e8f9 : 0xf59e0b);
-    staffLight.intensity = isFirstPerson
-      ? 0
-      : 1.65 + (lightningCharging ? lightningChargeRatio * 3.2 : 0);
+    if (!options.externalAnimation) {
+      staffLight.color.setHex(lightningCharging ? 0x67e8f9 : 0xf59e0b);
+      staffLight.intensity = isFirstPerson
+        ? 0
+        : 1.65 + (lightningCharging ? lightningChargeRatio * 3.2 : 0);
+      staffCrystal.rotation.y += delta * 2.2 * chargeBoost;
+    }
     fpWandLight.color.setHex(lightningCharging ? 0x67e8f9 : 0xf59e0b);
-    staffCrystal.rotation.y += delta * 2.2 * chargeBoost;
     const crystalScale = spellCharging ? 1.0 + spellChargeRatio * 0.25 : 1.0;
-    staffCrystal.scale.set(0.86 * crystalScale, 1.32 * crystalScale, 0.86 * crystalScale);
-    orbitalRing.rotation.z -= delta * 1.5 * chargeBoost;
-    orbitalRing.rotation.y += delta * 0.9 * chargeBoost;
+    if (!options.externalAnimation) {
+      staffCrystal.scale.set(0.86 * crystalScale, 1.32 * crystalScale, 0.86 * crystalScale);
+      orbitalRing.rotation.z -= delta * 1.5 * chargeBoost;
+      orbitalRing.rotation.y += delta * 0.9 * chargeBoost;
+    }
 
     fpWandCrystal.rotation.y += delta * (isSpellCharging ? 1.25 * chargeBoost : 0.38);
     fpWandCrystal.scale.set(0.84 * crystalScale, 1.36 * crystalScale, 0.84 * crystalScale);
@@ -1520,7 +1539,9 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
     }
 
     if (moveSpeedRatio > 0.05 && !airborne) {
-      gaitPhase += delta * (6.2 + moveSpeedRatio * 4.4);
+      if (!options.externalAnimation) {
+        gaitPhase += delta * (6.2 + moveSpeedRatio * 4.4);
+      }
       fpBobPhase += delta * (6.8 + moveSpeedRatio * 4.2);
     }
 
@@ -1647,6 +1668,8 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
       fpWristPivot.rotation.y = THREE.MathUtils.damp(fpWristPivot.rotation.y, fpWristRotY, 16, delta);
       fpWristPivot.rotation.z = THREE.MathUtils.damp(fpWristPivot.rotation.z, fpWristRotZ, 16, delta);
     }
+
+    if (options.externalAnimation) return;
 
     // Idle baseline (feet remain planted at y = 0)
     const breath = Math.sin(elapsed * 2.1);
@@ -1912,6 +1935,7 @@ export function createPlayableWizard(isSoftwareGl: boolean): PlayableWizardRig {
     root,
     upperBodyPivot,
     fpViewmodelRoot,
+    replaceThirdPersonVisual,
     getStaffTipWorldPosition,
     setFirstPersonMode,
     setMovementState,
