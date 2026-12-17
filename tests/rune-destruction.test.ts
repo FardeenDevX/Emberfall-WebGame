@@ -54,8 +54,11 @@ import { DebrisManager } from "../src/game/DebrisManager";
 import { FireballSystem } from "../src/game/FireballSystem";
 import { GAME_CONFIG } from "../src/game/GameConfig";
 import { ImpactAudioManager } from "../src/game/ImpactAudio";
+import { LightningCastResult, LightningSystem } from "../src/game/LightningSystem";
 import { PhysicsWorld } from "../src/game/PhysicsWorld";
+import { SpellInputController } from "../src/game/SpellInput";
 import { RunePoint2D } from "../src/game/RuneGeometry";
+import { SandboxEngine } from "../src/game/SandboxEngine";
 import {
   applyBuildingImpact,
   buildMedievalHouses,
@@ -64,9 +67,13 @@ import {
 } from "../src/game/VillageBuildings";
 import { VillageTextureSet } from "../src/game/VillageTextures";
 import { VillageWorldHandles } from "../src/game/VillageWorld";
-import { PlayableWizardRig } from "../src/game/Wizard";
+import { createPlayableWizard, PlayableWizardRig } from "../src/game/Wizard";
 import { NormalizedLandmark } from "../src/vision/HandTracker";
-import { PlayerGestureRecognizer } from "../src/vision/GestureRecognizer";
+import {
+  mapRuneTrackingCoordinate,
+  OneEuroFilter,
+  PlayerGestureRecognizer,
+} from "../src/vision/GestureRecognizer";
 
 function createDummyTextures(): VillageTextureSet {
   const mk = () => new THREE.Texture() as unknown as THREE.CanvasTexture;
@@ -1524,6 +1531,91 @@ async function runTests() {
     assert.equal(fireballChargingObserved, true, "Pinch enters Fireball charging mode");
     assert.equal(runeStartedDuringPinch, false, "Fireball charging never starts Rune drawing");
 
+    // I-J: Stable thumbs-up/down starts and releases Stormcall without Rune or Fireball conflicts.
+    const makeThumbsUp = (x = 0.5) =>
+      makeHandLandmarks({
+        thumbTip: [x, 0.28],
+        indexTip: [0.46, 0.65],
+        indexExt: false,
+        middleExt: false,
+        ringExt: false,
+        pinkyExt: false,
+      });
+    const makeThumbsDown = (x = 0.5) =>
+      makeHandLandmarks({
+        thumbTip: [x, 0.76],
+        indexTip: [0.46, 0.65],
+        indexExt: false,
+        middleExt: false,
+        ringExt: false,
+        pinkyExt: false,
+      });
+
+    const stormRecognizer = new PlayerGestureRecognizer();
+    let stormStartCount = 0;
+    for (let t = 0; t <= 240; t += 40) {
+      const ev = stormRecognizer.update(
+        makeThumbsUp(),
+        { x: 0.5, y: 0.5 },
+        t,
+        1,
+        false,
+      );
+      if (ev.triggerLightning && ev.gesture === "thumbs_up") stormStartCount++;
+    }
+    assert.equal(stormStartCount, 1, "Stable thumbs-up starts Stormcall charging once");
+
+    let stormReleaseCount = 0;
+    for (let t = 280; t <= 520; t += 40) {
+      const ev = stormRecognizer.update(
+        makeThumbsDown(),
+        { x: 0.5, y: 0.5 },
+        t,
+        1,
+        false,
+      );
+      if (ev.triggerLightning && ev.gesture === "thumbs_down") stormReleaseCount++;
+      assert.equal(ev.startFireballCharge, false, "Thumbs-down never starts Fireball");
+      assert.equal(ev.startRuneDraw, false, "Thumbs-down never starts Rune drawing");
+    }
+    assert.equal(stormReleaseCount, 1, "Stable thumbs-down releases Stormcall once");
+
+    const stormLoss = new PlayerGestureRecognizer();
+    for (let t = 0; t <= 240; t += 40) {
+      stormLoss.update(makeThumbsUp(), { x: 0.5, y: 0.5 }, t, 1, false);
+    }
+    let stormCancelled = false;
+    for (let t = 280; t <= 600; t += 40) {
+      const ev = stormLoss.update(null, null, t, 1, false);
+      if (ev.cancelLightning) stormCancelled = true;
+    }
+    assert.equal(stormCancelled, true, "Tracking loss cancels Stormcall charging safely");
+
+    // Coordinate sensitivity, mirroring, calibration and adaptive filter checks.
+    const mappedNormal = mapRuneTrackingCoordinate(0.75, 0.25, 1, false);
+    const mappedMirrored = mapRuneTrackingCoordinate(0.75, 0.25, 1, true);
+    assert.equal(mappedMirrored.x, 0.25, "Mirrored mode maps without double mirroring");
+    assert.ok(
+      mapRuneTrackingCoordinate(0.75, 0.25, 2, false).x > mappedNormal.x,
+      "Higher hand sensitivity expands cursor travel",
+    );
+    const calibrated = mapRuneTrackingCoordinate(
+      0.75,
+      0.25,
+      1,
+      false,
+      { anchorX: 0.5, anchorY: 0.5, rangeX: 0.5, rangeY: 0.5 },
+    );
+    assert.ok(calibrated.x > 0.5 && calibrated.y < 0.5, "Calibration maps around an anchor");
+
+    const filter = new OneEuroFilter();
+    const slow = filter.filter(0.5, 0, 0.9);
+    const fast = filter.filter(0.8, 16, 0.1);
+    assert.equal(slow, 0.5, "Filter resets naturally on first sample");
+    assert.ok(fast > 0.5 && fast < 0.8, "Filter remains adaptive and lag-bounded");
+    filter.reset();
+    assert.equal(filter.filter(0.2, 100, 0.9), 0.2, "Filter reset discards stale position");
+
     physics.dispose();
 
     console.log(
@@ -1539,6 +1631,10 @@ async function runTests() {
     const cfg = GAME_CONFIG.player.aetherstep;
     const ctrl = new AetherstepController(cfg);
 
+    assert.equal(cfg.distanceMeters, 6.0, "Aetherstep distance is configured to 6 metres");
+    assert.equal(cfg.durationSec, 0.5, "Aetherstep duration is configured to 0.5 seconds");
+    assert.equal(cfg.cooldownSec, 0.5, "Aetherstep cooldown is configured to 0.5 seconds");
+    assert.equal(cfg.manaCost, 0, "Aetherstep does not consume mana");
     assert.equal(ctrl.phase, "ready", "Aetherstep starts ready");
 
     // Guard checks: menu, modal open, rune drawing must reject
@@ -1599,7 +1695,7 @@ async function runTests() {
       "Diagonal S+A dash is opposite unit vector to W+D",
     );
 
-    // Full READY -> DASHING -> COOLDOWN -> READY lifecycle + exact 3.0m distance
+    // Full READY -> DASHING -> COOLDOWN -> READY lifecycle + exact 6.0m distance
     assert.equal(
       ctrl.tryActivate({
         playing: true,
@@ -1628,17 +1724,44 @@ async function runTests() {
 
     let totalDx = 0;
     let totalDz = 0;
+    let dashElapsed = 0;
+    const stepDistances: number[] = [];
     const lockedDirX = ctrl.dirX;
     const lockedDirZ = ctrl.dirZ;
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 25; i++) {
       const s = ctrl.step(0.02);
       totalDx += s.dx;
       totalDz += s.dz;
+      dashElapsed += 0.02;
+      stepDistances.push(Math.hypot(s.dx, s.dz));
+      assert.equal(
+        ctrl.tryActivate({
+          playing: true,
+          modalOpen: false,
+          runeDrawing: false,
+          camYaw: 1.2,
+          moveForward: -1,
+          moveRight: 0,
+        }),
+        false,
+        "Repeated Q activation is rejected while dashing",
+      );
     }
     const traveled = Math.hypot(totalDx, totalDz);
     assert.ok(
-      Math.abs(traveled - cfg.distanceMeters) < 0.02,
+      Math.abs(traveled - 6.0) < 0.02,
       `Diagonal dash covers exact ${cfg.distanceMeters}m (got ${traveled.toFixed(4)}m)`,
+    );
+    assert.ok(
+      Math.abs(dashElapsed - cfg.durationSec) < 1e-9,
+      `Dash lasts exactly ${cfg.durationSec} seconds`,
+    );
+    assert.ok(
+      stepDistances[1] > stepDistances[0] &&
+        stepDistances[12] > stepDistances[0] &&
+        stepDistances[12] > stepDistances[24] &&
+        stepDistances[24] < stepDistances[23],
+      "Dash eases in, stays strong through the middle, and eases out",
     );
     assert.ok(
       Math.abs(ctrl.dirX - lockedDirX) < 1e-6 &&
@@ -1646,6 +1769,10 @@ async function runTests() {
       "Dash direction stays locked through dash duration",
     );
     assert.equal(ctrl.phase, "cooldown", "Phase enters cooldown after dash completes");
+    assert.ok(
+      Math.abs(ctrl.cooldownRemaining - 0.5) < 1e-9,
+      "Cooldown starts at the configured 0.5 seconds",
+    );
     assert.equal(
       ctrl.tryActivate({
         playing: true,
@@ -1659,14 +1786,142 @@ async function runTests() {
       "Cooldown prevents premature activation",
     );
 
-    ctrl.step(cfg.cooldownSec * 0.5);
+    ctrl.step(0.25);
     assert.equal(ctrl.phase, "cooldown", "Still cooling down halfway through cooldown");
-    ctrl.step(cfg.cooldownSec * 0.6);
-    assert.equal(ctrl.phase, "ready", "Returns to ready after cooldown expires");
+    assert.ok(
+      Math.abs(ctrl.cooldownRatio - 0.5) < 1e-9,
+      "HUD cooldown ratio reaches one-half after 0.25 seconds",
+    );
+    assert.ok(
+      Math.abs(ctrl.cooldownRatio * cfg.cooldownSec - ctrl.cooldownRemaining) < 1e-9,
+      "HUD cooldown seconds stay synchronized with controller state",
+    );
 
-    // Rapier wall collision + airborne gravity preservation + FX cleanup
+    const cameraSwitchProbe = Object.create(SandboxEngine.prototype) as SandboxEngine;
+    Object.assign(cameraSwitchProbe, {
+      cameraMode: "third_person",
+      playing: true,
+      wizard: null,
+      fireballs: null,
+      arcaneRune: null,
+      aetherstep: ctrl,
+      onTelemetry: () => {},
+    });
+    cameraSwitchProbe.toggleCameraMode();
+    assert.equal(
+      ctrl.phase,
+      "cooldown",
+      "F5 camera switch does not reset Aetherstep cooldown",
+    );
+    assert.ok(
+      Math.abs(ctrl.cooldownRemaining - 0.25) < 1e-9,
+      "F5 camera switch preserves remaining cooldown",
+    );
+    assert.equal(
+      ctrl.tryActivate({
+        playing: true,
+        modalOpen: false,
+        runeDrawing: false,
+        camYaw: 0,
+        moveForward: 1,
+        moveRight: 0,
+      }),
+      false,
+      "Repeated Q activation is rejected during cooldown",
+    );
+
+    ctrl.step(0.25);
+    assert.equal(ctrl.phase, "ready", "Returns to ready after cooldown expires");
+    assert.equal(ctrl.cooldownRemaining, 0, "Cooldown reaches zero when ready");
+    assert.equal(
+      ctrl.tryActivate({
+        playing: true,
+        modalOpen: false,
+        runeDrawing: false,
+        camYaw: 0,
+        moveForward: 1,
+        moveRight: 0,
+      }),
+      true,
+      "Q can activate again after the configured cooldown",
+    );
+
+    // Rapier unobstructed dash, wall collision, airborne gravity, and FX cleanup
     const physics = await PhysicsWorld.create();
     const { buildings, debris } = createTestWorld(physics);
+
+    const openPhysics = await PhysicsWorld.create();
+    const openStart = openPhysics.getPlayerFootPosition();
+    const openCtrl = new AetherstepController(cfg);
+    assert.equal(
+      openCtrl.tryActivate({
+        playing: true,
+        modalOpen: false,
+        runeDrawing: false,
+        camYaw: 0,
+        moveForward: 0,
+        moveRight: 1,
+      }),
+      true,
+      "Unobstructed Rapier dash activates",
+    );
+    for (let f = 0; f < 25; f++) {
+      const s = openCtrl.step(0.02);
+      openPhysics.movePlayer(s.dx, -0.04, s.dz);
+    }
+    const openEnd = openPhysics.getPlayerFootPosition();
+    assert.ok(
+      Math.abs(Math.hypot(openEnd.x - openStart.x, openEnd.z - openStart.z) - 6.0) < 0.02,
+      `Unobstructed Rapier dash travels the full 6 metres (${Math.hypot(openEnd.x - openStart.x, openEnd.z - openStart.z).toFixed(3)}m)`,
+    );
+    assert.ok(
+      openEnd.y < 0.02,
+      `Grounded dash remains supported by terrain (${openEnd.y.toFixed(3)}m above ground)`,
+    );
+
+    // Airborne dash preserves vertical velocity & gravity without cancelling jump arc.
+    const airFootBefore = openPhysics.getPlayerFootPosition();
+    openPhysics.movePlayer(0, 3.0, 0); // Lift player 3m into air
+    const airStart = openPhysics.getPlayerFootPosition();
+    assert.ok(airStart.y > airFootBefore.y + 2.5, "Player is airborne for air-dash test");
+
+    const airCtrl = new AetherstepController(cfg);
+    assert.equal(
+      airCtrl.tryActivate({
+        playing: true,
+        modalOpen: false,
+        runeDrawing: false,
+        camYaw: 0,
+        moveForward: 0,
+        moveRight: -1,
+      }),
+      true,
+    );
+    let vy = 1.5;
+    let airEndX = airStart.x;
+    let firstAirDashY = airStart.y;
+    for (let f = 0; f < 25; f++) {
+      const s = airCtrl.step(0.02);
+      vy += GAME_CONFIG.world.gravity * 0.02;
+      const res = openPhysics.movePlayer(s.dx, vy * 0.02, s.dz);
+      airEndX = res.x;
+      if (f === 0) firstAirDashY = res.y;
+    }
+    const airEnd = openPhysics.getPlayerFootPosition();
+    assert.ok(
+      Math.abs(airEndX - airStart.x + 6.0) < 0.02,
+      `Airborne dash travels the full 6 metres horizontally (${(airEndX - airStart.x).toFixed(2)}m)`,
+    );
+    assert.ok(
+      firstAirDashY > airStart.y,
+      "Airborne dash preserves the existing upward vertical velocity",
+    );
+    assert.ok(
+      airEnd.y < airStart.y - 0.35,
+      `Airborne dash preserves gravity fall (${airStart.y.toFixed(2)}m -> ${airEnd.y.toFixed(2)}m)`,
+    );
+    openPhysics.dispose();
+
     const house1 = buildings.find((b) => b.id === "house-1")!;
     house1.group.updateMatrixWorld(true);
 
@@ -1695,7 +1950,7 @@ async function runTests() {
       true,
     );
 
-    for (let f = 0; f < 15; f++) {
+    for (let f = 0; f < 25; f++) {
       const s = wallCtrl.step(0.02);
       physics.movePlayer(s.dx, -0.04, s.dz);
     }
@@ -1707,42 +1962,6 @@ async function runTests() {
     assert.ok(
       distFromCenter > 2.6,
       `Aetherstep stops at intact building wall instead of tunneling (dist=${distFromCenter.toFixed(2)}m)`,
-    );
-
-    // Airborne dash preserves vertical velocity & gravity without cancelling jump arc
-    const airFootBefore = physics.getPlayerFootPosition();
-    physics.movePlayer(0, 3.0, 0); // Lift player 3m into air
-    const airStart = physics.getPlayerFootPosition();
-    assert.ok(airStart.y > airFootBefore.y + 2.5, "Player is airborne for air-dash test");
-
-    const airCtrl = new AetherstepController(cfg);
-    assert.equal(
-      airCtrl.tryActivate({
-        playing: true,
-        modalOpen: false,
-        runeDrawing: false,
-        camYaw: 0,
-        moveForward: 0,
-        moveRight: 1,
-      }),
-      true,
-    );
-    let vy = 0;
-    let peakAirX = airStart.x;
-    for (let f = 0; f < 12; f++) {
-      const s = airCtrl.step(0.02);
-      vy += GAME_CONFIG.world.gravity * 0.02;
-      const res = physics.movePlayer(s.dx, vy * 0.02, s.dz);
-      peakAirX = res.x;
-    }
-    const airEnd = physics.getPlayerFootPosition();
-    assert.ok(
-      peakAirX - airStart.x > 2.5,
-      `Airborne right dash travels ~3m horizontally (dx=${(peakAirX - airStart.x).toFixed(2)}m)`,
-    );
-    assert.ok(
-      airEnd.y < airStart.y - 0.35,
-      `Airborne dash preserves gravity fall (${airStart.y.toFixed(2)}m -> ${airEnd.y.toFixed(2)}m)`,
     );
 
     // Short-lived Aetherstep FX clean up cleanly without accumulating
@@ -1759,7 +1978,376 @@ async function runTests() {
     );
   }
 
-  console.log("\nALL MILESTONE G AUTOMATED TESTS PASSED!");
+  // =========================================================================
+  // SUITE 5: Stormcall Input, Targeting, Damage, Range, Cooldown & FX Cleanup
+  // =========================================================================
+  {
+    const physics = await PhysicsWorld.create();
+    const fixture = createTestWorld(physics);
+    const { scene, world, buildings, debris, audio, camera } = fixture;
+    const lightning = new LightningSystem(scene, physics, debris, audio);
+    const house = buildings.find((building) => building.id === "house-1")!;
+    house.group.updateMatrixWorld(true);
+
+    const outsideFront = new THREE.Vector3(2.2, 0.9, 4.2).applyMatrix4(
+      house.group.matrixWorld,
+    );
+    const insideTarget = new THREE.Vector3(2.2, 0.9, 0.7).applyMatrix4(
+      house.group.matrixWorld,
+    );
+    const wallDirection = insideTarget.clone().sub(outsideFront).normalize();
+    const wizard = createPlayableWizard(true);
+    wizard.root.position.set(outsideFront.x, 0, outsideFront.z);
+    wizard.root.rotation.y = Math.atan2(-wallDirection.x, -wallDirection.z);
+    scene.add(wizard.root);
+    if (wizard.fpViewmodelRoot) camera.add(wizard.fpViewmodelRoot);
+
+    wizard.setFirstPersonMode?.(false);
+    lightning.setFirstPersonMode(false);
+    camera.position.copy(outsideFront).add(new THREE.Vector3(0, 1.8, 5));
+    camera.lookAt(insideTarget);
+    camera.updateMatrixWorld(true);
+    scene.updateMatrixWorld(true);
+
+    const config = GAME_CONFIG.spells.lightning;
+    assert.ok(config.chargeDurationMs > 0, "Stormcall charge duration is configurable");
+    assert.ok(config.maxRange > 0, "Stormcall range is configurable");
+    assert.ok(config.visualLifetimeSec > 0, "Stormcall VFX lifetime is configurable");
+    assert.equal(config.damage, 34, "Stormcall damage is configured");
+
+    assert.equal(
+      lightning.startCharge(config.manaCost - 1),
+      false,
+      "Insufficient mana prevents Stormcall charging",
+    );
+    assert.equal(lightning.isCharging, false);
+    assert.equal(lightning.feedbackMessage, "Not enough mana for Stormcall");
+
+    let mana = GAME_CONFIG.player.maxMana;
+    let lightningStarts = 0;
+    let lightningReleases = 0;
+    let fireballStarts = 0;
+    let runeStarts = 0;
+    const castResults: LightningCastResult[] = [];
+    const spellInput = new SpellInputController({
+      onFireballChargeStart: () => { fireballStarts += 1; },
+      onFireballRelease: () => {},
+      onLightningChargeStart: () => {
+        lightningStarts += 1;
+        lightning.startCharge(mana);
+      },
+      onLightningRelease: () => {
+        lightningReleases += 1;
+        const cast = lightning.releaseAndCast(camera, wizard, world, (cost) => {
+          if (mana < cost) return false;
+          mana -= cost;
+          return true;
+        });
+        if (cast) castResults.push(cast);
+      },
+      onLightningCancel: () => lightning.cancelCharge(),
+      onRuneDrawStart: () => { runeStarts += 1; },
+    });
+    spellInput.setEnabled(true);
+    const keyEvent = (code: string, repeat = false) =>
+      ({ code, repeat }) as KeyboardEvent;
+
+    spellInput.handleKeyDown(keyEvent("Digit2"));
+    spellInput.handleKeyDown(keyEvent("Digit2", true));
+    spellInput.handleKeyDown(keyEvent("Digit1"));
+    spellInput.handleKeyDown(keyEvent("KeyR"));
+    spellInput.triggerWebcamRuneStart();
+    assert.equal(lightningStarts, 1, "Holding key 2 starts Stormcall once");
+    assert.equal(lightning.isCharging, true, "Key 2 enters Stormcall charging");
+    assert.equal(fireballStarts, 0, "Stormcall charging blocks Fireball input");
+    assert.equal(runeStarts, 0, "Stormcall charging blocks Rune input and webcam starts");
+
+    wizard.setLightningState?.(true, lightning.chargeRatio);
+    wizard.update(0.52, 0.016);
+    lightning.update(config.chargeDurationMs / 1000, 0.52, wizard);
+    assert.equal(lightning.chargeRatio, 1, "Charge progress reaches full over configured duration");
+
+    // Simulate F5 while holding 2 through the engine's existing camera-mode switch.
+    const cameraSwitchProbe = Object.create(SandboxEngine.prototype) as SandboxEngine;
+    Object.assign(cameraSwitchProbe, {
+      cameraMode: "third_person",
+      camYaw: 0,
+      camPitch: 0.24,
+      camCurrentPos: new THREE.Vector3(),
+      playing: true,
+      wizard,
+      world,
+      fireballs: null,
+      lightning,
+      arcaneRune: null,
+      aetherstep: new AetherstepController(),
+      onTelemetry: () => {},
+    });
+    cameraSwitchProbe.toggleCameraMode();
+    assert.equal(cameraSwitchProbe["cameraMode"], "first_person");
+    camera.position.set(
+      wizard.root.position.x,
+      1.62,
+      wizard.root.position.z,
+    );
+    camera.lookAt(insideTarget);
+    wizard.setLightningState?.(true, lightning.chargeRatio);
+    wizard.update(0.54, 0.02);
+    lightning.update(0, 0.54, wizard);
+    camera.updateMatrixWorld(true);
+    const firstPersonTip = wizard.getStaffTipWorldPosition(new THREE.Vector3());
+    assert.equal(spellInput.isLightningHeld, true, "Camera switching preserves held key 2");
+    assert.equal(lightning.isCharging, true, "Camera switching preserves Stormcall charge");
+
+    const centerRay = new THREE.Raycaster();
+    centerRay.setFromCamera(new THREE.Vector2(0, 0), camera);
+    const crosshairHit = centerRay.intersectObjects(world.collidableTargets, true)[0];
+    assert.ok(crosshairHit, "Center crosshair intersects a world target");
+    assert.equal(
+      (crosshairHit.object.userData.destructible as { kind?: string } | undefined)?.kind,
+      "building",
+      "Crosshair ray first encounters the intervening house wall",
+    );
+    const initialHouseHealth = house.health;
+    spellInput.handleKeyUp(keyEvent("Digit2"));
+    spellInput.handleKeyUp(keyEvent("Digit2"));
+    const firstCastResult = castResults[0];
+    assert.equal(lightningReleases, 1, "Releasing key 2 casts exactly once");
+    assert.ok(firstCastResult, "Stormcall casts on key release");
+    assert.equal(firstCastResult.damaged, true, "Stormcall damages the struck house wall");
+    assert.equal(firstCastResult.targetTag?.kind, "building");
+    assert.ok(
+      firstCastResult.endpoint.distanceTo(crosshairHit.point) < 0.5,
+      "Lightning endpoint follows the crosshair wall hit instead of passing through it",
+    );
+    assert.ok(
+      firstCastResult.origin.distanceTo(firstPersonTip) < 0.001,
+      "First-person beam originates at the actual wand tip",
+    );
+    assert.equal(mana, GAME_CONFIG.player.maxMana - config.manaCost, "Mana is deducted once");
+    assert.ok(house.health < initialHouseHealth, "Existing building damage API receives Lightning");
+    assert.equal(lightning.activeLightningCount, 1, "Cast creates a branching lightning beam");
+    assert.ok(lightning.activeEffectCount > 0, "Cast creates temporary endpoint effects");
+    assert.equal(
+      lightning.startCharge(mana),
+      false,
+      "Stormcall cooldown rejects immediate recasting",
+    );
+    assert.equal(lightning.getCooldownRemainingRatio(), 1);
+
+    lightning.update(0.3, 0.84, wizard);
+    assert.equal(lightning.activeLightningCount, 0, "Beam fades after configured visual lifetime");
+    lightning.update(0.25, 1.09, wizard);
+    assert.equal(lightning.activeEffectCount, 0, "Beam and endpoint particles are disposed after expiry");
+
+    fakeNowMs += config.cooldownMs + 1;
+    assert.equal(lightning.getCooldownRemainingRatio(), 0, "Cooldown reaches ready at configured time");
+    cameraSwitchProbe.toggleCameraMode();
+    assert.equal(cameraSwitchProbe["cameraMode"], "third_person");
+    camera.position.copy(outsideFront).add(new THREE.Vector3(0, 1.8, 5));
+    camera.lookAt(insideTarget);
+    wizard.setLightningState?.(false, 0);
+    wizard.update(1.2, 0.016);
+    camera.updateMatrixWorld(true);
+
+    spellInput.handleKeyDown(keyEvent("Digit2"));
+    wizard.setLightningState?.(true, lightning.chargeRatio);
+    wizard.update(1.72, 0.016);
+    lightning.update(config.chargeDurationMs / 1000, 1.72, wizard);
+    wizard.setLightningState?.(true, lightning.chargeRatio);
+    wizard.update(1.74, 0.016);
+    const thirdPersonTip = wizard.getStaffTipWorldPosition(new THREE.Vector3());
+    const secondHouseHealth = house.health;
+    spellInput.handleKeyUp(keyEvent("Digit2"));
+    const secondCastResult = castResults[1];
+    assert.ok(secondCastResult, "Stormcall recasts after cooldown");
+    assert.ok(
+      secondCastResult.origin.distanceTo(thirdPersonTip) < 0.001,
+      "Third-person beam originates at the articulated staff tip",
+    );
+    assert.ok(house.health < secondHouseHealth, "Repeated Stormcall damages the same wall through shared API");
+    assert.equal(mana, GAME_CONFIG.player.maxMana - config.manaCost * 2);
+
+    fakeNowMs += config.cooldownMs + 1;
+    spellInput.handleKeyDown(keyEvent("Digit2"));
+    assert.equal(lightning.isCharging, true, "Stormcall can charge again after cooldown");
+    spellInput.handleKeyDown(keyEvent("Escape"));
+    assert.equal(lightning.isCharging, false, "Escape safely cancels an active Stormcall charge");
+    spellInput.handleKeyUp(keyEvent("Digit2"));
+    assert.equal(lightningReleases, 2, "Cancelled charge does not cast on key release");
+    assert.equal(mana, GAME_CONFIG.player.maxMana - config.manaCost * 2);
+
+    spellInput.handleKeyDown(keyEvent("Digit1"));
+    spellInput.handleKeyUp(keyEvent("Digit1"));
+    assert.equal(fireballStarts, 1, "Fireball key 1 remains functional after Stormcall");
+    spellInput.setEnabled(false);
+    lightning.dispose();
+    wizard.dispose();
+    fixture.runeSystem.dispose();
+    fixture.fireballs.dispose();
+    debris.dispose();
+    audio.dispose();
+    physics.dispose();
+
+    console.log(
+      "✓ Suite 5 passed (Stormcall input, wand origins, wall targeting, mana, cooldown, damage, FX cleanup)",
+    );
+  }
+
+  // =========================================================================
+  // SUITE 6: Stormcall Range Clamp & Floorboard Damage
+  // =========================================================================
+  {
+    const physics = await PhysicsWorld.create();
+    const scene = new THREE.Scene();
+    const debris = new DebrisManager(scene, physics);
+    const audio = new ImpactAudioManager();
+    audio.updateSettings(true, 0);
+    const lightning = new LightningSystem(scene, physics, debris, audio);
+    const target = new THREE.Mesh(
+      new THREE.PlaneGeometry(4, 4),
+      new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }),
+    );
+    target.position.set(0, 1, 65);
+    target.userData.destructible = {
+      kind: "building",
+      buildingId: "out-of-range-target",
+      surfaceMaterial: "stone",
+    };
+    const rangeGroup = new THREE.Group();
+    rangeGroup.add(target);
+    scene.add(rangeGroup);
+    const rangeWorld: VillageWorldHandles = {
+      group: rangeGroup,
+      buildings: [],
+      collidableTargets: [target],
+      getZoneName: () => "Test Range",
+      setQuality: () => {},
+      update: () => {},
+      dispose: () => {},
+    };
+    const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.1, 180);
+    camera.position.set(0, 1, 10);
+    camera.lookAt(0, 1, 65);
+    camera.updateMatrixWorld(true);
+    const rangeWizard = {
+      getStaffTipWorldPosition: (out: THREE.Vector3) => out.copy(rangeWandPosition),
+    };
+    const rangeWandPosition = new THREE.Vector3(0, 1, 0);
+    assert.equal(
+      lightning.startCharge(GAME_CONFIG.spells.lightning.manaCost),
+      true,
+      "Stormcall charges before a range-clamped cast",
+    );
+    lightning.update(
+      GAME_CONFIG.spells.lightning.chargeDurationMs / 1000,
+      0.52,
+      rangeWizard,
+    );
+    let mana = GAME_CONFIG.player.maxMana;
+    const rangeCast = lightning.releaseAndCast(camera, rangeWizard, rangeWorld, (cost) => {
+      if (mana < cost) return false;
+      mana -= cost;
+      return true;
+    });
+    assert.ok(rangeCast, "Stormcall can cast safely when no target is in range");
+    assert.ok(
+      Math.abs(rangeCast!.origin.distanceTo(rangeCast!.endpoint) - GAME_CONFIG.spells.lightning.maxRange) <
+        0.01,
+      "Out-of-range target clamps beam to configured maximum range",
+    );
+    assert.equal(rangeCast!.targetTag, undefined, "Out-of-range destructible is not selected");
+    assert.equal(rangeCast!.damaged, false, "Out-of-range destructible receives no damage");
+
+    lightning.update(0.5, 1.02, rangeWizard);
+    assert.equal(lightning.activeEffectCount, 0, "Out-of-range impact effects expire cleanly");
+    target.removeFromParent();
+
+    const buildingPhysics = await PhysicsWorld.create();
+    const buildingFixture = createTestWorld(buildingPhysics);
+    const house = buildingFixture.buildings.find((building) => building.id === "house-1")!;
+    const plank = house.floorboards.find((floorboard) => floorboard.id.includes("-porch-"))!;
+    plank.mesh.updateWorldMatrix(true, false);
+    const boardPosition = plank.mesh.getWorldPosition(new THREE.Vector3());
+    const boardQuaternion = plank.mesh.getWorldQuaternion(new THREE.Quaternion());
+    const boardScale = plank.mesh.getWorldScale(new THREE.Vector3());
+    const boardTarget = new THREE.Mesh(
+      new THREE.BoxGeometry(
+        plank.halfExtents.x * 2,
+        plank.halfExtents.y * 2,
+        plank.halfExtents.z * 2,
+      ),
+      new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }),
+    );
+    boardTarget.position.copy(boardPosition);
+    boardTarget.quaternion.copy(boardQuaternion);
+    boardTarget.scale.copy(boardScale);
+    boardTarget.userData.destructible = {
+      kind: "floorboard",
+      buildingId: house.id,
+      plankId: plank.id,
+      surfaceMaterial: "wood",
+    };
+    rangeGroup.add(boardTarget);
+    rangeWorld.buildings = buildingFixture.buildings;
+    rangeWorld.collidableTargets = [boardTarget];
+    physics.addStaticBoxCollider(
+      boardPosition.x,
+      boardPosition.y,
+      boardPosition.z,
+      plank.halfExtents.x,
+      plank.halfExtents.y,
+      plank.halfExtents.z,
+      house.group.rotation.y,
+    );
+    rangeWandPosition.set(
+      boardPosition.x,
+      boardPosition.y + 2,
+      boardPosition.z + 2,
+    );
+    camera.position.copy(rangeWandPosition);
+    camera.lookAt(boardPosition);
+    camera.updateMatrixWorld(true);
+    scene.updateMatrixWorld(true);
+    const plankHealth = plank.health;
+    fakeNowMs += GAME_CONFIG.spells.lightning.cooldownMs + 1;
+    assert.equal(
+      lightning.startCharge(GAME_CONFIG.spells.lightning.manaCost),
+      true,
+      "Stormcall recharges before the floorboard test",
+    );
+    lightning.update(
+      GAME_CONFIG.spells.lightning.chargeDurationMs / 1000,
+      1.6,
+      rangeWizard,
+    );
+    const floorboardCast = lightning.releaseAndCast(
+      camera,
+      rangeWizard,
+      rangeWorld,
+      () => true,
+    );
+    assert.equal(floorboardCast?.targetTag?.kind, "floorboard");
+    assert.equal(floorboardCast?.damaged, true, "Lightning uses shared floorboard damage API");
+    assert.equal(plank.health, plankHealth - GAME_CONFIG.spells.lightning.damage);
+
+    lightning.dispose();
+    target.geometry.dispose();
+    (target.material as THREE.Material).dispose();
+    boardTarget.geometry.dispose();
+    (boardTarget.material as THREE.Material).dispose();
+    debris.dispose();
+    audio.dispose();
+    physics.dispose();
+    buildingFixture.runeSystem.dispose();
+    buildingFixture.fireballs.dispose();
+    buildingFixture.debris.dispose();
+    buildingFixture.audio.dispose();
+    buildingPhysics.dispose();
+    console.log("✓ Suite 6 passed (Stormcall range clamp, floorboard damage and safe targeting)");
+  }
+
+  console.log("\nALL MILESTONE G & H AUTOMATED TESTS PASSED!");
 }
 
 runTests().catch((err) => {

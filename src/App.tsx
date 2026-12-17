@@ -25,6 +25,10 @@ const INITIAL_TELEMETRY: SandboxTelemetry = {
   fireballCharging: false,
   fireballChargeRatio: 0,
   fireballCooldownRatio: 0,
+  lightningCharging: false,
+  lightningChargeRatio: 0,
+  lightningCooldownRatio: 0,
+  lightningFeedback: null,
   runeDrawing: false,
   runeSource: null,
   runeCursor: { x: 0.5, y: 0.5 },
@@ -40,6 +44,7 @@ const INITIAL_TELEMETRY: SandboxTelemetry = {
   webcamConfidence: 0,
   webcamReason: null,
   webcamIndexTip: null,
+  webcamCalibrating: false,
   aetherstepState: 'ready',
   aetherstepCooldownRatio: 0,
   position: { ...GAME_CONFIG.world.spawnPosition },
@@ -75,6 +80,8 @@ export default function App() {
 
     SandboxEngine.create(container, settingsRef.current, (next) => {
       if (!cancelled) setTelemetry(next);
+    }, (calibration) => {
+      setSettings((current) => ({ ...current, runeTrackingCalibration: calibration }));
     }).then((engine) => {
       if (cancelled) {
         engine.dispose();
@@ -101,7 +108,14 @@ export default function App() {
   };
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#090c12]">
+    <div
+      className="relative w-screen h-screen overflow-hidden bg-[#090c12]"
+      onClickCapture={(event) => {
+        const target = event.target;
+        if (!(target instanceof Element) || target.closest('.spell-slot')) return;
+        if (target.closest('button')) engineRef.current?.playUiClick();
+      }}
+    >
       <div
         ref={canvasMountRef}
         onClick={() => {
@@ -134,6 +148,18 @@ export default function App() {
           onOpenHelp={() => setShowHelp(true)}
           onOpenSettings={() => setShowSettings(true)}
           onExitToMenu={handleExitToMenu}
+          onSpellSlotPointerDown={(slot, clientX, clientY) =>
+            engineRef.current?.handleSpellSlotPointerDown(slot, clientX, clientY)
+          }
+          onSpellSlotPointerUp={(slot) =>
+            engineRef.current?.handleSpellSlotPointerUp(slot)
+          }
+          onSpellSlotCancel={(slot) =>
+            engineRef.current?.cancelSpellSlotPointer(slot)
+          }
+          onSpellSlotActivate={(slot) =>
+            engineRef.current?.activateSpellSlot(slot)
+          }
         />
       )}
 
@@ -144,6 +170,8 @@ export default function App() {
           settings={settings}
           onChange={setSettings}
           onClose={() => setShowSettings(false)}
+          onStartCalibration={() => engineRef.current?.startRuneCalibration()}
+          onResetCalibration={() => engineRef.current?.resetRuneCalibration()}
         />
       )}
     </div>

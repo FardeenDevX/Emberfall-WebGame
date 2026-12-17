@@ -1,5 +1,6 @@
 import React from 'react';
-import { X, Compass, Mouse, Flame, Wand2, Camera } from 'lucide-react';
+import { X, Compass, Mouse, Flame, Wand2, Camera, Zap } from 'lucide-react';
+import { GAME_CONFIG } from '../game/GameConfig';
 
 interface HowToPlayModalProps {
   onClose: () => void;
@@ -8,22 +9,30 @@ interface HowToPlayModalProps {
 export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({ onClose }) => {
   return (
     <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-[#06080f]/75">
-      <div className="hud-panel w-full max-w-xl rounded-xl p-6 max-h-[90vh] overflow-y-auto shadow-2xl">
-        <div className="flex items-center justify-between pb-4 border-b border-white/10">
-          <h2 className="font-display text-2xl font-bold text-white">Controls & Combat</h2>
+      <div className="rpg-panel-parchment w-full max-w-xl p-5 max-h-[90vh] overflow-y-auto shadow-2xl">
+        <div className="flex items-center justify-between pb-2">
+          <h2 className="font-display text-xl font-bold text-[#f0dfb8] sm:text-2xl">
+            Controls &amp; Combat
+          </h2>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-white/10"
+            className="rpg-square-button h-9 w-9 shrink-0"
             aria-label="Close Controls"
           >
-            <X className="w-5 h-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
+        <img
+          src="/assets/ui/ornaments/divider_ornate_gold.png"
+          alt=""
+          aria-hidden="true"
+          className="mb-3 h-2 w-full object-fill opacity-75"
+        />
 
         <div className="space-y-4 mt-5 text-sm text-slate-300">
-          <div className="p-4 rounded-lg bg-[#090c12]/80 border border-white/10">
-            <div className="flex items-center gap-2 font-semibold text-amber-300 mb-2">
+          <div className="rpg-panel-inset p-4">
+            <div className="mb-2 flex items-center gap-2 font-display font-semibold text-amber-300">
               <Compass className="w-4 h-4" />
               <span>Movement &amp; Aetherstep</span>
             </div>
@@ -41,8 +50,31 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({ onClose }) => {
             </p>
           </div>
 
-          <div className="p-4 rounded-lg bg-[#090c12]/80 border border-white/10">
-            <div className="flex items-center gap-2 font-semibold text-orange-300 mb-2">
+          <div className="rpg-panel-inset p-4">
+            <div className="mb-2 flex items-center gap-2 font-display font-semibold text-cyan-300">
+              <Zap className="w-4 h-4" />
+              <span>Stormcall — Lightning</span>
+            </div>
+            <ul className="text-xs space-y-1.5 text-slate-300">
+              <li>
+                <span className="font-mono-num text-cyan-200">Hold 2</span> — Raise the wand and
+                gather lightning ({(GAME_CONFIG.spells.lightning.chargeDurationMs / 1000).toFixed(2)}s
+                to full charge).
+              </li>
+              <li>
+                <span className="font-mono-num text-cyan-200">Release 2</span> — Strike the
+                center-crosshair target with a branching beam (up to{' '}
+                {GAME_CONFIG.spells.lightning.maxRange}m, {GAME_CONFIG.spells.lightning.manaCost} MP).
+              </li>
+              <li>
+                Lightning stops at solid surfaces and damages supported destructible walls, roofs,
+                and floorboards.
+              </li>
+            </ul>
+          </div>
+
+          <div className="rpg-panel-inset p-4">
+            <div className="mb-2 flex items-center gap-2 font-display font-semibold text-orange-300">
               <Flame className="w-4 h-4" />
               <span>Fireball Combat & Destruction</span>
             </div>
@@ -62,8 +94,8 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({ onClose }) => {
             </ul>
           </div>
 
-          <div className="p-4 rounded-lg bg-[#090c12]/80 border border-white/10">
-            <div className="flex items-center gap-2 font-semibold text-sky-300 mb-2">
+          <div className="rpg-panel-inset p-4">
+            <div className="mb-2 flex items-center gap-2 font-display font-semibold text-violet-300">
               <Wand2 className="w-4 h-4" />
               <span>Arcane Rune — Glyph Burst</span>
             </div>
@@ -86,8 +118,8 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({ onClose }) => {
             </ul>
           </div>
 
-          <div className="p-4 rounded-lg bg-[#090c12]/80 border border-white/10">
-            <div className="flex items-center gap-2 font-semibold text-emerald-300 mb-2">
+          <div className="rpg-panel-inset p-4">
+            <div className="mb-2 flex items-center gap-2 font-display font-semibold text-emerald-300">
               <Camera className="w-4 h-4" />
               <span>Webcam Hand Gestures (Optional)</span>
             </div>
@@ -111,8 +143,8 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({ onClose }) => {
             </ul>
           </div>
 
-          <div className="p-4 rounded-lg bg-[#090c12]/80 border border-white/10">
-            <div className="flex items-center gap-2 font-semibold text-sky-300 mb-2">
+          <div className="rpg-panel-inset p-4">
+            <div className="mb-2 flex items-center gap-2 font-display font-semibold text-[#d3b86e]">
               <Mouse className="w-4 h-4" />
               <span>Mouse Look & Aiming</span>
             </div>

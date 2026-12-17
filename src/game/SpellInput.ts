@@ -1,9 +1,13 @@
-export type SpellInputSource = 'keyboard' | 'webcam';
+export type SpellInputSource = 'keyboard' | 'webcam' | 'pointer';
+export type SpellSlotId = 'fireball' | 'stormcall' | 'rune' | 'aetherstep';
 
 export interface SpellInputCallbacks {
   onFireballChargeStart: (source: SpellInputSource) => void;
   onFireballRelease: (source: SpellInputSource) => void;
   onFireballCancel?: (source: SpellInputSource) => void;
+  onLightningChargeStart?: () => void;
+  onLightningRelease?: () => void;
+  onLightningCancel?: () => void;
   onRuneDrawStart?: (source: SpellInputSource) => void;
   onRuneDrawPoint?: (normX: number, normY: number, source: SpellInputSource) => void;
   onRuneDrawCommit?: (source: SpellInputSource) => void;
@@ -11,15 +15,20 @@ export interface SpellInputCallbacks {
 }
 
 /**
- * Modular spell-input adapter unifying keyboard fallback (1 = Fireball, R = Arcane Rune)
+ * Modular spell-input adapter unifying keyboard fallback (1 = Fireball, 2 = Stormcall, R = Arcane Rune)
  * and MediaPipe webcam gestures behind strictly mutually exclusive spell triggers.
  */
 export class SpellInputController {
   private callbacks: SpellInputCallbacks;
   private fireballHeldByKeyboard = false;
   private fireballHeldByWebcam = false;
+  private fireballHeldByPointer = false;
+  private lightningHeldByKeyboard = false;
+  private lightningHeldByPointer = false;
+  private lightningHeldByWebcam = false;
   private runeHeldByKeyboard = false;
   private runeHeldByWebcam = false;
+  private runeHeldByPointer = false;
   private enabled = false;
 
   constructor(callbacks: SpellInputCallbacks) {
@@ -27,15 +36,27 @@ export class SpellInputController {
   }
 
   public get isFireballHeld(): boolean {
-    return this.fireballHeldByKeyboard || this.fireballHeldByWebcam;
+    return (
+      this.fireballHeldByKeyboard ||
+      this.fireballHeldByWebcam ||
+      this.fireballHeldByPointer
+    );
   }
 
   public get isFireballWebcamActive(): boolean {
     return this.fireballHeldByWebcam;
   }
 
+  public get isLightningHeld(): boolean {
+    return (
+      this.lightningHeldByKeyboard ||
+      this.lightningHeldByPointer ||
+      this.lightningHeldByWebcam
+    );
+  }
+
   public get isRuneHeld(): boolean {
-    return this.runeHeldByKeyboard || this.runeHeldByWebcam;
+    return this.runeHeldByKeyboard || this.runeHeldByWebcam || this.runeHeldByPointer;
   }
 
   public get isRuneKeyboardActive(): boolean {
@@ -44,6 +65,10 @@ export class SpellInputController {
 
   public get isRuneWebcamActive(): boolean {
     return this.runeHeldByWebcam;
+  }
+
+  public get isRunePointerActive(): boolean {
+    return this.runeHeldByPointer;
   }
 
   public setEnabled(active: boolean): void {
@@ -57,21 +82,32 @@ export class SpellInputController {
   public handleKeyDown = (e: KeyboardEvent): void => {
     if (!this.enabled) return;
 
-    if (e.code === 'Escape' && this.runeHeldByKeyboard) {
-      this.runeHeldByKeyboard = false;
-      this.callbacks.onRuneDrawCancel?.();
-      return;
+    if (e.code === 'Escape') {
+      if (this.runeHeldByKeyboard) {
+        this.runeHeldByKeyboard = false;
+        this.callbacks.onRuneDrawCancel?.();
+        return;
+      }
+      if (this.lightningHeldByKeyboard) {
+        this.cancelLightningCharge();
+        return;
+      }
     }
 
     if (e.repeat) return;
 
     if (e.code === 'Digit1' || e.code === 'Numpad1') {
-      if (!this.isFireballHeld && !this.isRuneHeld) {
+      if (!this.isFireballHeld && !this.isRuneHeld && !this.isLightningHeld) {
         this.fireballHeldByKeyboard = true;
         this.callbacks.onFireballChargeStart('keyboard');
       }
+    } else if (e.code === 'Digit2' || e.code === 'Numpad2') {
+      if (!this.isFireballHeld && !this.isRuneHeld && !this.isLightningHeld) {
+        this.lightningHeldByKeyboard = true;
+        this.callbacks.onLightningChargeStart?.();
+      }
     } else if (e.code === 'KeyR') {
-      if (!this.isRuneHeld && !this.isFireballHeld) {
+      if (!this.isRuneHeld && !this.isFireballHeld && !this.isLightningHeld) {
         this.runeHeldByKeyboard = true;
         this.callbacks.onRuneDrawStart?.('keyboard');
       }
@@ -86,6 +122,15 @@ export class SpellInputController {
           this.callbacks.onFireballRelease('keyboard');
         }
       }
+    } else if (e.code === 'Digit2' || e.code === 'Numpad2') {
+      if (this.lightningHeldByKeyboard) {
+        this.lightningHeldByKeyboard = false;
+        if (this.enabled) {
+          this.callbacks.onLightningRelease?.();
+        } else {
+          this.callbacks.onLightningCancel?.();
+        }
+      }
     } else if (e.code === 'KeyR') {
       if (this.runeHeldByKeyboard) {
         this.runeHeldByKeyboard = false;
@@ -97,15 +142,26 @@ export class SpellInputController {
   };
 
   public feedMouseRunePoint(normX: number, normY: number): void {
-    if (!this.enabled || !this.runeHeldByKeyboard) return;
-    this.callbacks.onRuneDrawPoint?.(normX, normY, 'keyboard');
+    if (!this.enabled) return;
+    if (this.runeHeldByPointer) {
+      this.callbacks.onRuneDrawPoint?.(normX, normY, 'pointer');
+    } else if (this.runeHeldByKeyboard) {
+      this.callbacks.onRuneDrawPoint?.(normX, normY, 'keyboard');
+    }
   }
 
   public cancelRuneDraw(): void {
-    if (!this.runeHeldByKeyboard && !this.runeHeldByWebcam) return;
+    if (!this.runeHeldByKeyboard && !this.runeHeldByWebcam && !this.runeHeldByPointer) return;
     this.runeHeldByKeyboard = false;
     this.runeHeldByWebcam = false;
+    this.runeHeldByPointer = false;
     this.callbacks.onRuneDrawCancel?.();
+  }
+
+  private cancelLightningCharge(): void {
+    if (!this.lightningHeldByKeyboard) return;
+    this.lightningHeldByKeyboard = false;
+    this.callbacks.onLightningCancel?.();
   }
 
   /**
@@ -115,7 +171,7 @@ export class SpellInputController {
   public triggerWebcamFireballPinch(isPinching: boolean): void {
     if (!this.enabled) return;
     if (isPinching) {
-      if (!this.isFireballHeld && !this.isRuneHeld) {
+      if (!this.isFireballHeld && !this.isRuneHeld && !this.isLightningHeld) {
         this.fireballHeldByWebcam = true;
         this.callbacks.onFireballChargeStart('webcam');
       }
@@ -132,7 +188,7 @@ export class SpellInputController {
   }
 
   public triggerWebcamRuneStart(): void {
-    if (!this.enabled || this.isRuneHeld || this.isFireballHeld) return;
+    if (!this.enabled || this.isRuneHeld || this.isFireballHeld || this.isLightningHeld) return;
     this.runeHeldByWebcam = true;
     this.callbacks.onRuneDrawStart?.('webcam');
   }
@@ -150,10 +206,96 @@ export class SpellInputController {
     }
   }
 
+  public triggerPointerFireball(isPressed: boolean): void {
+    if (!this.enabled) return;
+    if (isPressed) {
+      if (!this.isFireballHeld && !this.isRuneHeld && !this.isLightningHeld) {
+        this.fireballHeldByPointer = true;
+        this.callbacks.onFireballChargeStart('pointer');
+      }
+    } else if (this.fireballHeldByPointer) {
+      this.fireballHeldByPointer = false;
+      this.callbacks.onFireballRelease('pointer');
+    }
+  }
+
+  public cancelPointerFireball(): void {
+    if (!this.fireballHeldByPointer) return;
+    this.fireballHeldByPointer = false;
+    this.callbacks.onFireballCancel?.('pointer');
+  }
+
+  public triggerPointerLightning(isPressed: boolean): void {
+    if (!this.enabled) return;
+    if (isPressed) {
+      if (!this.isFireballHeld && !this.isRuneHeld && !this.isLightningHeld) {
+        this.lightningHeldByPointer = true;
+        this.callbacks.onLightningChargeStart?.();
+      }
+    } else if (this.lightningHeldByPointer) {
+      this.lightningHeldByPointer = false;
+      this.callbacks.onLightningRelease?.();
+    }
+  }
+
+  public cancelPointerLightning(): void {
+    if (!this.lightningHeldByPointer) return;
+    this.lightningHeldByPointer = false;
+    this.callbacks.onLightningCancel?.();
+  }
+
+  public triggerWebcamLightning(isCharging: boolean): void {
+    if (!this.enabled) return;
+    if (isCharging) {
+      if (!this.isFireballHeld && !this.isRuneHeld && !this.isLightningHeld) {
+        this.lightningHeldByWebcam = true;
+        this.callbacks.onLightningChargeStart?.();
+      }
+    } else if (this.lightningHeldByWebcam) {
+      this.lightningHeldByWebcam = false;
+      this.callbacks.onLightningRelease?.();
+    }
+  }
+
+  public cancelWebcamLightning(): void {
+    if (!this.lightningHeldByWebcam) return;
+    this.lightningHeldByWebcam = false;
+    this.callbacks.onLightningCancel?.();
+  }
+
+  public triggerPointerRuneStart(): void {
+    if (!this.enabled || this.isRuneHeld || this.isFireballHeld || this.isLightningHeld) return;
+    this.runeHeldByPointer = true;
+    this.callbacks.onRuneDrawStart?.('pointer');
+  }
+
+  public triggerPointerRuneCommit(): void {
+    if (!this.runeHeldByPointer) return;
+    this.runeHeldByPointer = false;
+    if (this.enabled) {
+      this.callbacks.onRuneDrawCommit?.('pointer');
+    }
+  }
+
   public resetAll(): void {
+    if (
+      this.lightningHeldByKeyboard ||
+      this.lightningHeldByPointer ||
+      this.lightningHeldByWebcam
+    ) {
+      if (this.lightningHeldByPointer) this.cancelPointerLightning();
+      else if (this.lightningHeldByWebcam) this.cancelWebcamLightning();
+      else this.cancelLightningCharge();
+    }
+    this.cancelPointerFireball();
     this.fireballHeldByKeyboard = false;
     this.fireballHeldByWebcam = false;
+    this.fireballHeldByPointer = false;
     this.runeHeldByKeyboard = false;
     this.runeHeldByWebcam = false;
+    if (this.runeHeldByPointer) {
+      this.runeHeldByPointer = false;
+      this.callbacks.onRuneDrawCancel?.();
+    }
   }
 }

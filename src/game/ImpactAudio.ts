@@ -1,22 +1,90 @@
 export type SurfaceMaterial = 'wood' | 'stone' | 'roof_tile' | 'metal' | 'foliage' | 'ground';
 
+const SOUND_ASSETS = {
+  uiClick: '/assets/audio/kenney/ui/click1.ogg',
+  spellSelect: '/assets/audio/kenney/ui/click2.ogg',
+  wandEquip: '/assets/audio/kenney/rpg/drawKnife1.ogg',
+  castSwipe: '/assets/audio/kenney/rpg/knifeSlice.ogg',
+  footsteps: {
+    grass: [
+      '/assets/audio/kenney/impact/footstep_grass_000.ogg',
+      '/assets/audio/kenney/impact/footstep_grass_001.ogg',
+      '/assets/audio/kenney/impact/footstep_grass_002.ogg',
+    ],
+    stone: [
+      '/assets/audio/kenney/impact/footstep_concrete_000.ogg',
+      '/assets/audio/kenney/impact/footstep_concrete_001.ogg',
+      '/assets/audio/kenney/impact/footstep_concrete_002.ogg',
+    ],
+    wood: [
+      '/assets/audio/kenney/impact/footstep_wood_000.ogg',
+      '/assets/audio/kenney/impact/footstep_wood_001.ogg',
+      '/assets/audio/kenney/impact/footstep_wood_002.ogg',
+    ],
+  },
+  impacts: {
+    wood: '/assets/audio/kenney/impact/impactPlank_medium_000.ogg',
+    stone: '/assets/audio/kenney/impact/impactGeneric_light_000.ogg',
+    roof: '/assets/audio/kenney/impact/impactGeneric_light_000.ogg',
+    metal: '/assets/audio/kenney/impact/impactMetal_light_000.ogg',
+  },
+} as const;
+
+const ALL_SOUND_ASSETS = [
+  SOUND_ASSETS.uiClick,
+  SOUND_ASSETS.spellSelect,
+  SOUND_ASSETS.wandEquip,
+  SOUND_ASSETS.castSwipe,
+  ...SOUND_ASSETS.footsteps.grass,
+  ...SOUND_ASSETS.footsteps.stone,
+  ...SOUND_ASSETS.footsteps.wood,
+  ...Object.values(SOUND_ASSETS.impacts),
+];
+
 export class ImpactAudioManager {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private masterGain: GainNode | null = null;
+  private sfxBus: GainNode | null = null;
+  private musicBus: GainNode | null = null;
+  private environmentBus: GainNode | null = null;
+  private assetBuffers = new Map<string, AudioBuffer>();
   private chargeOsc: OscillatorNode | null = null;
   private chargeGain: GainNode | null = null;
+  private lightningChargeOsc: OscillatorNode | null = null;
+  private lightningChargeGain: GainNode | null = null;
+  private windSource: AudioBufferSourceNode | null = null;
+  private windGain: GainNode | null = null;
+  private windLfo: OscillatorNode | null = null;
+  private windLfoGain: GainNode | null = null;
   private muted = false;
   private volume = 0.8;
+  private masterVolume = 1;
+  private musicVolume = 0.65;
+  private ambienceVolume = 0.7;
 
-  public updateSettings(muted: boolean, sfxVolume: number): void {
+  public updateSettings(
+    muted: boolean,
+    sfxVolume: number,
+    masterVolume = 1,
+    musicVolume = 0.65,
+    ambienceVolume = 0.7
+  ): void {
     this.muted = muted;
+    this.masterVolume = Math.max(0, Math.min(1, masterVolume));
+    this.musicVolume = Math.max(0, Math.min(1, musicVolume));
+    this.ambienceVolume = Math.max(0, Math.min(1, ambienceVolume));
     this.volume = Math.max(0, Math.min(1, sfxVolume));
+    this.updateBusVolumes();
     if (this.muted && this.chargeGain && this.ctx) {
       this.chargeGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.03);
     }
+    if (this.muted && this.lightningChargeGain && this.ctx) {
+      this.lightningChargeGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.03);
+    }
   }
 
-  private ensureContext(): AudioContext | null {
+  private ensureContext(resume = true): AudioContext | null {
     if (typeof window === 'undefined') return null;
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return null;
@@ -31,12 +99,171 @@ export class ImpactAudioManager {
         data[i] = Math.random() * 2 - 1;
       }
       this.noiseBuffer = buf;
+      this.masterGain = this.ctx.createGain();
+      this.sfxBus = this.ctx.createGain();
+      this.musicBus = this.ctx.createGain();
+      this.environmentBus = this.ctx.createGain();
+      this.sfxBus.connect(this.masterGain);
+      this.musicBus.connect(this.masterGain);
+      this.environmentBus.connect(this.masterGain);
+      this.masterGain.connect(this.ctx.destination);
+      this.updateBusVolumes();
     }
 
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+    if (resume && this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch((error: unknown) => {
+        console.warn('Audio playback could not resume until the next user interaction.', error);
+      });
     }
     return this.ctx;
+  }
+
+  private updateBusVolumes(): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.masterGain?.gain.setTargetAtTime(
+      this.muted ? 0 : this.masterVolume,
+      now,
+      0.04
+    );
+    this.sfxBus?.gain.setTargetAtTime(1, now, 0.04);
+    this.musicBus?.gain.setTargetAtTime(this.musicVolume, now, 0.04);
+    this.environmentBus?.gain.setTargetAtTime(this.ambienceVolume, now, 0.04);
+  }
+
+  public async loadAssets(): Promise<void> {
+    const ctx = this.ensureContext(false);
+    if (!ctx) return;
+    await Promise.all(
+      [...new Set(ALL_SOUND_ASSETS)].map(async (url) => {
+        try {
+          const response = await fetch(url);
+          if (!response.ok) {
+            throw new Error(`HTTP ${response.status} ${response.statusText}`);
+          }
+          const data = await response.arrayBuffer();
+          this.assetBuffers.set(url, await ctx.decodeAudioData(data));
+        } catch (error) {
+          console.error(`Failed to load sound asset ${url}`, error);
+        }
+      })
+    );
+  }
+
+  private playAsset(url: string, gainLevel: number, playbackRate = 1): void {
+    if (this.muted || this.volume <= 0.01) return;
+    const ctx = this.ensureContext();
+    const buffer = this.assetBuffers.get(url);
+    if (!ctx || !buffer || !this.sfxBus) return;
+    const source = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    source.buffer = buffer;
+    source.playbackRate.setValueAtTime(playbackRate, ctx.currentTime);
+    gain.gain.setValueAtTime(gainLevel * this.volume, ctx.currentTime);
+    source.connect(gain);
+    gain.connect(this.sfxBus);
+    source.addEventListener(
+      'ended',
+      () => {
+        source.disconnect();
+        gain.disconnect();
+      },
+      { once: true }
+    );
+    source.start();
+  }
+
+  public playUiClick(): void {
+    this.playAsset(SOUND_ASSETS.uiClick, 0.18, 0.96 + Math.random() * 0.08);
+  }
+
+  public playSpellSelection(): void {
+    this.playAsset(SOUND_ASSETS.spellSelect, 0.22, 0.96 + Math.random() * 0.08);
+  }
+
+  public playWandEquip(): void {
+    this.playAsset(SOUND_ASSETS.wandEquip, 0.22, 0.94 + Math.random() * 0.1);
+  }
+
+  public playSpellCharge(): void {
+    this.playAsset(SOUND_ASSETS.wandEquip, 0.16, 1.08 + Math.random() * 0.12);
+  }
+
+  public playSpellCast(): void {
+    this.playAsset(SOUND_ASSETS.castSwipe, 0.24, 0.94 + Math.random() * 0.12);
+  }
+
+  public playInsufficientMana(): void {
+    this.playAsset(SOUND_ASSETS.uiClick, 0.24, 0.68);
+  }
+
+  public playCooldownReady(): void {
+    this.playAsset(SOUND_ASSETS.spellSelect, 0.16, 1.18);
+  }
+
+  public playFootstep(surface: 'grass' | 'stone' | 'wood'): void {
+    const choices = SOUND_ASSETS.footsteps[surface];
+    const url = choices[Math.floor(Math.random() * choices.length)];
+    this.playAsset(url, 0.36, 0.94 + Math.random() * 0.12);
+  }
+
+  private playMaterialImpact(material: SurfaceMaterial, attenuation: number): void {
+    const url =
+      material === 'wood'
+        ? SOUND_ASSETS.impacts.wood
+        : material === 'metal'
+          ? SOUND_ASSETS.impacts.metal
+          : material === 'roof_tile'
+            ? SOUND_ASSETS.impacts.roof
+            : SOUND_ASSETS.impacts.stone;
+    this.playAsset(url, 0.24 * attenuation, 0.92 + Math.random() * 0.16);
+  }
+
+  public startEnvironment(): void {
+    if (this.windSource) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer || !this.environmentBus) return;
+    const source = ctx.createBufferSource();
+    const lowpass = ctx.createBiquadFilter();
+    const highpass = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    source.buffer = this.noiseBuffer;
+    source.loop = true;
+    highpass.type = 'highpass';
+    highpass.frequency.value = 70;
+    lowpass.type = 'lowpass';
+    lowpass.frequency.value = 520;
+    gain.gain.value = 0.018;
+    lfo.frequency.value = 0.075;
+    lfoGain.gain.value = 0.006;
+    source.connect(highpass);
+    highpass.connect(lowpass);
+    lowpass.connect(gain);
+    gain.connect(this.environmentBus);
+    lfo.connect(lfoGain);
+    lfoGain.connect(gain.gain);
+    source.start();
+    lfo.start();
+    this.windSource = source;
+    this.windGain = gain;
+    this.windLfo = lfo;
+    this.windLfoGain = lfoGain;
+  }
+
+  public stopEnvironment(): void {
+    if (!this.ctx) return;
+    this.windSource?.stop();
+    this.windSource?.disconnect();
+    this.windGain?.disconnect();
+    this.windLfo?.stop();
+    this.windLfo?.disconnect();
+    this.windLfoGain?.disconnect();
+    this.windSource = null;
+    this.windGain = null;
+    this.windLfo = null;
+    this.windLfoGain = null;
   }
 
   public startChargeHum(): void {
@@ -60,7 +287,7 @@ export class ImpactAudioManager {
 
     osc.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(this.sfxBus ?? ctx.destination);
     osc.start();
 
     this.chargeOsc = osc;
@@ -97,6 +324,80 @@ export class ImpactAudioManager {
     this.chargeGain = null;
   }
 
+  public startLightningCharge(): void {
+    if (this.muted || this.volume <= 0.01) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    this.stopLightningCharge();
+
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(220, ctx.currentTime);
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(640, ctx.currentTime);
+    filter.Q.value = 1.4;
+    gain.gain.setValueAtTime(0.001, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.045 * this.volume, ctx.currentTime + 0.09);
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.sfxBus ?? ctx.destination);
+    osc.start();
+    this.lightningChargeOsc = osc;
+    this.lightningChargeGain = gain;
+  }
+
+  public updateLightningCharge(chargeRatio: number): void {
+    if (!this.ctx || !this.lightningChargeOsc || !this.lightningChargeGain) return;
+    const now = this.ctx.currentTime;
+    const clamped = Math.max(0, Math.min(1, chargeRatio));
+    this.lightningChargeOsc.frequency.setTargetAtTime(220 + clamped * 420, now, 0.035);
+    const targetVol = this.muted ? 0 : (0.035 + clamped * 0.045) * this.volume;
+    this.lightningChargeGain.gain.setTargetAtTime(targetVol, now, 0.035);
+  }
+
+  public stopLightningCharge(): void {
+    if (this.lightningChargeOsc && this.lightningChargeGain && this.ctx) {
+      const now = this.ctx.currentTime;
+      const osc = this.lightningChargeOsc;
+      const gain = this.lightningChargeGain;
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setTargetAtTime(0.0001, now, 0.025);
+      setTimeout(() => {
+        try {
+          osc.stop();
+          osc.disconnect();
+          gain.disconnect();
+        } catch {
+          // Oscillator may already be stopped while the audio context is closing.
+        }
+      }, 75);
+    }
+    this.lightningChargeOsc = null;
+    this.lightningChargeGain = null;
+  }
+
+  public playLightningDischarge(chargeRatio: number): void {
+    this.stopLightningCharge();
+    if (this.muted || this.volume <= 0.01) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const strength = (0.22 + Math.max(0, Math.min(1, chargeRatio)) * 0.08) * this.volume;
+    this.playNoiseBurst(ctx, now, 3200, 2.2, 0.13, strength);
+    this.playTonePing(ctx, now, 1480, 110, 0.2, 'sawtooth', strength * 0.52);
+    this.playTonePing(ctx, now + 0.018, 920, 420, 0.11, 'triangle', strength * 0.34);
+  }
+
+  public playLightningReject(): void {
+    if (this.muted || this.volume <= 0.01) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    this.playTonePing(ctx, ctx.currentTime, 320, 190, 0.12, 'triangle', 0.1 * this.volume);
+  }
+
   public playFireballLaunch(chargeRatio: number): void {
     this.stopChargeHum();
     if (this.muted || this.volume <= 0.01) return;
@@ -115,7 +416,7 @@ export class ImpactAudioManager {
     oscGain.gain.setValueAtTime(masterGain, now);
     oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
     osc.connect(oscGain);
-    oscGain.connect(ctx.destination);
+    oscGain.connect(this.sfxBus ?? ctx.destination);
     osc.start(now);
     osc.stop(now + 0.27);
 
@@ -134,7 +435,7 @@ export class ImpactAudioManager {
 
     noise.connect(bp);
     bp.connect(nGain);
-    nGain.connect(ctx.destination);
+    nGain.connect(this.sfxBus ?? ctx.destination);
     noise.start(now);
     noise.stop(now + 0.36);
   }
@@ -147,6 +448,7 @@ export class ImpactAudioManager {
     const now = ctx.currentTime;
     const atten = Math.max(0.18, Math.min(1, 14 / Math.max(4, distance)));
     const gainLevel = 0.34 * this.volume * atten;
+    this.playMaterialImpact(material, atten);
 
     // Core explosion bass punch shared across impacts
     const boom = ctx.createOscillator();
@@ -157,7 +459,7 @@ export class ImpactAudioManager {
     boomGain.gain.setValueAtTime(gainLevel, now);
     boomGain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
     boom.connect(boomGain);
-    boomGain.connect(ctx.destination);
+    boomGain.connect(this.sfxBus ?? ctx.destination);
     boom.start(now);
     boom.stop(now + 0.35);
 
@@ -193,6 +495,7 @@ export class ImpactAudioManager {
 
     const now = ctx.currentTime;
     const vol = 0.42 * this.volume;
+    this.playAsset(SOUND_ASSETS.impacts.wood, 0.28);
 
     // Deep structural rumble + cascading timber cracks
     this.playNoiseBurst(ctx, now, 280, 0.8, 0.9, vol);
@@ -273,7 +576,7 @@ export class ImpactAudioManager {
 
     src.connect(filter);
     filter.connect(g);
-    g.connect(ctx.destination);
+    g.connect(this.sfxBus ?? ctx.destination);
     src.start(startTime);
     src.stop(startTime + duration + 0.02);
   }
@@ -295,17 +598,24 @@ export class ImpactAudioManager {
     g.gain.setValueAtTime(gainVal, startTime);
     g.gain.exponentialRampToValueAtTime(0.001, startTime + duration);
     osc.connect(g);
-    g.connect(ctx.destination);
+    g.connect(this.sfxBus ?? ctx.destination);
     osc.start(startTime);
     osc.stop(startTime + duration + 0.02);
   }
 
   public dispose(): void {
     this.stopChargeHum();
+    this.stopLightningCharge();
+    this.stopEnvironment();
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;
     }
     this.noiseBuffer = null;
+    this.masterGain = null;
+    this.sfxBus = null;
+    this.musicBus = null;
+    this.environmentBus = null;
+    this.assetBuffers.clear();
   }
 }

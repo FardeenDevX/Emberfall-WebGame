@@ -17,6 +17,10 @@ export function loadSettings(): EmberfallSettings {
         p.renderQuality === 'low' || p.renderQuality === 'medium' || p.renderQuality === 'high'
           ? p.renderQuality
           : DEFAULT_SETTINGS.renderQuality,
+      masterVolume:
+        typeof p.masterVolume === 'number'
+          ? Math.max(0, Math.min(1, p.masterVolume))
+          : DEFAULT_SETTINGS.masterVolume,
       musicVolume:
         typeof p.musicVolume === 'number'
           ? Math.max(0, Math.min(1, p.musicVolume))
@@ -36,6 +40,18 @@ export function loadSettings(): EmberfallSettings {
         typeof p.gestureSensitivity === 'number'
           ? Math.max(0.7, Math.min(1.4, p.gestureSensitivity))
           : DEFAULT_SETTINGS.gestureSensitivity,
+      handSensitivity:
+        typeof p.handSensitivity === 'number'
+          ? Math.max(0.5, Math.min(2.0, p.handSensitivity))
+          : DEFAULT_SETTINGS.handSensitivity,
+      drawingSmoothness:
+        typeof p.drawingSmoothness === 'number'
+          ? Math.max(0, Math.min(1, p.drawingSmoothness))
+          : DEFAULT_SETTINGS.drawingSmoothness,
+      runeTrackingCalibration:
+        p.runeTrackingCalibration && typeof p.runeTrackingCalibration === 'object'
+          ? p.runeTrackingCalibration
+          : null,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

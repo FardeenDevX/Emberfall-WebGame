@@ -1,4 +1,12 @@
-export type GestureType = 'none' | 'pinch' | 'swipe' | 'open_palm' | 'index_point' | 'closed_fist';
+export type GestureType =
+  | 'none'
+  | 'pinch'
+  | 'swipe'
+  | 'open_palm'
+  | 'index_point'
+  | 'closed_fist'
+  | 'thumbs_up'
+  | 'thumbs_down';
 
 export const GAME_CONFIG = {
   world: {
@@ -19,9 +27,9 @@ export const GAME_CONFIG = {
     capsuleRadius: 0.36,
     turnSmoothing: 12,
     aetherstep: {
-      durationSec: 0.2,
-      distanceMeters: 3.0,
-      cooldownSec: 1.1,
+      durationSec: 0.5,
+      distanceMeters: 6.0,
+      cooldownSec: 0.5,
       manaCost: 0,
       fovBoostDeg: 4.5,
       fpCameraImpulse: 0.032,
@@ -62,6 +70,9 @@ export const GAME_CONFIG = {
       damage: 34,
       manaCost: 28,
       cooldownMs: 1800,
+      chargeDurationMs: 520,
+      maxRange: 60,
+      visualLifetimeSec: 0.28,
     },
     shield: {
       manaDrainPerSec: 12,
@@ -115,22 +126,37 @@ export interface EmberfallSettings {
   cameraSensitivity: number; // 0.4 .. 2.0
   invertY: boolean;
   renderQuality: RenderQuality;
+  masterVolume: number; // 0 .. 1
   musicVolume: number; // 0 .. 1
   ambienceVolume: number; // 0 .. 1
   sfxVolume: number; // 0 .. 1
   muted: boolean;
   mirrorCamera: boolean;
   gestureSensitivity: number; // 0.7 .. 1.4
+  handSensitivity: number; // 0.5 .. 2.0
+  drawingSmoothness: number; // 0 .. 1
+  runeTrackingCalibration: RuneTrackingCalibration | null;
+}
+
+export interface RuneTrackingCalibration {
+  anchorX: number;
+  anchorY: number;
+  rangeX: number;
+  rangeY: number;
 }
 
 export const DEFAULT_SETTINGS: EmberfallSettings = {
   cameraSensitivity: 1.0,
   invertY: false,
   renderQuality: 'high',
+  masterVolume: 1.0,
   musicVolume: 0.65,
   ambienceVolume: 0.7,
   sfxVolume: 0.8,
   muted: false,
   mirrorCamera: true,
   gestureSensitivity: 1.0,
+  handSensitivity: 1.0,
+  drawingSmoothness: 0.55,
+  runeTrackingCalibration: null,
 };

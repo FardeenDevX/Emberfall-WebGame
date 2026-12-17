@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { PhysicsWorld } from './PhysicsWorld';
 import { createVillageTextures } from './VillageTextures';
 import { buildMedievalHouses, BuildingStructure, DestructibleTag } from './VillageBuildings';
@@ -9,6 +10,7 @@ export interface VillageWorldHandles {
   group: THREE.Group;
   buildings: BuildingStructure[];
   collidableTargets: THREE.Object3D[];
+  ready?: Promise<void>;
   getZoneName: (x: number, z: number) => string;
   setQuality: (quality: 'low' | 'medium' | 'high', isSoftwareGl: boolean) => void;
   update: (elapsed: number, delta: number) => void;
@@ -60,10 +62,15 @@ export function createVillageWorld(
 ): VillageWorldHandles {
   const group = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
+  const trackedDisposables = new Set<{ dispose: () => void }>();
   const track = <T extends { dispose: () => void }>(item: T): T => {
-    disposables.push(item);
+    if (!trackedDisposables.has(item)) {
+      trackedDisposables.add(item);
+      disposables.push(item);
+    }
     return item;
   };
+  let disposed = false;
 
   const collidableTargets: THREE.Object3D[] = [];
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
@@ -498,6 +505,14 @@ export function createVillageWorld(
   const pT1 = new THREE.InstancedMesh(pineTier1Geo, pineLeafMat, pineCoords.length);
   const pT2 = new THREE.InstancedMesh(pineTier2Geo, pineLeafMat, pineCoords.length);
   const pT3 = new THREE.InstancedMesh(pineTier3Geo, pineLeafMat, pineCoords.length);
+  const pineReplacementIndexes = new Set([
+    Math.floor(pineCoords.length * 0.24),
+    Math.floor(pineCoords.length * 0.68),
+  ]);
+  const oakReplacementIndexes = new Set([
+    Math.floor(oakCoords.length * 0.31),
+    Math.floor(oakCoords.length * 0.72),
+  ]);
   [pTrunks, pT1, pT2, pT3].forEach((m) => {
     m.castShadow = !isSoftwareGl;
     m.receiveShadow = !isSoftwareGl;
@@ -505,23 +520,27 @@ export function createVillageWorld(
 
   const tint = new THREE.Color();
   pineCoords.forEach(([tx, tz, sc], i) => {
+    const visualScale = pineReplacementIndexes.has(i) ? 0.001 : sc;
     dummy.position.set(tx, 1.6 * sc, tz);
     dummy.rotation.set(0, i * 1.1, 0);
-    dummy.scale.setScalar(sc);
+    dummy.scale.setScalar(visualScale);
     dummy.updateMatrix();
     pTrunks.setMatrixAt(i, dummy.matrix);
 
     dummy.position.set(tx, 2.85 * sc, tz);
+    dummy.scale.setScalar(visualScale);
     dummy.updateMatrix();
     pT1.setMatrixAt(i, dummy.matrix);
 
     dummy.position.set(tx, 4.15 * sc, tz);
     dummy.rotation.y += 0.4;
+    dummy.scale.setScalar(visualScale);
     dummy.updateMatrix();
     pT2.setMatrixAt(i, dummy.matrix);
 
     dummy.position.set(tx, 5.35 * sc, tz);
     dummy.rotation.y += 0.4;
+    dummy.scale.setScalar(visualScale);
     dummy.updateMatrix();
     pT3.setMatrixAt(i, dummy.matrix);
 
@@ -561,9 +580,10 @@ export function createVillageWorld(
   ];
 
   oakCoords.forEach(([tx, tz, sc], i) => {
+    const visualScale = oakReplacementIndexes.has(i) ? 0.001 : sc;
     dummy.position.set(tx, 1.5 * sc, tz);
     dummy.rotation.set(0, i * 0.8, 0);
-    dummy.scale.setScalar(sc);
+    dummy.scale.setScalar(visualScale);
     dummy.updateMatrix();
     oTrunks.setMatrixAt(i, dummy.matrix);
 
@@ -575,7 +595,7 @@ export function createVillageWorld(
       const idx = i * 4 + k;
       dummy.position.set(tx + ox * sc, oy * sc, tz + oz * sc);
       dummy.rotation.set(k * 0.4, i + k, 0);
-      dummy.scale.setScalar(sc * cs);
+      dummy.scale.setScalar(visualScale * cs);
       dummy.updateMatrix();
       oCanopies.setMatrixAt(idx, dummy.matrix);
 
@@ -594,25 +614,140 @@ export function createVillageWorld(
   tagObj(oCanopies, { kind: 'tree', propName: 'Oak Canopy', surfaceMaterial: 'foliage' }, collidableTargets);
   group.add(oTrunks, oCanopies);
 
+  const natureSwayNodes: Array<{ object: THREE.Object3D; phase: number }> = [];
+  const hideInstance = (
+    mesh: THREE.InstancedMesh,
+    index: number,
+    x: number,
+    y: number,
+    z: number,
+    rotationY: number
+  ) => {
+    dummy.position.set(x, y, z);
+    dummy.rotation.set(0, rotationY, 0);
+    dummy.scale.setScalar(0.001);
+    dummy.updateMatrix();
+    mesh.setMatrixAt(index, dummy.matrix);
+    mesh.instanceMatrix.needsUpdate = true;
+  };
+  const disposeLoadedScene = (root: THREE.Object3D) => {
+    root.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      object.geometry.dispose();
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      materials.forEach((material) => {
+        Object.values(material).forEach((value) => {
+          if (value instanceof THREE.Texture) value.dispose();
+        });
+        material.dispose();
+      });
+    });
+  };
+  const loader = new GLTFLoader();
+  const treeModelsReady = Promise.allSettled([
+    loader.loadAsync('/assets/environment/quaternius-stylized-nature/Pine_1.gltf'),
+    loader.loadAsync('/assets/environment/quaternius-stylized-nature/CommonTree_1.gltf'),
+  ]).then((results) => {
+    const pineResult = results[0];
+    const oakResult = results[1];
+    if (pineResult.status !== 'fulfilled' || oakResult.status !== 'fulfilled') {
+      if (pineResult.status === 'fulfilled') disposeLoadedScene(pineResult.value.scene);
+      if (oakResult.status === 'fulfilled') disposeLoadedScene(oakResult.value.scene);
+      throw pineResult.status === 'rejected' ? pineResult.reason : oakResult.status === 'rejected'
+        ? oakResult.reason
+        : new Error('Could not load selected tree models.');
+    }
+    if (disposed) {
+      disposeLoadedScene(pineResult.value.scene);
+      disposeLoadedScene(oakResult.value.scene);
+      return;
+    }
+
+    const addNatureTree = (
+      model: THREE.Object3D,
+      coordinates: [number, number, number],
+      phase: number,
+      material: 'wood' | 'foliage',
+      name: string
+    ) => {
+      const [x, z, scale] = coordinates;
+      const tree = model.clone(true);
+      tree.position.set(x, groundHeightAt(x, z), z);
+      tree.rotation.y = phase * 1.7;
+      tree.scale.setScalar(scale);
+      tree.traverse((object) => {
+        if (!(object instanceof THREE.Mesh)) return;
+        object.castShadow = !isSoftwareGl;
+        object.receiveShadow = !isSoftwareGl;
+        track(object.geometry);
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        materials.forEach((item) => {
+          track(item);
+          Object.values(item).forEach((value) => {
+            if (value instanceof THREE.Texture) {
+              value.anisotropy = maxAniso;
+              track(value);
+            }
+          });
+        });
+      });
+      tagObj(
+        tree,
+        { kind: 'tree', propName: name, surfaceMaterial: material },
+        collidableTargets
+      );
+      group.add(tree);
+      natureSwayNodes.push({ object: tree, phase });
+    };
+
+    pineReplacementIndexes.forEach((index) => {
+      const [x, z, scale] = pineCoords[index];
+      hideInstance(pTrunks, index, x, 1.6 * scale, z, index * 1.1);
+      hideInstance(pT1, index, x, 2.85 * scale, z, index * 1.1);
+      hideInstance(pT2, index, x, 4.15 * scale, z, index * 1.1 + 0.4);
+      hideInstance(pT3, index, x, 5.35 * scale, z, index * 1.1 + 0.8);
+      addNatureTree(pineResult.value.scene, pineCoords[index], index, 'foliage', 'Pine Tree');
+    });
+    oakReplacementIndexes.forEach((index) => {
+      const [x, z, scale] = oakCoords[index];
+      hideInstance(oTrunks, index, x, 1.5 * scale, z, index * 0.8);
+      for (let canopy = 0; canopy < 4; canopy += 1) {
+        hideInstance(oCanopies, index * 4 + canopy, x, 3.5 * scale, z, index + canopy);
+      }
+      addNatureTree(
+        oakResult.value.scene,
+        oakCoords[index],
+        index + 12,
+        'foliage',
+        'Broadleaf Tree'
+      );
+    });
+  }).catch((error: unknown) => {
+    console.error('Failed to load selected nature assets; keeping procedural trees.', error);
+  });
+
   // 11. Bushes, Mossy Boulders, Grass Tufts & Wildflowers (InstancedMesh)
   const bushGeo = track(new THREE.DodecahedronGeometry(0.65, 1));
   const bushMat = track(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 }));
   const bushCount = 46;
   const bushInst = new THREE.InstancedMesh(bushGeo, bushMat, bushCount);
+  const bushCoords: Array<[number, number, number, number]> = [];
   for (let i = 0; i < bushCount; i++) {
     const a = (i / bushCount) * Math.PI * 2 + 0.2;
     const r = 13 + ((i * 7) % 24);
     const bx = Math.cos(a) * r;
     const bz = Math.sin(a) * r;
+    const scale = 0.7 + (i % 4) * 0.25;
+    const rotation = i * 0.7;
+    bushCoords.push([bx, bz, scale, rotation]);
     // Avoid blocking main paths
     if (Math.abs(bx) < 3.6 || Math.abs(bz - 2) < 3.4) {
       dummy.scale.setScalar(0.001);
     } else {
-      const s = 0.7 + (i % 4) * 0.25;
-      dummy.scale.set(s * 1.15, s * 0.78, s);
+      dummy.scale.set(scale * 1.15, scale * 0.78, scale);
     }
     dummy.position.set(bx, 0.35, bz);
-    dummy.rotation.set(0, i * 0.7, 0);
+    dummy.rotation.set(0, rotation, 0);
     dummy.updateMatrix();
     bushInst.setMatrixAt(i, dummy.matrix);
     tint.setHSL(0.25 + (i % 4) * 0.02, 0.42, 0.22 + (i % 3) * 0.04);
@@ -622,6 +757,57 @@ export function createVillageWorld(
   if (bushInst.instanceColor) bushInst.instanceColor.needsUpdate = true;
   bushInst.computeBoundingSphere();
   group.add(bushInst);
+
+  const bushReplacementIndexes = new Set([4, 12, 20, 30, 40]);
+  const bushModelsReady = Promise.allSettled([
+    loader.loadAsync('/assets/environment/quaternius-stylized-nature/Bush_Common.gltf'),
+    loader.loadAsync('/assets/environment/quaternius-stylized-nature/Bush_Common_Flowers.gltf'),
+  ]).then((results) => {
+    const bushResult = results[0];
+    const flowerResult = results[1];
+    if (bushResult.status !== 'fulfilled' || flowerResult.status !== 'fulfilled') {
+      if (bushResult.status === 'fulfilled') disposeLoadedScene(bushResult.value.scene);
+      if (flowerResult.status === 'fulfilled') disposeLoadedScene(flowerResult.value.scene);
+      throw bushResult.status === 'rejected' ? bushResult.reason : flowerResult.status === 'rejected'
+        ? flowerResult.reason
+        : new Error('Could not load selected bush models.');
+    }
+    if (disposed) {
+      disposeLoadedScene(bushResult.value.scene);
+      disposeLoadedScene(flowerResult.value.scene);
+      return;
+    }
+
+    bushReplacementIndexes.forEach((index) => {
+      const [x, z, scale, rotation] = bushCoords[index];
+      hideInstance(bushInst, index, x, 0.35, z, rotation);
+      const model = index % 2 === 0 ? flowerResult.value.scene : bushResult.value.scene;
+      const bush = model.clone(true);
+      bush.position.set(x, 0.15 * scale, z);
+      bush.rotation.y = rotation;
+      bush.scale.setScalar(scale * 0.72);
+      bush.traverse((object) => {
+        if (!(object instanceof THREE.Mesh)) return;
+        object.castShadow = !isSoftwareGl;
+        object.receiveShadow = !isSoftwareGl;
+        track(object.geometry);
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        materials.forEach((item) => {
+          track(item);
+          Object.values(item).forEach((value) => {
+            if (value instanceof THREE.Texture) {
+              value.anisotropy = maxAniso;
+              track(value);
+            }
+          });
+        });
+      });
+      group.add(bush);
+      natureSwayNodes.push({ object: bush, phase: index * 0.6 });
+    });
+  }).catch((error: unknown) => {
+    console.error('Failed to load selected bush assets; keeping procedural foliage.', error);
+  });
 
   // Mossy Boulders
   const rockGeo = track(new THREE.DodecahedronGeometry(0.7, 0));
@@ -780,12 +966,26 @@ export function createVillageWorld(
   const update = (elapsed: number, delta: number) => {
     motes.rotation.y += delta * 0.022;
     lanternGlowMat.emissiveIntensity = 2.3 + Math.sin(elapsed * 3.1) * 0.2;
+    natureSwayNodes.forEach(({ object, phase }) => {
+      object.rotation.x = Math.sin(elapsed * 0.24 + phase) * 0.003;
+      object.rotation.z = Math.cos(elapsed * 0.19 + phase) * 0.004;
+    });
   };
 
   const dispose = () => {
+    disposed = true;
     scene.remove(group);
     disposables.forEach((d) => d.dispose());
   };
 
-  return { group, buildings, collidableTargets, getZoneName, setQuality, update, dispose };
+  return {
+    group,
+    buildings,
+    collidableTargets,
+    ready: Promise.all([treeModelsReady, bushModelsReady]).then(() => undefined),
+    getZoneName,
+    setQuality,
+    update,
+    dispose,
+  };
 }
