@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import { type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 
 const MODEL_VIEW_SCALE = 0.56;
-const RIG_ROTATION_X = -1.18;
-const RIG_ROTATION_Y = Math.PI + 0.16;
-const RIG_ROTATION_Z = 0.12;
+const RIG_ROTATION_X = -1.12;
+const RIG_ROTATION_Y = Math.PI + 0.14;
+const RIG_ROTATION_Z = 0.10;
 
-const TARGET_FIST_CAMERA_POS = new THREE.Vector3(0.26, -0.175, -0.47);
-const TARGET_STAFF_CAMERA_DIR = new THREE.Vector3(-0.11, 0.28, -0.95).normalize();
+const TARGET_FIST_CAMERA_POS = new THREE.Vector3(0.305, -0.102, -0.545);
+const TARGET_STAFF_CAMERA_DIR = new THREE.Vector3(-0.032, 0.295, -0.955).normalize();
 
 const RIGHT_ARM_CORE_BONES = new Set([
   'upperarmr',
@@ -22,24 +22,62 @@ const RIGHT_ARM_CORE_BONES = new Set([
 
 const RIGHT_ARM_SEAM_BONES = new Set(['shoulderr', ...RIGHT_ARM_CORE_BONES]);
 
-const IDLE_CLIP_TRACK_BONES = new Set([
-  'upperarmr',
-  'lowerarmr',
+// Keep UpperArm.R, LowerArm.R, and Weapon.R locked at the calibrated Idle_Weapon rest grip pose
+// baked during setup; runtime skeletal clips only articulate the wrist & fingers so idle/cast loops
+// never drag the arm or wand downward behind the bottom HUD spell dock.
+const RIGHT_HAND_FINGER_BONES = new Set([
   'fistr',
   'fist1r',
   'fist2r',
-  'weaponr',
   'thumb1r',
   'thumb2r',
 ]);
 
-const ACTION_FINGER_TRACK_BONES = new Set([
-  'fistr',
-  'fist1r',
-  'fist2r',
-  'thumb1r',
-  'thumb2r',
-]);
+export interface SpellDockNdcBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  topY: number;
+}
+
+/**
+ * Mirrors GameHUD + src/index.css layout rules for `#spell-hotbar` so the first-person viewmodel
+ * keeps a guaranteed safe-area margin above and to the right of the spell dock across viewports.
+ */
+export function computeSpellDockNdcBounds(
+  viewportWidth: number,
+  viewportHeight: number
+): SpellDockNdcBounds {
+  const w = Math.max(320, viewportWidth);
+  const h = Math.max(240, viewportHeight);
+
+  const isCompactMobile = w <= 600;
+  const slotSize = isCompactMobile
+    ? 54
+    : Math.min(72, Math.max(58, w * 0.05));
+  const slotGap = isCompactMobile
+    ? 2
+    : Math.min(8, Math.max(4, w * 0.006));
+  const bottomContainerPad = w >= 768 ? 24 : w >= 640 ? 16 : 10;
+  // .rpg-panel-inset (13px border each side = 26px) + p-1.5 (6px padding each side = 12px)
+  const chromeSize = 38;
+
+  const dockWidth = slotSize * 4 + slotGap * 3 + chromeSize;
+  const dockHeight = slotSize + chromeSize;
+
+  const halfW = dockWidth * 0.5;
+  const dockLeftPx = w * 0.5 - halfW;
+  const dockRightPx = w * 0.5 + halfW;
+  const dockBottomPx = h - bottomContainerPad;
+  const dockTopPx = dockBottomPx - dockHeight;
+
+  return {
+    minX: (dockLeftPx / w) * 2 - 1,
+    maxX: (dockRightPx / w) * 2 - 1,
+    minY: 1 - (dockBottomPx / h) * 2,
+    topY: 1 - (dockTopPx / h) * 2,
+  };
+}
 
 export function normalizeWizardNodeName(name: string): string {
   return name.replace(/[^a-z\d]/gi, '').toLowerCase();
@@ -150,13 +188,13 @@ function extractTrackBoneName(trackName: string): string {
 }
 
 /**
- * Filters skeletal animation clips to right-arm bones only so torso/head/leg tracks never
- * displace the first-person arm inside camera space.
+ * Filters skeletal animation clips to wrist & finger bones only so torso/shoulder/elbow tracks
+ * cannot overwrite the calibrated camera-space anchor or drag the wand behind the spell dock.
  */
 export function createFirstPersonRightArmClips(
   clips: readonly THREE.AnimationClip[],
-  allowedBonesForIdle: ReadonlySet<string> = IDLE_CLIP_TRACK_BONES,
-  allowedBonesForAction: ReadonlySet<string> = ACTION_FINGER_TRACK_BONES
+  allowedBonesForIdle: ReadonlySet<string> = RIGHT_HAND_FINGER_BONES,
+  allowedBonesForAction: ReadonlySet<string> = RIGHT_HAND_FINGER_BONES
 ): THREE.AnimationClip[] {
   return clips.map((clip) => {
     const cloned = clip.clone();
@@ -191,6 +229,7 @@ export class WizardViewmodelController {
   private readonly staffMesh: THREE.Mesh;
   private readonly compactStaffGeo: THREE.BufferGeometry;
   private readonly filteredArmGeo: THREE.BufferGeometry;
+  private readonly fistBone: THREE.Bone;
   private readonly staffTip = new THREE.Object3D();
   private readonly staffLight: THREE.PointLight;
 
@@ -199,6 +238,7 @@ export class WizardViewmodelController {
 
   private currentAction: THREE.AnimationAction | null = null;
   private currentActionName: string | null = null;
+  private fpIdlePhase = 0;
   private fpBobPhase = 0;
   private recoilRemaining = 0;
   private recoilDuration = 0.28;
@@ -291,29 +331,62 @@ export class WizardViewmodelController {
     if (!fistBone || !weaponBone) {
       throw new Error('Imported Wizard viewmodel is missing Fist.R or Weapon.R bone.');
     }
+    this.fistBone = fistBone;
 
+    // Step 1: Evaluate full Idle_Weapon at t=0, snapshot posed bone transforms, and write them
+    // permanently back onto the bones after detaching the setup mixer so UpperArm.R, LowerArm.R,
+    // Shoulder.R, and Weapon.R keep the exact natural grip posture forever.
+    const fullIdleClip =
+      gltf.animations.find((clip) => clip.name === 'Idle_Weapon') ??
+      gltf.animations.find((clip) => clip.name === 'Idle');
+    if (fullIdleClip) {
+      const setupMixer = new THREE.AnimationMixer(this.clonedScene);
+      const setupAction = setupMixer.clipAction(fullIdleClip);
+      setupAction.enabled = true;
+      setupAction.play();
+      setupMixer.update(0);
+
+      const bakedPose = skinnedMesh.skeleton.bones.map((bone) => ({
+        bone,
+        pos: bone.position.clone(),
+        quat: bone.quaternion.clone(),
+        scale: bone.scale.clone(),
+      }));
+
+      setupMixer.stopAllAction();
+      setupMixer.uncacheRoot(this.clonedScene);
+
+      for (const entry of bakedPose) {
+        entry.bone.position.copy(entry.pos);
+        entry.bone.quaternion.copy(entry.quat);
+        entry.bone.scale.copy(entry.scale);
+      }
+    }
+
+    // Step 2: Initialize runtime animation mixer with wrist/finger-only tracks and apply t=0 rest pose
+    // BEFORE calibrating anchor & staff direction so runtime matches setup 1:1.
     const clips = createFirstPersonRightArmClips(gltf.animations);
     this.mixer = new THREE.AnimationMixer(this.clonedScene);
     for (const clip of clips) {
       this.actions.set(clip.name, this.mixer.clipAction(clip));
     }
 
-    // Apply Idle_Weapon rest grip immediately at t=0 before solving camera-space anchor
-    const idleName = this.actions.has('Idle_Weapon') ? 'Idle_Weapon' : clips[0]?.name;
-    if (idleName) {
-      const idleAction = this.actions.get(idleName)!;
-      idleAction.enabled = true;
-      idleAction.setLoop(THREE.LoopRepeat, Infinity);
-      idleAction.play();
-      this.currentAction = idleAction;
-      this.currentActionName = idleName;
-      this.mixer.update(0);
-    }
+    const bounds = this.compactStaffGeo.boundingBox;
+    const tipZ = bounds ? bounds.max.z : 0.79;
+    this.staffMesh.scale.set(0.66, 0.66, 0.56);
+    this.staffMesh.position.set(0.01, 0, 0.02);
+    this.staffTip.position.set(0, 0, tipZ);
+    this.staffMesh.add(this.staffTip);
 
-    // Solve anchor translation so Fist.R sits cleanly in lower-right foreground
+    this.staffLight = new THREE.PointLight(0xf59e0b, 0.22, 3.2, 2);
+    this.staffTip.add(this.staffLight);
+
+    this.snapToRestPose();
+
+    // Step 3: Solve anchor translation so Fist.R sits cleanly above & right of the spell dock
     this.fpViewmodelRoot.updateMatrixWorld(true);
     const fistCamPos = new THREE.Vector3();
-    fistBone.getWorldPosition(fistCamPos);
+    this.fistBone.getWorldPosition(fistCamPos);
     this.anchor.position.set(
       TARGET_FIST_CAMERA_POS.x - fistCamPos.x,
       TARGET_FIST_CAMERA_POS.y - fistCamPos.y,
@@ -321,27 +394,95 @@ export class WizardViewmodelController {
     );
     this.fpViewmodelRoot.updateMatrixWorld(true);
 
-    // Orient compacted staff locally on Weapon.R so finial extends forward-upward-left without crosshair overlap
+    // Step 4: Orient compacted staff locally on posed Weapon.R so finial extends forward-upward cleanly
     const invWeaponMat = weaponBone.matrixWorld.clone().invert();
     const localStaffDir = TARGET_STAFF_CAMERA_DIR.clone().transformDirection(invWeaponMat).normalize();
     this.staffMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), localStaffDir);
-    this.staffMesh.scale.set(0.68, 0.68, 0.60);
-    this.staffMesh.position.set(0.01, 0, 0.02);
+    this.fpViewmodelRoot.updateMatrixWorld(true);
+  }
 
-    const bounds = this.compactStaffGeo.boundingBox;
-    const tipZ = bounds ? bounds.max.z : 0.79;
-    this.staffTip.position.set(0, 0, tipZ);
-    this.staffMesh.add(this.staffTip);
+  /**
+   * Computes a safe-area offset on motionPivot relative to the static anchor whenever viewport
+   * aspect or FOV changes so the hand and wand never intersect `#spell-hotbar` at any resolution.
+   */
+  public setViewport(viewportWidth: number, viewportHeight: number, fovDeg: number): void {
+    if (this.disposed || viewportWidth <= 0 || viewportHeight <= 0) return;
 
-    this.staffLight = new THREE.PointLight(0xf59e0b, 0.25, 3.2, 2);
-    this.staffTip.add(this.staffLight);
+    const dockBounds = computeSpellDockNdcBounds(viewportWidth, viewportHeight);
+    const aspect = viewportWidth / viewportHeight;
+    const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(fovDeg * 0.5));
+
+    // Temporarily measure staff extrema at zero motionPivot offset relative to camera origin
+    const prevPos = this.motionPivot.position.clone();
+    const prevRot = this.motionPivot.rotation.clone();
+    this.motionPivot.position.set(0, 0, 0);
+    this.motionPivot.rotation.set(0, 0, 0, 'YXZ');
+    this.fpViewmodelRoot.updateMatrixWorld(true);
+
+    const posAttr = this.compactStaffGeo.getAttribute('position');
+    const localToCam = new THREE.Matrix4().multiplyMatrices(
+      this.fpViewmodelRoot.matrixWorld.clone().invert(),
+      this.staffMesh.matrixWorld
+    );
+    const v = new THREE.Vector3();
+    let minY = Infinity;
+    let minXInDockBand = Infinity;
+
+    for (let i = 0; i < posAttr.count; i++) {
+      v.fromBufferAttribute(posAttr, i).applyMatrix4(localToCam);
+      const camZ = Math.max(0.15, -v.z);
+      const ndcY = v.y / (camZ * tanHalfFov);
+      const ndcX = v.x / (camZ * tanHalfFov * aspect);
+
+      minY = Math.min(minY, ndcY);
+      if (ndcY <= dockBounds.topY + 0.04) {
+        minXInDockBand = Math.min(minXInDockBand, ndcX);
+      }
+    }
+
+    let safeOffsetX = 0;
+    let safeOffsetY = 0;
+    const dockRightSafeX = dockBounds.maxX + 0.05;
+    const dockTopSafeY = dockBounds.topY + 0.045;
+
+    // If the wand lower shaft enters the dock's horizontal band below the top clearance,
+    // lift vertically so it stays strictly above the spell dock while keeping right framing.
+    if (minY < dockTopSafeY && minXInDockBand < dockRightSafeX) {
+      const targetRaiseNdc = Math.max(0, dockTopSafeY - minY);
+      safeOffsetY = Math.min(0.065, targetRaiseNdc * 0.28);
+      safeOffsetX = Math.min(0.045, Math.max(0, (dockRightSafeX - minXInDockBand) * 0.35));
+    }
+
+    // Clamp excess horizontal drift on narrower viewports so Fist.R stays cleanly inside right viewport edge
+    const fistCam = new THREE.Vector3();
+    this.fistBone.getWorldPosition(fistCam);
+    fistCam.applyMatrix4(this.fpViewmodelRoot.matrixWorld.clone().invert());
+    const fistNdcX =
+      (fistCam.x + safeOffsetX) /
+      (Math.max(0.2, -fistCam.z) * Math.tan(THREE.MathUtils.degToRad(fovDeg * 0.5)) * aspect);
+    if (fistNdcX > 0.78) {
+      safeOffsetX -= (fistNdcX - 0.78) * 0.22;
+    }
+
+    this.baseMotionPos.set(safeOffsetX, safeOffsetY, 0);
+    if (this.recoilRemaining <= 0) {
+      this.motionPivot.position.copy(this.baseMotionPos);
+      this.motionPivot.rotation.copy(this.baseMotionRot);
+    } else {
+      this.motionPivot.position.copy(prevPos);
+      this.motionPivot.rotation.copy(prevRot);
+    }
     this.fpViewmodelRoot.updateMatrixWorld(true);
   }
 
   public setFirstPersonMode(enabled: boolean): void {
+    const enteringFirstPerson = enabled && !this.isFirstPerson;
     this.isFirstPerson = enabled;
     this.fpViewmodelRoot.visible = enabled;
     this.staffLight.intensity = enabled ? 0.22 : 0;
+    if (enteringFirstPerson || enabled) {
+      this.snapToRestPose();
+    }
   }
 
   public getStaffTipWorldPosition(out: THREE.Vector3): THREE.Vector3 {
@@ -367,7 +508,7 @@ export class WizardViewmodelController {
   public update(elapsed: number, delta: number, state: FirstPersonViewmodelState): void {
     if (this.disposed || !this.isFirstPerson || !this.fpViewmodelRoot.visible) return;
 
-    // 1. Update skeletal clip blending (finger/wrist articulation on right hand only)
+    // 1. Update skeletal clip blending (wrist & finger grip only; arm anchor remains rock-solid)
     if (this.recoilRemaining > 0) {
       this.recoilRemaining = Math.max(0, this.recoilRemaining - delta);
       if (this.recoilRemaining === 0) {
@@ -387,53 +528,55 @@ export class WizardViewmodelController {
 
     this.mixer.update(delta);
 
-    // 2. Drive crisp camera-space breathing, step sway, charging pose & recoil on motionPivot
+    // 2. Drive smooth camera-space breathing, step sway, charging pose & recoil on motionPivot
+    // using an internal phase starting at 0 so frame 1 never jumps downward relative to baseMotionPos.
+    this.fpIdlePhase += delta;
     if (state.speedRatio > 0.05 && !state.airborne) {
       this.fpBobPhase += delta * (6.6 + state.speedRatio * 4.1);
     }
 
-    const idleFloatY = Math.sin(elapsed * 2.0) * 0.005;
-    const idleFloatX = Math.cos(elapsed * 1.35) * 0.003;
-    const swayAmp = state.airborne ? 0.0025 : Math.min(1.25, state.speedRatio) * 0.01;
-    const walkSwayX = Math.cos(this.fpBobPhase * 0.5) * swayAmp;
-    const walkSwayY = Math.abs(Math.sin(this.fpBobPhase)) * -swayAmp * 0.82;
+    const idleFloatY = Math.sin(this.fpIdlePhase * 2.0) * 0.0028;
+    const idleFloatX = (1 - Math.cos(this.fpIdlePhase * 1.35)) * 0.0018;
+    const swayAmp = state.airborne ? 0.0025 : Math.min(1.25, state.speedRatio) * 0.0095;
+    const walkSwayX = Math.cos(this.fpBobPhase * 0.5) * swayAmp - (this.fpBobPhase === 0 ? swayAmp : 0);
+    const walkSwayY = Math.abs(Math.sin(this.fpBobPhase)) * -swayAmp * 0.72;
 
     let targetX = this.baseMotionPos.x + idleFloatX + walkSwayX;
     let targetY = this.baseMotionPos.y + idleFloatY + walkSwayY;
     let targetZ = this.baseMotionPos.z;
-    let targetRotX = this.baseMotionRot.x + Math.sin(elapsed * 2.0) * 0.01;
+    let targetRotX = this.baseMotionRot.x + Math.sin(this.fpIdlePhase * 2.0) * 0.005;
     let targetRotY = this.baseMotionRot.y;
     let targetRotZ = this.baseMotionRot.z;
 
     if (state.airborne) {
-      targetY -= 0.014;
-      targetRotX -= 0.04;
+      targetY -= 0.012;
+      targetRotX -= 0.036;
     }
 
     if (state.lightningCharging) {
       const c = 0.48 + state.lightningChargeRatio * 0.52;
-      const tremor = Math.sin(elapsed * 34) * 0.0026 * state.lightningChargeRatio;
-      targetX -= 0.036 * c - tremor;
-      targetY += 0.045 * c;
-      targetZ -= 0.038 * c;
+      const tremor = Math.sin(elapsed * 34) * 0.0024 * state.lightningChargeRatio;
+      targetX -= 0.032 * c - tremor;
+      targetY += 0.042 * c;
+      targetZ -= 0.034 * c;
       targetRotX += 0.14 * c;
-      targetRotY += 0.12 * c;
+      targetRotY += 0.11 * c;
       this.staffLight.color.setHex(0x67e8f9);
       this.staffLight.intensity = 0.85 + state.lightningChargeRatio * 1.45;
     } else if (state.spellCharging) {
       const c = 0.45 + state.spellChargeRatio * 0.55;
-      const tremor = Math.sin(elapsed * 28) * 0.002 * state.spellChargeRatio;
-      targetX -= 0.028 * c - tremor;
-      targetY += 0.032 * c;
-      targetZ -= 0.032 * c;
+      const tremor = Math.sin(elapsed * 28) * 0.0018 * state.spellChargeRatio;
+      targetX -= 0.024 * c - tremor;
+      targetY += 0.03 * c;
+      targetZ -= 0.028 * c;
       targetRotX += 0.11 * c;
-      targetRotY += 0.09 * c;
+      targetRotY += 0.08 * c;
       this.staffLight.color.setHex(0xf59e0b);
       this.staffLight.intensity = 0.8 + state.spellChargeRatio * 1.25;
     } else if (state.runeDrawing) {
-      targetX += 0.026;
-      targetY -= 0.024;
-      targetRotX -= 0.1;
+      targetX += 0.022;
+      targetY -= 0.016;
+      targetRotX -= 0.09;
       this.staffLight.color.setHex(0x7dd3fc);
       this.staffLight.intensity = 0.65;
     } else {
@@ -468,11 +611,11 @@ export class WizardViewmodelController {
       this.recoilRemaining <= 0
     ) {
       const dashEnv = Math.sin(state.dashProgress * Math.PI);
-      targetY -= 0.024 * dashEnv;
-      targetZ += 0.025 * dashEnv;
-      targetX -= state.dashLocalRight * 0.018 * dashEnv;
-      targetRotX -= 0.1 * dashEnv;
-      targetRotZ += state.dashLocalRight * 0.08 * dashEnv;
+      targetY -= 0.018 * dashEnv;
+      targetZ += 0.022 * dashEnv;
+      targetX -= state.dashLocalRight * 0.016 * dashEnv;
+      targetRotX -= 0.09 * dashEnv;
+      targetRotZ += state.dashLocalRight * 0.07 * dashEnv;
     }
 
     this.motionPivot.position.x = THREE.MathUtils.damp(this.motionPivot.position.x, targetX, 16, delta);
@@ -493,6 +636,36 @@ export class WizardViewmodelController {
     this.fpViewmodelRoot.removeFromParent();
     this.filteredArmGeo.dispose();
     this.compactStaffGeo.dispose();
+  }
+
+  private snapToRestPose(): void {
+    this.fpIdlePhase = 0;
+    this.fpBobPhase = 0;
+    this.recoilRemaining = 0;
+    this.motionPivot.position.copy(this.baseMotionPos);
+    this.motionPivot.rotation.copy(this.baseMotionRot);
+
+    this.mixer.stopAllAction();
+    this.currentAction = null;
+    this.currentActionName = null;
+
+    const idleName = this.actions.has('Idle_Weapon')
+      ? 'Idle_Weapon'
+      : this.actions.keys().next().value ?? null;
+    if (idleName) {
+      const idleAction = this.actions.get(idleName)!;
+      idleAction.reset();
+      idleAction.enabled = true;
+      idleAction.setLoop(THREE.LoopRepeat, Infinity);
+      idleAction.setEffectiveTimeScale(1);
+      idleAction.setEffectiveWeight(1);
+      idleAction.play();
+      this.currentAction = idleAction;
+      this.currentActionName = idleName;
+      this.mixer.update(0);
+    }
+
+    this.fpViewmodelRoot.updateMatrixWorld(true);
   }
 
   private pickLocomotionClip(speedRatio: number): string | null {

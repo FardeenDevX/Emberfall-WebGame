@@ -4,6 +4,7 @@ import test from 'node:test';
 import * as THREE from 'three';
 import { type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import {
+  computeSpellDockNdcBounds,
   createCompactFirstPersonStaffGeometry,
   createFirstPersonRightArmClips,
   extractRightArmSkinIndices,
@@ -332,7 +333,7 @@ test('createCompactFirstPersonStaffGeometry shortens tail behind grip and preser
   assert.ok(compact.getAttribute('uv'), 'UV attribute remains intact on compact staff');
 });
 
-test('createFirstPersonRightArmClips prevents third-person arm swings and body motion from disturbing FP framing', () => {
+test('createFirstPersonRightArmClips prevents third-person arm swings and idle loops from disturbing FP anchor', () => {
   const { gltf, bin } = loadRawWizardGltf();
   const { gltfStub } = buildSceneAndAnimationsFromRawWizard(gltf, bin);
 
@@ -344,40 +345,23 @@ test('createFirstPersonRightArmClips prevents third-person arm swings and body m
 
   assert.ok(idle && spell1 && spell2 && attack, 'expected Wizard clips are retained');
 
-  for (const track of idle.tracks) {
-    const bone = normalizeWizardNodeName(track.name.slice(0, track.name.lastIndexOf('.')));
-    assert.ok(!['root', 'torso', 'head', 'upperarml', 'shoulderr'].includes(bone));
-  }
-
-  for (const actionClip of [spell1, spell2, attack]) {
-    for (const track of actionClip.tracks) {
+  for (const clip of [idle, spell1, spell2, attack]) {
+    for (const track of clip.tracks) {
       const bone = normalizeWizardNodeName(track.name.slice(0, track.name.lastIndexOf('.')));
       assert.ok(
         ['fistr', 'fist1r', 'fist2r', 'thumb1r', 'thumb2r'].includes(bone),
-        `${actionClip.name} only animates fingers/wrist (${bone}), never knocking UpperArm.R offscreen`
+        `${clip.name} only animates wrist/fingers (${bone}), keeping UpperArm.R/LowerArm.R locked to anchor`
       );
     }
   }
 });
 
-test('WizardViewmodelController frames hand, staff tip, and hidden attachments across all target viewports', () => {
+test('WizardViewmodelController starts above the HUD spell dock without downward jump across all 4 viewports', () => {
   const { gltf, bin } = loadRawWizardGltf();
-  const { scene, gltfStub, skinnedMesh } = buildSceneAndAnimationsFromRawWizard(gltf, bin);
+  const { scene, gltfStub, skinnedMesh, staffMesh } = buildSceneAndAnimationsFromRawWizard(gltf, bin);
 
   const controller = new WizardViewmodelController(scene, gltfStub);
   controller.setFirstPersonMode(true);
-  controller.update(0.25, 0.016, {
-    speedRatio: 0,
-    airborne: false,
-    spellCharging: false,
-    spellChargeRatio: 0,
-    lightningCharging: false,
-    lightningChargeRatio: 0,
-    runeDrawing: false,
-    dashActive: false,
-    dashProgress: 0,
-    dashLocalRight: 0,
-  });
 
   // Verify non-arm meshes on cloned scene are hidden
   const visibleNamedMeshes: string[] = [];
@@ -405,39 +389,125 @@ test('WizardViewmodelController frames hand, staff tip, and hidden attachments a
     [1920, 1080],
   ];
 
+  const idleState = {
+    speedRatio: 0,
+    airborne: false,
+    spellCharging: false,
+    spellChargeRatio: 0,
+    lightningCharging: false,
+    lightningChargeRatio: 0,
+    runeDrawing: false,
+    dashActive: false,
+    dashProgress: 0,
+    dashLocalRight: 0,
+  };
+
   const fistWorld = new THREE.Vector3();
   const tipWorld = new THREE.Vector3();
+  const staffVert = new THREE.Vector3();
+  const GAME_FOV = 58;
 
   for (const [width, height] of targetResolutions) {
-    const camera = new THREE.PerspectiveCamera(72, width / height, 0.1, 220);
+    controller.setViewport(width, height, GAME_FOV);
+    controller.setFirstPersonMode(true);
+
+    const camera = new THREE.PerspectiveCamera(GAME_FOV, width / height, 0.1, 180);
     camera.position.set(0, 1.56, 0);
     camera.add(controller.fpViewmodelRoot);
     camera.updateMatrixWorld(true);
-
     controller.fpViewmodelRoot.updateMatrixWorld(true);
-    fistBone.getWorldPosition(fistWorld);
-    controller.getStaffTipWorldPosition(tipWorld);
 
-    const fistCam = fistWorld.clone().applyMatrix4(camera.matrixWorldInverse);
-    const tipCam = tipWorld.clone().applyMatrix4(camera.matrixWorldInverse);
+    const dockBounds = computeSpellDockNdcBounds(width, height);
+    const staffPosAttr = staffMesh.geometry.getAttribute('position');
 
-    assert.ok(fistCam.z < -0.15, `${width}x${height}: fist stays cleanly in front of near=0.1`);
-    assert.ok(tipCam.z < -0.15, `${width}x${height}: staff tip stays cleanly in front of near=0.1`);
+    const checkCurrentPose = (stepLabel: string) => {
+      camera.updateMatrixWorld(true);
+      controller.fpViewmodelRoot.updateMatrixWorld(true);
+      fistBone.getWorldPosition(fistWorld);
+      controller.getStaffTipWorldPosition(tipWorld);
 
-    const fistNdc = fistWorld.clone().project(camera);
-    const tipNdc = tipWorld.clone().project(camera);
+      const fistCam = fistWorld.clone().applyMatrix4(camera.matrixWorldInverse);
+      const tipCam = tipWorld.clone().applyMatrix4(camera.matrixWorldInverse);
+      assert.ok(fistCam.z < -0.15, `${width}x${height} ${stepLabel}: fist in front of near=0.1`);
+      assert.ok(tipCam.z < -0.15, `${width}x${height} ${stepLabel}: tip in front of near=0.1`);
 
+      const fistNdc = fistWorld.clone().project(camera);
+      const tipNdc = tipWorld.clone().project(camera);
+
+      assert.ok(
+        fistNdc.x >= 0.35 && fistNdc.x <= 0.85,
+        `${width}x${height} ${stepLabel}: fist NDC X (${fistNdc.x.toFixed(3)}) in right safe region`
+      );
+      assert.ok(
+        fistNdc.y > dockBounds.topY + 0.08 && fistNdc.y <= -0.15,
+        `${width}x${height} ${stepLabel}: fist NDC Y (${fistNdc.y.toFixed(3)}) stays cleanly above spell dock top (${dockBounds.topY.toFixed(3)})`
+      );
+      assert.ok(
+        Math.hypot(tipNdc.x, tipNdc.y) >= 0.25,
+        `${width}x${height} ${stepLabel}: staff tip (${tipNdc.x.toFixed(3)}, ${tipNdc.y.toFixed(3)}) never obstructs crosshair`
+      );
+
+      // Verify EVERY vertex of the staff geometry avoids the `#spell-hotbar` rectangle & stays above dock
+      let staffMinY = Infinity;
+      for (let i = 0; i < staffPosAttr.count; i++) {
+        staffVert.fromBufferAttribute(staffPosAttr, i).applyMatrix4(staffMesh.matrixWorld);
+        const vertCam = staffVert.clone().applyMatrix4(camera.matrixWorldInverse);
+        assert.ok(vertCam.z < -0.12, `${width}x${height} ${stepLabel}: staff vertex not clipped by near plane`);
+        const vertNdc = staffVert.clone().project(camera);
+        staffMinY = Math.min(staffMinY, vertNdc.y);
+
+        const insideSpellDock =
+          vertNdc.x >= dockBounds.minX - 0.02 &&
+          vertNdc.x <= dockBounds.maxX + 0.02 &&
+          vertNdc.y <= dockBounds.topY + 0.02;
+        assert.ok(
+          !insideSpellDock,
+          `${width}x${height} ${stepLabel}: staff vertex (${vertNdc.x.toFixed(3)}, ${vertNdc.y.toFixed(3)}) must not intersect spell dock`
+        );
+      }
+
+      assert.ok(
+        staffMinY >= dockBounds.topY - 0.01,
+        `${width}x${height} ${stepLabel}: lowest staff pommel (${staffMinY.toFixed(3)}) remains above/clear of spell dock (${dockBounds.topY.toFixed(3)})`
+      );
+
+      return { fistNdc: fistNdc.clone(), tipNdc: tipNdc.clone() };
+    };
+
+    const initialPose = checkCurrentPose('initial_load');
+
+    // Simulate entering FP after 24.5s on Title Screen and running full 3s Idle_Weapon cycle
+    for (let f = 1; f <= 180; f++) {
+      controller.update(24.5 + f * 0.016, 0.016, idleState);
+      if (f === 1) {
+        const frame1Pose = checkCurrentPose('frame_1');
+        assert.ok(
+          Math.abs(frame1Pose.fistNdc.y - initialPose.fistNdc.y) < 0.005,
+          `${width}x${height}: zero sudden downward drop on frame 1`
+        );
+      } else if (f === 60 || f === 120 || f === 180) {
+        const laterPose = checkCurrentPose(`frame_${f}`);
+        assert.ok(
+          Math.abs(laterPose.fistNdc.y - initialPose.fistNdc.y) < 0.02,
+          `${width}x${height} frame_${f}: idle loop stays anchored without drooping (${laterPose.fistNdc.y.toFixed(3)} vs ${initialPose.fistNdc.y.toFixed(3)})`
+        );
+      }
+    }
+
+    // Verify F5 toggle after recoil resets cleanly to the identical initial rest pose
+    controller.triggerCastRecoil('lightning');
+    for (let f = 0; f < 4; f++) {
+      controller.update(28.0 + f * 0.016, 0.016, idleState);
+    }
+    controller.setFirstPersonMode(false);
+    controller.setFirstPersonMode(true);
+    const reenteredPose = checkCurrentPose('after_f5_toggle');
     assert.ok(
-      fistNdc.x >= 0.18 && fistNdc.x <= 0.85,
-      `${width}x${height}: fist NDC X (${fistNdc.x.toFixed(3)}) sits cleanly on right side`
-    );
-    assert.ok(
-      fistNdc.y >= -0.95 && fistNdc.y <= -0.2,
-      `${width}x${height}: fist NDC Y (${fistNdc.y.toFixed(3)}) sits cleanly in lower foreground`
-    );
-    assert.ok(
-      Math.hypot(tipNdc.x, tipNdc.y) >= 0.22,
-      `${width}x${height}: staff tip (${tipNdc.x.toFixed(3)}, ${tipNdc.y.toFixed(3)}) never obstructs crosshair`
+      Math.hypot(
+        reenteredPose.fistNdc.x - initialPose.fistNdc.x,
+        reenteredPose.fistNdc.y - initialPose.fistNdc.y
+      ) < 0.003,
+      `${width}x${height}: returning from third-person via F5 restores exact initial wand pose`
     );
 
     camera.remove(controller.fpViewmodelRoot);
@@ -445,3 +515,4 @@ test('WizardViewmodelController frames hand, staff tip, and hidden attachments a
 
   controller.dispose();
 });
+

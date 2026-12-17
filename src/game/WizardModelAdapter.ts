@@ -459,6 +459,10 @@ export async function createImportedPlayableWizard(
         isFirstPerson
           ? fpViewmodel.getStaffTipWorldPosition(out)
           : model.getStaffTipWorldPosition(out),
+      setFirstPersonViewport: (width, height, fovDeg) => {
+        fallback.setFirstPersonViewport?.(width, height, fovDeg);
+        fpViewmodel.setViewport(width, height, fovDeg);
+      },
       setFirstPersonMode: (enabled) => {
         isFirstPerson = enabled;
         fallback.setFirstPersonMode?.(enabled);

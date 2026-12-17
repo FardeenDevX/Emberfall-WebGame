@@ -7,6 +7,7 @@ export interface PlayableWizardRig {
   replaceThirdPersonVisual?: (visual: THREE.Object3D) => void;
   getStaffTipWorldPosition: (out: THREE.Vector3) => THREE.Vector3;
   setFirstPersonMode?: (enabled: boolean) => void;
+  setFirstPersonViewport?: (width: number, height: number, fovDeg: number) => void;
   setMovementState: (speedRatio: number, isAirborne: boolean) => void;
   setUpperBodyAimYawOffset: (yawOffset: number, pitch: number) => void;
   setSpellState?: (charging: boolean, chargeRatio: number, runeDrawing: boolean) => void;
@@ -1286,7 +1287,7 @@ export function createPlayableWizard(
 
   const fpArmPivot = new THREE.Group();
   fpArmPivot.rotation.order = 'YXZ';
-  const fpBaseArmPos = new THREE.Vector3(0.27, -0.142, -0.25);
+  const fpBaseArmPos = new THREE.Vector3(0.28, -0.092, -0.32);
   const fpBaseArmRot = new THREE.Euler(1.38, 0.38, 0.24, 'YXZ');
   fpArmPivot.position.copy(fpBaseArmPos);
   fpArmPivot.rotation.copy(fpBaseArmRot);
@@ -1462,6 +1463,15 @@ export function createPlayableWizard(
     fpViewmodelRoot.visible = enabled;
     staffLight.intensity = enabled ? 0 : 0.9;
     fpWandLight.intensity = enabled ? 0.28 : 0;
+    if (enabled) {
+      fpBobPhase = 0;
+      castRecoil = 0;
+      fpWandPose = 0;
+      fpArmPivot.position.copy(fpBaseArmPos);
+      fpArmPivot.rotation.copy(fpBaseArmRot);
+      fpWristPivot.rotation.set(0, 0, 0);
+      fpWandGroup.quaternion.copy(fpWandRestQuaternion);
+    }
   };
 
   const setMovementState = (speedRatio: number, isAirborne: boolean) => {

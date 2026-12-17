@@ -562,6 +562,9 @@ export class SandboxEngine {
     if (this.wizard.fpViewmodelRoot) {
       this.camera.add(this.wizard.fpViewmodelRoot);
     }
+    const initWidth = this.container.clientWidth || window.innerWidth;
+    const initHeight = this.container.clientHeight || window.innerHeight;
+    this.wizard.setFirstPersonViewport?.(initWidth, initHeight, this.camera.fov);
 
     this.debris = new DebrisManager(this.scene, this.physics);
     this.fireballs = new FireballSystem(this.scene, this.physics, this.debris, this.audio);
@@ -830,6 +833,13 @@ export class SandboxEngine {
 
   private applyCameraModeVisuals(): void {
     const fpActive = this.cameraMode === 'first_person' && this.playing;
+    if (fpActive) {
+      const width =
+        this.container?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1280);
+      const height =
+        this.container?.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 720);
+      this.wizard?.setFirstPersonViewport?.(width, height, this.camera?.fov ?? this.baseCameraFov);
+    }
     this.wizard?.setFirstPersonMode?.(fpActive);
     this.fireballs?.setFirstPersonMode(fpActive);
     this.lightning?.setFirstPersonMode(fpActive);
@@ -1121,6 +1131,7 @@ export class SandboxEngine {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
+    this.wizard?.setFirstPersonViewport?.(width, height, this.camera.fov);
   };
 
   private handleContextLost = (e: Event) => {
