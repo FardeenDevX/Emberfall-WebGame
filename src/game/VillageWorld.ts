@@ -1,3 +1,4 @@
+import {assetUrl} from './AssetPaths';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { PhysicsWorld } from './PhysicsWorld';
@@ -645,8 +646,8 @@ export function createVillageWorld(
   };
   const loader = new GLTFLoader();
   const treeModelsReady = Promise.allSettled([
-    loader.loadAsync('/assets/environment/quaternius-stylized-nature/Pine_1.gltf'),
-    loader.loadAsync('/assets/environment/quaternius-stylized-nature/CommonTree_1.gltf'),
+    loader.loadAsync(assetUrl('/assets/environment/quaternius-stylized-nature/Pine_1.gltf')),
+    loader.loadAsync(assetUrl('/assets/environment/quaternius-stylized-nature/CommonTree_1.gltf')),
   ]).then((results) => {
     const pineResult = results[0];
     const oakResult = results[1];
@@ -760,8 +761,8 @@ export function createVillageWorld(
 
   const bushReplacementIndexes = new Set([4, 12, 20, 30, 40]);
   const bushModelsReady = Promise.allSettled([
-    loader.loadAsync('/assets/environment/quaternius-stylized-nature/Bush_Common.gltf'),
-    loader.loadAsync('/assets/environment/quaternius-stylized-nature/Bush_Common_Flowers.gltf'),
+    loader.loadAsync(assetUrl('/assets/environment/quaternius-stylized-nature/Bush_Common.gltf')),
+    loader.loadAsync(assetUrl('/assets/environment/quaternius-stylized-nature/Bush_Common_Flowers.gltf')),
   ]).then((results) => {
     const bushResult = results[0];
     const flowerResult = results[1];

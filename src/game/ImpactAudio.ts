@@ -1,32 +1,33 @@
+import {assetUrl} from './AssetPaths';
 export type SurfaceMaterial = 'wood' | 'stone' | 'roof_tile' | 'metal' | 'foliage' | 'ground';
 
 const SOUND_ASSETS = {
-  uiClick: '/assets/audio/kenney/ui/click1.ogg',
-  spellSelect: '/assets/audio/kenney/ui/click2.ogg',
-  uiMouseDown: '/assets/audio/kenney/ui/mouseclick1.ogg',
-  uiMouseRelease: '/assets/audio/kenney/ui/mouserelease1.ogg',
+  uiClick: assetUrl('/assets/audio/kenney/ui/click1.ogg'),
+  spellSelect: assetUrl('/assets/audio/kenney/ui/click2.ogg'),
+  uiMouseDown: assetUrl('/assets/audio/kenney/ui/mouseclick1.ogg'),
+  uiMouseRelease: assetUrl('/assets/audio/kenney/ui/mouserelease1.ogg'),
   footsteps: {
     grass: [
-      '/assets/audio/kenney/impact/footstep_grass_000.ogg',
-      '/assets/audio/kenney/impact/footstep_grass_001.ogg',
-      '/assets/audio/kenney/impact/footstep_grass_002.ogg',
+      assetUrl('/assets/audio/kenney/impact/footstep_grass_000.ogg'),
+      assetUrl('/assets/audio/kenney/impact/footstep_grass_001.ogg'),
+      assetUrl('/assets/audio/kenney/impact/footstep_grass_002.ogg'),
     ],
     stone: [
-      '/assets/audio/kenney/impact/footstep_concrete_000.ogg',
-      '/assets/audio/kenney/impact/footstep_concrete_001.ogg',
-      '/assets/audio/kenney/impact/footstep_concrete_002.ogg',
+      assetUrl('/assets/audio/kenney/impact/footstep_concrete_000.ogg'),
+      assetUrl('/assets/audio/kenney/impact/footstep_concrete_001.ogg'),
+      assetUrl('/assets/audio/kenney/impact/footstep_concrete_002.ogg'),
     ],
     wood: [
-      '/assets/audio/kenney/impact/footstep_wood_000.ogg',
-      '/assets/audio/kenney/impact/footstep_wood_001.ogg',
-      '/assets/audio/kenney/impact/footstep_wood_002.ogg',
+      assetUrl('/assets/audio/kenney/impact/footstep_wood_000.ogg'),
+      assetUrl('/assets/audio/kenney/impact/footstep_wood_001.ogg'),
+      assetUrl('/assets/audio/kenney/impact/footstep_wood_002.ogg'),
     ],
   },
   impacts: {
-    wood: '/assets/audio/kenney/impact/impactPlank_medium_000.ogg',
-    stone: '/assets/audio/kenney/impact/impactGeneric_light_000.ogg',
-    roof: '/assets/audio/kenney/impact/impactGeneric_light_000.ogg',
-    metal: '/assets/audio/kenney/impact/impactMetal_light_000.ogg',
+    wood: assetUrl('/assets/audio/kenney/impact/impactPlank_medium_000.ogg'),
+    stone: assetUrl('/assets/audio/kenney/impact/impactGeneric_light_000.ogg'),
+    roof: assetUrl('/assets/audio/kenney/impact/impactGeneric_light_000.ogg'),
+    metal: assetUrl('/assets/audio/kenney/impact/impactMetal_light_000.ogg'),
   },
 } as const;
 

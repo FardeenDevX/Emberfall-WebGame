@@ -1,3 +1,4 @@
+import {assetUrl} from './AssetPaths';
 import { GAME_CONFIG } from './GameConfig';
 
 export type ActiveModalId = 'none' | 'help' | 'settings' | 'grimoire';
@@ -72,7 +73,7 @@ export function buildGrimoirePages(
     name: 'Fireball',
     school: 'Pyromancy · Projectile Evocation',
     subtitle: 'Charged Solar Ember Sphere',
-    icon: '/assets/ui/spell-icons/fireball.png',
+    icon: assetUrl('/assets/ui/spell-icons/fireball.png'),
     iconHue: '330deg',
     accentHex: '#f4a064',
     inkAccentHex: '#8d3510',
@@ -107,7 +108,7 @@ export function buildGrimoirePages(
     name: 'Stormcall',
     school: 'Tempest Conjuration · Instant Arc',
     subtitle: 'Branching Skyward Lightning',
-    icon: '/assets/ui/spell-icons/stormcall.png',
+    icon: assetUrl('/assets/ui/spell-icons/stormcall.png'),
     iconHue: '130deg',
     accentHex: '#75d9e7',
     inkAccentHex: '#135568',
@@ -141,7 +142,7 @@ export function buildGrimoirePages(
     name: 'Arcane Rune',
     school: 'Sacred Geometry · Glyph Detonation',
     subtitle: 'Projected Sigil & Silhouette Blast',
-    icon: '/assets/ui/spell-icons/rune.png',
+    icon: assetUrl('/assets/ui/spell-icons/rune.png'),
     iconHue: '220deg',
     accentHex: '#c0a3ed',
     inkAccentHex: '#4f297d',
@@ -182,7 +183,7 @@ export function buildGrimoirePages(
     name: 'Aetherstep',
     school: 'Spatial Translocation · Mobility',
     subtitle: 'Instantaneous Arc-Step Surge',
-    icon: '/assets/ui/spell-icons/aetherstep.png',
+    icon: assetUrl('/assets/ui/spell-icons/aetherstep.png'),
     iconHue: '0deg',
     accentHex: '#cfb875',
     inkAccentHex: '#6c4f17',
