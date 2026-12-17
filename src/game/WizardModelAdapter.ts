@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { createPlayableWizard, type PlayableWizardRig } from './Wizard';
+import { WizardFirstPersonViewmodel, type WizardViewmodelState } from './WizardViewmodel';
 
 const WIZARD_MODEL_URL = '/assets/characters/wizard/Wizard.gltf';
 const MODEL_SCALE = 0.72;
@@ -123,19 +124,7 @@ async function acquireWizardScene(): Promise<{
   }
 }
 
-interface WizardModelState {
-  speedRatio: number;
-  airborne: boolean;
-  spellCharging: boolean;
-  spellChargeRatio: number;
-  lightningCharging: boolean;
-  lightningChargeRatio: number;
-  runeDrawing: boolean;
-  dashActive: boolean;
-  dashProgress: number;
-  dashLocalForward: number;
-  dashLocalRight: number;
-}
+type WizardModelState = WizardViewmodelState;
 
 class WizardModelVisual {
   public readonly visualRoot = new THREE.Group();
@@ -410,10 +399,11 @@ export async function createImportedPlayableWizard(
 ): Promise<PlayableWizardRig> {
   const fallbackOptions = { externalAnimation: true };
   const fallback = createPlayableWizard(isSoftwareGl, fallbackOptions);
+  let model: WizardModelVisual | null = null;
+  let viewmodel: WizardFirstPersonViewmodel | null = null;
 
   try {
     const { gltf, scene, release } = await acquireWizardScene();
-    let model: WizardModelVisual;
     try {
       model = new WizardModelVisual(scene, gltf, release, isSoftwareGl);
     } catch (error) {
@@ -422,12 +412,33 @@ export async function createImportedPlayableWizard(
       throw error;
     }
 
-    if (!fallback.replaceThirdPersonVisual) {
-      model.dispose();
-      throw new Error('Wizard rig does not expose a third-person visual replacement point.');
+    const viewmodelAsset = await acquireWizardScene();
+    try {
+      viewmodel = new WizardFirstPersonViewmodel(
+        viewmodelAsset.scene,
+        viewmodelAsset.gltf.animations,
+        viewmodelAsset.release
+      );
+    } catch (error) {
+      viewmodelAsset.scene.removeFromParent();
+      viewmodelAsset.release();
+      throw error;
     }
 
-    fallback.replaceThirdPersonVisual(model.visualRoot);
+    const importedModel = model;
+    const firstPersonViewmodel = viewmodel;
+    if (!importedModel || !firstPersonViewmodel) {
+      throw new Error('Wizard model and first-person viewmodel were not initialized.');
+    }
+    if (!fallback.replaceThirdPersonVisual) {
+      throw new Error('Wizard rig does not expose a third-person visual replacement point.');
+    }
+    if (!fallback.fpViewmodelRoot) {
+      throw new Error('Wizard rig does not expose a first-person viewmodel attachment point.');
+    }
+
+    fallback.replaceThirdPersonVisual(importedModel.visualRoot);
+    fallback.fpViewmodelRoot.clear();
 
     const state: WizardModelState = {
       speedRatio: 0,
@@ -447,13 +458,15 @@ export async function createImportedPlayableWizard(
 
     return {
       ...fallback,
+      fpViewmodelRoot: firstPersonViewmodel.root,
       getStaffTipWorldPosition: (out) =>
         isFirstPerson
-          ? fallback.getStaffTipWorldPosition(out)
-          : model.getStaffTipWorldPosition(out),
+          ? firstPersonViewmodel.getStaffTipWorldPosition(out)
+          : importedModel.getStaffTipWorldPosition(out),
       setFirstPersonMode: (enabled) => {
         isFirstPerson = enabled;
         fallback.setFirstPersonMode?.(enabled);
+        firstPersonViewmodel.setVisible(enabled);
       },
       setMovementState: (speedRatio, isAirborne) => {
         fallback.setMovementState(speedRatio, isAirborne);
@@ -462,7 +475,7 @@ export async function createImportedPlayableWizard(
       },
       setUpperBodyAimYawOffset: (yawOffset, pitch) => {
         fallback.setUpperBodyAimYawOffset(yawOffset, pitch);
-        model.setAim(yawOffset, pitch);
+        importedModel.setAim(yawOffset, pitch);
       },
       setSpellState: (charging, chargeRatio, runeDrawing) => {
         fallback.setSpellState?.(charging, chargeRatio, runeDrawing);
@@ -481,24 +494,29 @@ export async function createImportedPlayableWizard(
         state.dashProgress = progress;
         state.dashLocalForward = localForward;
         state.dashLocalRight = localRight;
-        model.setDash(active, progress, localForward, localRight);
+        importedModel.setDash(active, progress, localForward, localRight);
       },
       triggerCastRecoil: (kind) => {
         fallback.triggerCastRecoil?.(kind);
-        model.triggerCastRecoil();
+        importedModel.triggerCastRecoil();
+        firstPersonViewmodel.triggerCastRecoil(kind);
       },
       update: (elapsed, delta) => {
         fallback.update(elapsed, delta);
-        model.update(delta, state);
+        importedModel.update(delta, state);
+        firstPersonViewmodel.update(elapsed, delta, state);
       },
       dispose: () => {
         if (disposed) return;
         disposed = true;
-        model.dispose();
+        firstPersonViewmodel.dispose();
+        importedModel.dispose();
         fallback.dispose();
       },
     };
   } catch (error) {
+    viewmodel?.dispose();
+    model?.dispose();
     fallbackOptions.externalAnimation = false;
     console.error('Could not load the imported Wizard model; using the procedural character.', error);
     return fallback;
