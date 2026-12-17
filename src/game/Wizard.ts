@@ -1459,7 +1459,7 @@ export function createPlayableWizard(
   const setFirstPersonMode = (enabled: boolean) => {
     isFirstPerson = enabled;
     root.visible = !enabled;
-    fpViewmodelRoot.visible = enabled;
+    fpViewmodelRoot.visible = enabled && !options.externalAnimation;
     staffLight.intensity = enabled ? 0 : 1.65;
     fpWandLight.intensity = enabled ? 0.28 : 0;
   };
@@ -1526,10 +1526,12 @@ export function createPlayableWizard(
       orbitalRing.rotation.y += delta * 0.9 * chargeBoost;
     }
 
-    fpWandCrystal.rotation.y += delta * (isSpellCharging ? 1.25 * chargeBoost : 0.38);
-    fpWandCrystal.scale.set(0.84 * crystalScale, 1.36 * crystalScale, 0.84 * crystalScale);
-    fpOrbitalRing.rotation.z -= delta * (isSpellCharging ? 0.95 * chargeBoost : 0.28);
-    fpOrbitalRing.rotation.y += delta * (isSpellCharging ? 0.62 * chargeBoost : 0.2);
+    if (!options.externalAnimation) {
+      fpWandCrystal.rotation.y += delta * (isSpellCharging ? 1.25 * chargeBoost : 0.38);
+      fpWandCrystal.scale.set(0.84 * crystalScale, 1.36 * crystalScale, 0.84 * crystalScale);
+      fpOrbitalRing.rotation.z -= delta * (isSpellCharging ? 0.95 * chargeBoost : 0.28);
+      fpOrbitalRing.rotation.y += delta * (isSpellCharging ? 0.62 * chargeBoost : 0.2);
+    }
 
     if (landingSquash > 0) {
       landingSquash = Math.max(0, landingSquash - delta * 4.2);
@@ -1546,7 +1548,7 @@ export function createPlayableWizard(
     }
 
     // First-person 3-stage Forearm, Hand & Wand Animation (Resting -> Charging -> Release/Recoil)
-    if (isFirstPerson && fpViewmodelRoot.visible) {
+    if (!options.externalAnimation && isFirstPerson && fpViewmodelRoot.visible) {
       const idleFloatY = Math.sin(elapsed * 2.0) * 0.006;
       const idleFloatX = Math.cos(elapsed * 1.3) * 0.003;
       const swayAmp = airborne ? 0.003 : Math.min(1.3, moveSpeedRatio) * 0.011;
