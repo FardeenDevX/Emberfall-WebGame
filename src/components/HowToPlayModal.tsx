@@ -1,3 +1,4 @@
+import {assetUrl} from '../game/AssetPaths';
 import React from 'react';
 import { X, Compass, Mouse, Flame, Wand2, Camera, Zap } from 'lucide-react';
 import { GAME_CONFIG } from '../game/GameConfig';
@@ -24,7 +25,7 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({ onClose }) => {
           </button>
         </div>
         <img
-          src="/assets/ui/ornaments/divider_ornate_gold.png"
+          src={assetUrl('/assets/ui/ornaments/divider_ornate_gold.png')}
           alt=""
           aria-hidden="true"
           className="mb-3 h-2 w-full object-fill opacity-75"

@@ -1,3 +1,4 @@
+import {assetUrl} from '../game/AssetPaths';
 import React from 'react';
 import { X } from 'lucide-react';
 import { EmberfallSettings } from '../game/GameConfig';
@@ -39,7 +40,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         <img
-          src="/assets/ui/ornaments/divider_ornate_gold.png"
+          src={assetUrl('/assets/ui/ornaments/divider_ornate_gold.png')}
           alt=""
           aria-hidden="true"
           className="mb-3 h-2 w-full object-fill opacity-75"

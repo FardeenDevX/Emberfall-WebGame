@@ -1,3 +1,4 @@
+import {assetUrl} from '../game/AssetPaths';
 import React from 'react';
 import { Compass, HelpCircle, Settings } from 'lucide-react';
 
@@ -35,7 +36,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           </p>
 
           <img
-            src="/assets/ui/ornaments/divider_ornate_gold.png"
+            src={assetUrl('/assets/ui/ornaments/divider_ornate_gold.png')}
             alt=""
             aria-hidden="true"
             className="mx-auto my-3 h-2 w-full max-w-xs object-fill opacity-85"

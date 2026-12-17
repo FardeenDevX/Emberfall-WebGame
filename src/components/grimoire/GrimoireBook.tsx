@@ -1,3 +1,4 @@
+import {assetUrl} from '../../game/AssetPaths';
 import React from 'react';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { GAME_CONFIG } from '../../game/GameConfig';
@@ -49,7 +50,7 @@ export const GrimoireBook: React.FC<GrimoireBookProps> = ({
         <div className="flex min-w-0 items-center gap-1.5">
           <div className="grimoire-MiniSeal flex h-7 w-7 shrink-0 items-center justify-center rounded-sm border border-[#c6a355]/45 bg-[#16131a] lg:h-8 lg:w-8">
             <img
-              src="/assets/ui/spell-icons/grimoire.png"
+              src={assetUrl('/assets/ui/spell-icons/grimoire.png')}
               alt=""
               className="h-4 w-4 object-contain lg:h-5 lg:w-5"
               draggable={false}
@@ -128,7 +129,7 @@ export const GrimoireBook: React.FC<GrimoireBookProps> = ({
           >
             <div className="grimoire-cover-emblem flex h-20 w-20 items-center justify-center rounded-full border-2 border-[#deba6a]/70 bg-[#141118]/90 shadow-[0_0_28px_rgba(222,186,106,0.28)]">
               <img
-                src="/assets/ui/spell-icons/grimoire.png"
+                src={assetUrl('/assets/ui/spell-icons/grimoire.png')}
                 alt=""
                 className="h-12 w-12 object-contain"
                 draggable={false}

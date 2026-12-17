@@ -1,3 +1,4 @@
+import {assetUrl} from '../game/AssetPaths';
 import React, { useState } from 'react';
 import { HelpCircle, Settings, LogOut, MousePointerClick, BookOpen, X } from 'lucide-react';
 import { GAME_CONFIG } from '../game/GameConfig';
@@ -110,7 +111,7 @@ const SpellSlot: React.FC<SpellSlotProps> = ({
           style={cooldownStyle}
         >
           <img
-            src="/assets/ui/cooldown/cooldown_overlay_radial.png"
+            src={assetUrl('/assets/ui/cooldown/cooldown_overlay_radial.png')}
             alt=""
             draggable={false}
           />
@@ -168,15 +169,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           aria-label={`Mana ${telemetry.mana} of ${GAME_CONFIG.player.maxMana}`}
         >
           <div className="mana-orb" style={manaOrbStyle} aria-hidden="true">
-            <img src="/assets/ui/mana/globe_socket_back.png" alt="" draggable={false} />
+            <img src={assetUrl('/assets/ui/mana/globe_socket_back.png')} alt="" draggable={false} />
             <img
               className="mana-orb__liquid"
-              src="/assets/ui/mana/globe_liquid_cobalt.png"
+              src={assetUrl('/assets/ui/mana/globe_liquid_cobalt.png')}
               alt=""
               draggable={false}
             />
-            <img src="/assets/ui/mana/globe_glass_overlay.png" alt="" draggable={false} />
-            <img src="/assets/ui/mana/globe_bezel_ornate.png" alt="" draggable={false} />
+            <img src={assetUrl('/assets/ui/mana/globe_glass_overlay.png')} alt="" draggable={false} />
+            <img src={assetUrl('/assets/ui/mana/globe_bezel_ornate.png')} alt="" draggable={false} />
           </div>
           <div className="min-w-0">
             <div className="font-display text-[11px] uppercase tracking-[0.12em] text-[#d7bd70]">
@@ -207,7 +208,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               className="rpg-button min-h-10 px-2.5 py-1 text-[11px] sm:px-3"
             >
               <img
-                src="/assets/ui/spell-icons/grimoire.png"
+                src={assetUrl('/assets/ui/spell-icons/grimoire.png')}
                 alt=""
                 className="mr-1 h-4 w-4 object-contain"
                 draggable={false}
@@ -463,7 +464,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               spellId="fireball"
               keyLabel="1"
               name="Fireball"
-              icon="/assets/ui/spell-icons/fireball.png"
+              icon={assetUrl('/assets/ui/spell-icons/fireball.png')}
               accent="#f4a064"
               iconHue="330deg"
               manaCost={GAME_CONFIG.spells.fireball.manaCost}
@@ -481,7 +482,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               spellId="stormcall"
               keyLabel="2"
               name="Stormcall"
-              icon="/assets/ui/spell-icons/stormcall.png"
+              icon={assetUrl('/assets/ui/spell-icons/stormcall.png')}
               accent="#75d9e7"
               iconHue="130deg"
               manaCost={GAME_CONFIG.spells.lightning.manaCost}
@@ -499,7 +500,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               spellId="rune"
               keyLabel="R"
               name="Rune"
-              icon="/assets/ui/spell-icons/rune.png"
+              icon={assetUrl('/assets/ui/spell-icons/rune.png')}
               accent="#c0a3ed"
               iconHue="220deg"
               manaCost={GAME_CONFIG.spells.arcaneRune.manaCost}
@@ -517,7 +518,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               spellId="aetherstep"
               keyLabel="Q"
               name="Aetherstep"
-              icon="/assets/ui/spell-icons/aetherstep.png"
+              icon={assetUrl('/assets/ui/spell-icons/aetherstep.png')}
               accent="#cfb875"
               iconHue="0deg"
               manaCost={GAME_CONFIG.player.aetherstep.manaCost}

@@ -1,10 +1,11 @@
+import {assetUrl} from './AssetPaths';
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { createPlayableWizard, type PlayableWizardRig } from './Wizard';
 import { WizardViewmodelController } from './WizardViewmodel';
 
-const WIZARD_MODEL_URL = '/assets/characters/wizard/Wizard.gltf';
+const WIZARD_MODEL_URL = assetUrl('/assets/characters/wizard/Wizard.gltf');
 const MODEL_SCALE = 0.72;
 const CROSS_FADE_SECONDS = 0.2;
 
