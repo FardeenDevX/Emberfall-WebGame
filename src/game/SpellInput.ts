@@ -25,6 +25,7 @@ export class SpellInputController {
   private fireballHeldByPointer = false;
   private lightningHeldByKeyboard = false;
   private lightningHeldByPointer = false;
+  private lightningHeldByWebcam = false;
   private runeHeldByKeyboard = false;
   private runeHeldByWebcam = false;
   private runeHeldByPointer = false;
@@ -47,7 +48,11 @@ export class SpellInputController {
   }
 
   public get isLightningHeld(): boolean {
-    return this.lightningHeldByKeyboard || this.lightningHeldByPointer;
+    return (
+      this.lightningHeldByKeyboard ||
+      this.lightningHeldByPointer ||
+      this.lightningHeldByWebcam
+    );
   }
 
   public get isRuneHeld(): boolean {
@@ -239,6 +244,25 @@ export class SpellInputController {
     this.callbacks.onLightningCancel?.();
   }
 
+  public triggerWebcamLightning(isCharging: boolean): void {
+    if (!this.enabled) return;
+    if (isCharging) {
+      if (!this.isFireballHeld && !this.isRuneHeld && !this.isLightningHeld) {
+        this.lightningHeldByWebcam = true;
+        this.callbacks.onLightningChargeStart?.();
+      }
+    } else if (this.lightningHeldByWebcam) {
+      this.lightningHeldByWebcam = false;
+      this.callbacks.onLightningRelease?.();
+    }
+  }
+
+  public cancelWebcamLightning(): void {
+    if (!this.lightningHeldByWebcam) return;
+    this.lightningHeldByWebcam = false;
+    this.callbacks.onLightningCancel?.();
+  }
+
   public triggerPointerRuneStart(): void {
     if (!this.enabled || this.isRuneHeld || this.isFireballHeld || this.isLightningHeld) return;
     this.runeHeldByPointer = true;
@@ -254,8 +278,13 @@ export class SpellInputController {
   }
 
   public resetAll(): void {
-    if (this.lightningHeldByKeyboard || this.lightningHeldByPointer) {
+    if (
+      this.lightningHeldByKeyboard ||
+      this.lightningHeldByPointer ||
+      this.lightningHeldByWebcam
+    ) {
       if (this.lightningHeldByPointer) this.cancelPointerLightning();
+      else if (this.lightningHeldByWebcam) this.cancelWebcamLightning();
       else this.cancelLightningCharge();
     }
     this.cancelPointerFireball();

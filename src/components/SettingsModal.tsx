@@ -6,12 +6,16 @@ interface SettingsModalProps {
   settings: EmberfallSettings;
   onChange: (next: EmberfallSettings) => void;
   onClose: () => void;
+  onStartCalibration?: () => void;
+  onResetCalibration?: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   onChange,
   onClose,
+  onStartCalibration,
+  onResetCalibration,
 }) => {
   return (
     <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-[#06080f]/75">
@@ -97,22 +101,59 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <div>
               <div className="flex items-center justify-between text-xs mb-1">
-                <span className="text-slate-300">Gesture Sensitivity</span>
+                <span className="text-slate-300">Hand Tracking Sensitivity</span>
                 <span className="font-mono-num text-sky-300">
-                  {settings.gestureSensitivity.toFixed(2)}×
+                  {settings.handSensitivity.toFixed(2)}×
                 </span>
               </div>
               <input
                 type="range"
-                min={0.7}
-                max={1.4}
+                min={0.5}
+                max={2.0}
                 step={0.05}
-                value={settings.gestureSensitivity}
+                value={settings.handSensitivity}
                 onChange={(e) =>
-                  onChange({ ...settings, gestureSensitivity: parseFloat(e.target.value) })
+                  onChange({ ...settings, handSensitivity: parseFloat(e.target.value) })
                 }
                 className="w-full accent-sky-500"
               />
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between text-xs mb-1">
+                <span className="text-slate-300">Drawing Smoothness</span>
+                <span className="font-mono-num text-sky-300">
+                  {Math.round(settings.drawingSmoothness * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={settings.drawingSmoothness}
+                onChange={(e) =>
+                  onChange({ ...settings, drawingSmoothness: parseFloat(e.target.value) })
+                }
+                className="w-full accent-sky-500"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={onStartCalibration}
+                className="rpg-button py-2 text-[10px]"
+              >
+                Calibrate
+              </button>
+              <button
+                type="button"
+                onClick={onResetCalibration}
+                className="rpg-button py-2 text-[10px]"
+              >
+                Reset Calibration
+              </button>
             </div>
           </div>
 

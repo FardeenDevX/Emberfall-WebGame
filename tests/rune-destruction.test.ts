@@ -69,7 +69,11 @@ import { VillageTextureSet } from "../src/game/VillageTextures";
 import { VillageWorldHandles } from "../src/game/VillageWorld";
 import { createPlayableWizard, PlayableWizardRig } from "../src/game/Wizard";
 import { NormalizedLandmark } from "../src/vision/HandTracker";
-import { PlayerGestureRecognizer } from "../src/vision/GestureRecognizer";
+import {
+  mapRuneTrackingCoordinate,
+  OneEuroFilter,
+  PlayerGestureRecognizer,
+} from "../src/vision/GestureRecognizer";
 
 function createDummyTextures(): VillageTextureSet {
   const mk = () => new THREE.Texture() as unknown as THREE.CanvasTexture;
@@ -1526,6 +1530,91 @@ async function runTests() {
     assert.equal(fireballStartCount, 1, "Deliberate idle pinch starts Fireball charging once");
     assert.equal(fireballChargingObserved, true, "Pinch enters Fireball charging mode");
     assert.equal(runeStartedDuringPinch, false, "Fireball charging never starts Rune drawing");
+
+    // I-J: Stable thumbs-up/down starts and releases Stormcall without Rune or Fireball conflicts.
+    const makeThumbsUp = (x = 0.5) =>
+      makeHandLandmarks({
+        thumbTip: [x, 0.28],
+        indexTip: [0.46, 0.65],
+        indexExt: false,
+        middleExt: false,
+        ringExt: false,
+        pinkyExt: false,
+      });
+    const makeThumbsDown = (x = 0.5) =>
+      makeHandLandmarks({
+        thumbTip: [x, 0.76],
+        indexTip: [0.46, 0.65],
+        indexExt: false,
+        middleExt: false,
+        ringExt: false,
+        pinkyExt: false,
+      });
+
+    const stormRecognizer = new PlayerGestureRecognizer();
+    let stormStartCount = 0;
+    for (let t = 0; t <= 240; t += 40) {
+      const ev = stormRecognizer.update(
+        makeThumbsUp(),
+        { x: 0.5, y: 0.5 },
+        t,
+        1,
+        false,
+      );
+      if (ev.triggerLightning && ev.gesture === "thumbs_up") stormStartCount++;
+    }
+    assert.equal(stormStartCount, 1, "Stable thumbs-up starts Stormcall charging once");
+
+    let stormReleaseCount = 0;
+    for (let t = 280; t <= 520; t += 40) {
+      const ev = stormRecognizer.update(
+        makeThumbsDown(),
+        { x: 0.5, y: 0.5 },
+        t,
+        1,
+        false,
+      );
+      if (ev.triggerLightning && ev.gesture === "thumbs_down") stormReleaseCount++;
+      assert.equal(ev.startFireballCharge, false, "Thumbs-down never starts Fireball");
+      assert.equal(ev.startRuneDraw, false, "Thumbs-down never starts Rune drawing");
+    }
+    assert.equal(stormReleaseCount, 1, "Stable thumbs-down releases Stormcall once");
+
+    const stormLoss = new PlayerGestureRecognizer();
+    for (let t = 0; t <= 240; t += 40) {
+      stormLoss.update(makeThumbsUp(), { x: 0.5, y: 0.5 }, t, 1, false);
+    }
+    let stormCancelled = false;
+    for (let t = 280; t <= 600; t += 40) {
+      const ev = stormLoss.update(null, null, t, 1, false);
+      if (ev.cancelLightning) stormCancelled = true;
+    }
+    assert.equal(stormCancelled, true, "Tracking loss cancels Stormcall charging safely");
+
+    // Coordinate sensitivity, mirroring, calibration and adaptive filter checks.
+    const mappedNormal = mapRuneTrackingCoordinate(0.75, 0.25, 1, false);
+    const mappedMirrored = mapRuneTrackingCoordinate(0.75, 0.25, 1, true);
+    assert.equal(mappedMirrored.x, 0.25, "Mirrored mode maps without double mirroring");
+    assert.ok(
+      mapRuneTrackingCoordinate(0.75, 0.25, 2, false).x > mappedNormal.x,
+      "Higher hand sensitivity expands cursor travel",
+    );
+    const calibrated = mapRuneTrackingCoordinate(
+      0.75,
+      0.25,
+      1,
+      false,
+      { anchorX: 0.5, anchorY: 0.5, rangeX: 0.5, rangeY: 0.5 },
+    );
+    assert.ok(calibrated.x > 0.5 && calibrated.y < 0.5, "Calibration maps around an anchor");
+
+    const filter = new OneEuroFilter();
+    const slow = filter.filter(0.5, 0, 0.9);
+    const fast = filter.filter(0.8, 16, 0.1);
+    assert.equal(slow, 0.5, "Filter resets naturally on first sample");
+    assert.ok(fast > 0.5 && fast < 0.8, "Filter remains adaptive and lag-bounded");
+    filter.reset();
+    assert.equal(filter.filter(0.2, 100, 0.9), 0.2, "Filter reset discards stale position");
 
     physics.dispose();
 

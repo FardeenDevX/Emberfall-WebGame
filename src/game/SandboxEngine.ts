@@ -49,6 +49,7 @@ export interface SandboxTelemetry {
   webcamConfidence: number;
   webcamReason: string | null;
   webcamIndexTip: { x: number; y: number } | null;
+  webcamCalibrating: boolean;
   aetherstepState: AetherstepPhase;
   aetherstepCooldownRatio: number;
   position: { x: number; y: number; z: number };
@@ -143,6 +144,13 @@ export class SandboxEngine {
   private pendingRuneCancelReason: string | null = null;
   private lastHandFrameMs = 0;
   private lastWebcamHudPushMs = 0;
+  private webcamCalibrating = false;
+  private calibrationStartedMs = 0;
+  private calibrationMinX = 1;
+  private calibrationMaxX = 0;
+  private calibrationMinY = 1;
+  private calibrationMaxY = 0;
+  private onCalibrationChange: ((calibration: import('./GameConfig').RuneTrackingCalibration | null) => void) | null;
 
   // Camera & movement state
   private cameraMode: CameraMode = 'third_person';
@@ -164,11 +172,13 @@ export class SandboxEngine {
   private constructor(
     container: HTMLElement,
     settings: EmberfallSettings,
-    onTelemetry: (t: SandboxTelemetry) => void
+    onTelemetry: (t: SandboxTelemetry) => void,
+    onCalibrationChange: ((calibration: import('./GameConfig').RuneTrackingCalibration | null) => void) | null = null
   ) {
     this.container = container;
     this.settings = settings;
     this.onTelemetry = onTelemetry;
+    this.onCalibrationChange = onCalibrationChange;
     this.isSoftwareGl = detectSoftwareGl();
 
     const width = container.clientWidth || window.innerWidth;
@@ -337,12 +347,29 @@ export class SandboxEngine {
           };
         }
 
+        if (this.webcamCalibrating && landmarks && landmarks[8]) {
+          const rawX = this.settings.mirrorCamera ? 1 - landmarks[8].x : landmarks[8].x;
+          const rawY = landmarks[8].y;
+          this.calibrationMinX = Math.min(this.calibrationMinX, rawX);
+          this.calibrationMaxX = Math.max(this.calibrationMaxX, rawX);
+          this.calibrationMinY = Math.min(this.calibrationMinY, rawY);
+          this.calibrationMaxY = Math.max(this.calibrationMaxY, rawY);
+        }
+        if (
+          this.webcamCalibrating &&
+          performance.now() - this.calibrationStartedMs >= 3000
+        ) {
+          this.finishRuneCalibration();
+        }
+
         const events = this.gestureRecognizer.update(
           landmarks,
           visualCenter,
           frame.timestampMs,
-          this.settings.gestureSensitivity,
-          this.settings.mirrorCamera
+          this.settings.handSensitivity,
+          this.settings.mirrorCamera,
+          this.settings.drawingSmoothness,
+          this.settings.runeTrackingCalibration
         );
 
         const stateChanged =
@@ -386,6 +413,16 @@ export class SandboxEngine {
           this.spellInput.triggerWebcamFireballCancel();
         }
 
+        if (events.triggerLightning) {
+          if (events.gesture === 'thumbs_up') {
+            this.spellInput.triggerWebcamLightning(true);
+          } else if (events.gesture === 'thumbs_down') {
+            this.spellInput.triggerWebcamLightning(false);
+          }
+        } else if (events.cancelLightning) {
+          this.spellInput.cancelWebcamLightning();
+        }
+
         const nowMs = performance.now();
         if (stateChanged || nowMs - this.lastWebcamHudPushMs >= 50) {
           this.lastWebcamHudPushMs = nowMs;
@@ -422,9 +459,10 @@ export class SandboxEngine {
   public static async create(
     container: HTMLElement,
     settings: EmberfallSettings,
-    onTelemetry: (t: SandboxTelemetry) => void
+    onTelemetry: (t: SandboxTelemetry) => void,
+    onCalibrationChange: ((calibration: import('./GameConfig').RuneTrackingCalibration | null) => void) | null = null
   ): Promise<SandboxEngine> {
-    const engine = new SandboxEngine(container, settings, onTelemetry);
+    const engine = new SandboxEngine(container, settings, onTelemetry, onCalibrationChange);
     await engine.initWorld();
     return engine;
   }
@@ -462,6 +500,9 @@ export class SandboxEngine {
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
+      void this.renderer.compileAsync(this.scene, this.camera).catch((error: unknown) => {
+        console.warn('Three.js asynchronous shader precompilation did not finish.', error);
+      });
     }
 
     window.addEventListener('resize', this.handleResize);
@@ -532,6 +573,36 @@ export class SandboxEngine {
     if (this.isSoftwareGl || quality === 'low') return 1;
     if (quality === 'medium') return Math.min(window.devicePixelRatio, 1.35);
     return Math.min(window.devicePixelRatio, 2);
+  }
+
+  public startRuneCalibration(): void {
+    this.webcamCalibrating = true;
+    this.calibrationStartedMs = performance.now();
+    this.calibrationMinX = 1;
+    this.calibrationMaxX = 0;
+    this.calibrationMinY = 1;
+    this.calibrationMaxY = 0;
+    this.emitTelemetry();
+  }
+
+  public resetRuneCalibration(): void {
+    this.webcamCalibrating = false;
+    this.settings = { ...this.settings, runeTrackingCalibration: null };
+    this.onCalibrationChange?.(null);
+    this.emitTelemetry();
+  }
+
+  private finishRuneCalibration(): void {
+    if (!this.webcamCalibrating) return;
+    const centerX = (this.calibrationMinX + this.calibrationMaxX) * 0.5;
+    const centerY = (this.calibrationMinY + this.calibrationMaxY) * 0.5;
+    const rangeX = Math.max(0.12, this.calibrationMaxX - this.calibrationMinX);
+    const rangeY = Math.max(0.12, this.calibrationMaxY - this.calibrationMinY);
+    const calibration = { anchorX: centerX, anchorY: centerY, rangeX, rangeY };
+    this.settings = { ...this.settings, runeTrackingCalibration: calibration };
+    this.webcamCalibrating = false;
+    this.onCalibrationChange?.(calibration);
+    this.emitTelemetry();
   }
 
   public updateSettings(next: EmberfallSettings): void {
@@ -1283,6 +1354,7 @@ export class SandboxEngine {
       webcamConfidence: this.webcamConfidence,
       webcamReason: this.webcamReason,
       webcamIndexTip: this.webcamIndexTip,
+      webcamCalibrating: this.webcamCalibrating,
       aetherstepState: this.aetherstep.phase,
       aetherstepCooldownRatio: cooldownRatios.aetherstep,
       position: { x: pos.x, y: pos.y, z: pos.z },

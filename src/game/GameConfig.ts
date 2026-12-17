@@ -1,4 +1,12 @@
-export type GestureType = 'none' | 'pinch' | 'swipe' | 'open_palm' | 'index_point' | 'closed_fist';
+export type GestureType =
+  | 'none'
+  | 'pinch'
+  | 'swipe'
+  | 'open_palm'
+  | 'index_point'
+  | 'closed_fist'
+  | 'thumbs_up'
+  | 'thumbs_down';
 
 export const GAME_CONFIG = {
   world: {
@@ -125,6 +133,16 @@ export interface EmberfallSettings {
   muted: boolean;
   mirrorCamera: boolean;
   gestureSensitivity: number; // 0.7 .. 1.4
+  handSensitivity: number; // 0.5 .. 2.0
+  drawingSmoothness: number; // 0 .. 1
+  runeTrackingCalibration: RuneTrackingCalibration | null;
+}
+
+export interface RuneTrackingCalibration {
+  anchorX: number;
+  anchorY: number;
+  rangeX: number;
+  rangeY: number;
 }
 
 export const DEFAULT_SETTINGS: EmberfallSettings = {
@@ -138,4 +156,7 @@ export const DEFAULT_SETTINGS: EmberfallSettings = {
   muted: false,
   mirrorCamera: true,
   gestureSensitivity: 1.0,
+  handSensitivity: 1.0,
+  drawingSmoothness: 0.55,
+  runeTrackingCalibration: null,
 };

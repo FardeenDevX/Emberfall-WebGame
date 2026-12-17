@@ -44,6 +44,7 @@ const INITIAL_TELEMETRY: SandboxTelemetry = {
   webcamConfidence: 0,
   webcamReason: null,
   webcamIndexTip: null,
+  webcamCalibrating: false,
   aetherstepState: 'ready',
   aetherstepCooldownRatio: 0,
   position: { ...GAME_CONFIG.world.spawnPosition },
@@ -79,6 +80,8 @@ export default function App() {
 
     SandboxEngine.create(container, settingsRef.current, (next) => {
       if (!cancelled) setTelemetry(next);
+    }, (calibration) => {
+      setSettings((current) => ({ ...current, runeTrackingCalibration: calibration }));
     }).then((engine) => {
       if (cancelled) {
         engine.dispose();
@@ -167,6 +170,8 @@ export default function App() {
           settings={settings}
           onChange={setSettings}
           onClose={() => setShowSettings(false)}
+          onStartCalibration={() => engineRef.current?.startRuneCalibration()}
+          onResetCalibration={() => engineRef.current?.resetRuneCalibration()}
         />
       )}
     </div>

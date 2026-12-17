@@ -31,6 +31,32 @@ export class EffectsManager {
     this.ringGeo = new THREE.RingGeometry(0.25, 0.42, 24);
   }
 
+  public warmup(): void {
+    const points = [
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0, 0.1, 0),
+      new THREE.Vector3(0, 0.2, 0),
+    ];
+    const curve = new THREE.CatmullRomCurve3(points);
+    const core = new THREE.TubeGeometry(curve, 8, 0.055, 6, false);
+    const aura = new THREE.TubeGeometry(curve, 8, 0.13, 6, false);
+    core.dispose();
+    aura.dispose();
+
+    const sampleMat = new THREE.MeshBasicMaterial({
+      color: 0x67e8f9,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const sample = new THREE.Mesh(this.particleGeo, sampleMat);
+    sample.visible = false;
+    this.scene.add(sample);
+    this.scene.remove(sample);
+    sampleMat.dispose();
+  }
+
   public spawnImpactBurst(position: THREE.Vector3, colorHex: number, count = 14): void {
     const group = new THREE.Group();
     group.position.copy(position);

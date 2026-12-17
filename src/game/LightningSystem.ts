@@ -121,6 +121,7 @@ export class LightningSystem {
     this.debris = debris;
     this.audio = audio;
     this.effects = new EffectsManager(scene);
+    this.effects.warmup();
     this.aimRaycaster.near = 0;
     this.beamRaycaster.near = 0;
 

@@ -27,6 +27,8 @@ const GESTURE_LABELS: Record<GestureType, string> = {
   pinch: 'Pinch',
   open_palm: 'Open Hand',
   swipe: 'Swipe',
+  thumbs_up: 'Thumbs Up',
+  thumbs_down: 'Thumbs Down',
 };
 
 const SPELL_MODE_LABELS: Record<ActiveSpellMode, string> = {
@@ -34,6 +36,8 @@ const SPELL_MODE_LABELS: Record<ActiveSpellMode, string> = {
   rune_drawing: 'Rune Drawing',
   fireball_charging: 'Fireball Charging',
   cooldown: 'Cooldown',
+  stormcall_charging: 'Stormcall Charging',
+  stormcall_release: 'Stormcall Released',
 };
 
 export const WebcamPreview: React.FC<WebcamPreviewProps> = ({
@@ -166,6 +170,11 @@ export const WebcamPreview: React.FC<WebcamPreviewProps> = ({
                   ? 'Requesting Camera'
                   : 'Loading MediaPipe'}
               </span>
+            </div>
+          )}
+          {telemetry.webcamCalibrating && !collapsed && (
+            <div className="absolute inset-x-2 bottom-2 rounded-sm bg-sky-950/85 px-2 py-1 text-center text-[9px] text-sky-100">
+              Move index finger through your comfortable range...
             </div>
           )}
         </div>
