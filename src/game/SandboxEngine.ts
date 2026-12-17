@@ -11,7 +11,8 @@ import { PhysicsWorld } from './PhysicsWorld';
 import { SpellInputController, SpellInputSource, SpellSlotId } from './SpellInput';
 import { updateDamagedBuildingsSmoke } from './VillageBuildings';
 import { createVillageWorld, getGroundSurfaceMaterial, VillageWorldHandles } from './VillageWorld';
-import { createPlayableWizard, PlayableWizardRig } from './Wizard';
+import { PlayableWizardRig } from './Wizard';
+import { createImportedPlayableWizard } from './WizardModelAdapter';
 import { HandTracker, HandTrackerStatus } from '../vision/HandTracker';
 import { ActiveSpellMode, PlayerGestureRecognizer } from '../vision/GestureRecognizer';
 
@@ -554,7 +555,12 @@ export class SandboxEngine {
     await this.world.ready;
     if (this.disposed) return;
     this.world.setQuality(this.settings.renderQuality, this.isSoftwareGl);
-    this.wizard = createPlayableWizard(this.isSoftwareGl);
+    const wizard = await createImportedPlayableWizard(this.isSoftwareGl);
+    if (this.disposed) {
+      wizard.dispose();
+      return;
+    }
+    this.wizard = wizard;
     const sp = GAME_CONFIG.world.spawnPosition;
     this.wizard.root.position.set(sp.x, 0, sp.z);
     this.wizard.root.rotation.y = this.wizardYaw;
