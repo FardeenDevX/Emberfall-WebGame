@@ -96,7 +96,7 @@ export const WebcamPreview: React.FC<WebcamPreviewProps> = ({
           </div>
           <button
             type="button"
-            className="rpg-square-button h-7 w-7 shrink-0"
+            className="rpg-square-button h-8 w-8 shrink-0 p-0"
             onClick={() => setCollapsed((value) => !value)}
             aria-label={collapsed ? 'Show webcam preview' : 'Hide webcam preview'}
             aria-expanded={!collapsed}
@@ -184,7 +184,7 @@ export const WebcamPreview: React.FC<WebcamPreviewProps> = ({
             id="enable-webcam-btn"
             type="button"
             onClick={handleEnableClick}
-            className="rpg-button w-full py-1 text-[9px]"
+            className="rpg-button min-h-9 w-full px-2 py-1 text-[10px]"
           >
             <Camera className="mr-1.5 h-3.5 w-3.5 text-[#b8dce2]" />
             Enable Hand Tracking
@@ -249,7 +249,7 @@ export const WebcamPreview: React.FC<WebcamPreviewProps> = ({
                 id="disable-webcam-btn"
                 type="button"
                 onClick={onDisableWebcam}
-                className="rpg-button min-h-7 shrink-0 px-2 py-0 text-[8px]"
+                className="rpg-button min-h-8 shrink-0 px-2.5 py-0.5 text-[9px]"
               >
                 Disable
               </button>

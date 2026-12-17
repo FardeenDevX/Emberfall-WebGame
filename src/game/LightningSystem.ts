@@ -368,7 +368,7 @@ export class LightningSystem {
       this.chargeHalo.rotation.z += delta * (2.1 + ratio * 2.6);
       this.chargeCoreMaterial.opacity = 0.78 + ratio * 0.2;
       this.chargeHaloMaterial.opacity = 0.36 + ratio * 0.45;
-      this.chargeLight.intensity = (1.2 + ratio * 4.8) * (this.firstPersonMode ? 0.65 : 1);
+      this.chargeLight.intensity = (0.75 + ratio * 2.4) * (this.firstPersonMode ? 0.55 : 1);
       for (let i = 0; i < this.chargeSparks.length; i++) {
         const angle = elapsed * (3.4 + ratio * 2.2) + (i / SPARK_COUNT) * Math.PI * 2;
         const radius = 0.075 + Math.sin(elapsed * 13 + i) * 0.018;

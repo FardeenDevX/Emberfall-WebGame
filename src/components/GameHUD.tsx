@@ -229,20 +229,20 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             <button
               type="button"
               onClick={onOpenSettings}
-              className="rpg-button h-10 w-10 p-2"
+              className="rpg-square-button h-10 w-10 p-0"
               aria-label="Settings"
               title="Settings"
             >
-              <Settings className="h-4 w-4 text-[#b8c5c6]" />
+              <Settings className="h-[18px] w-[18px] text-[#d5e0e4]" />
             </button>
             <button
               type="button"
               onClick={onExitToMenu}
-              className="rpg-button h-10 w-10 p-2"
+              className="rpg-square-button h-10 w-10 p-0"
               aria-label="Return to title"
               title="Return to title"
             >
-              <LogOut className="h-4 w-4 text-[#d99a68]" />
+              <LogOut className="h-[18px] w-[18px] text-[#e8ab74]" />
             </button>
           </div>
 
@@ -257,7 +257,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   type="button"
                   onClick={() => setShowCompactControls(false)}
                   aria-label="Close Quick Controls"
-                  className="rpg-square-button h-7 w-7"
+                  className="rpg-square-button h-8 w-8 p-0"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -285,7 +285,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   setShowCompactControls(false);
                   onOpenHelp();
                 }}
-                className="rpg-button mt-2 w-full py-1 text-[9px]"
+                className="rpg-button mt-2 min-h-10 w-full px-3 py-1 text-[11px]"
               >
                 <BookOpen className="mr-1.5 h-3.5 w-3.5" />
                 How to Play
@@ -369,7 +369,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             <button
               type="button"
               onClick={onRequestPointerLock}
-              className="rpg-button min-h-8 px-2.5 py-0.5 text-[9px] shadow-lg"
+              className="rpg-button min-h-9 px-3 py-1 text-[10px] shadow-lg"
             >
               <MousePointerClick className="mr-1.5 h-3.5 w-3.5 text-[#d5b75f]" />
               Click World to Lock Camera

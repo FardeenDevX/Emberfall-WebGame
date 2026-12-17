@@ -199,7 +199,7 @@ export class SandboxEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 0.96;
     this.renderer.setPixelRatio(this.computePixelRatio(settings.renderQuality));
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && settings.renderQuality !== 'low';
@@ -216,6 +216,7 @@ export class SandboxEngine {
     const roomEnv = new RoomEnvironment();
     this.envTexture = pmrem.fromScene(roomEnv, 0.04).texture;
     this.scene.environment = this.envTexture;
+    this.scene.environmentIntensity = 0.28;
     roomEnv.dispose();
     pmrem.dispose();
 
@@ -233,9 +234,7 @@ export class SandboxEngine {
           return;
         }
         const started = this.fireballs.startCharge(this.mana);
-        if (started) {
-          this.audio.playSpellCharge();
-        } else {
+        if (!started) {
           if (this.mana < GAME_CONFIG.spells.fireball.manaCost) {
             this.audio.playInsufficientMana();
           }
@@ -251,7 +250,6 @@ export class SandboxEngine {
         });
         if (launched) {
           this.wizard.triggerCastRecoil?.('fireball');
-          this.audio.playSpellCast();
           this.gestureRecognizer.syncExternalSpellCooldown(
             GAME_CONFIG.spells.fireball.cooldownMs * 0.76
           );
@@ -268,9 +266,7 @@ export class SandboxEngine {
           return;
         }
         const started = this.lightning.startCharge(this.mana);
-        if (started) {
-          this.audio.playSpellCharge();
-        } else {
+        if (!started) {
           if (this.mana < GAME_CONFIG.spells.lightning.manaCost) {
             this.audio.playInsufficientMana();
           }
@@ -298,7 +294,6 @@ export class SandboxEngine {
         );
         if (cast) {
           this.wizard.triggerCastRecoil?.('lightning');
-          this.audio.playSpellCast();
           this.gestureRecognizer.syncExternalStormcallEnd(
             GAME_CONFIG.spells.lightning.cooldownMs,
             source === 'webcam'
@@ -339,7 +334,6 @@ export class SandboxEngine {
           this.runeCursorY,
           this.mana
         );
-        if (started) this.audio.playSpellCharge();
         if (!started) {
           this.spellInput.cancelRuneDraw();
           if (source === 'webcam') {
@@ -1346,7 +1340,7 @@ export class SandboxEngine {
         if (this.cameraMode === 'first_person') {
           this.camera.position.set(
             result.x + _shakeOffset.x * 0.45 + this.dashCamImpulse.x,
-            result.y + 1.62 + _shakeOffset.y * 0.45 + this.dashCamImpulse.y,
+            result.y + 1.56 + _shakeOffset.y * 0.45 + this.dashCamImpulse.y,
             result.z + _shakeOffset.z * 0.45 + this.dashCamImpulse.z
           );
           this.camera.rotation.set(

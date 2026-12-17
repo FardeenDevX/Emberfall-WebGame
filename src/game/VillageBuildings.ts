@@ -199,7 +199,7 @@ export function buildMedievalHouses(
     new THREE.MeshStandardMaterial({
       color: 0xffdf9a,
       emissive: 0xf59e0b,
-      emissiveIntensity: 2.1,
+      emissiveIntensity: 1.25,
       roughness: 0.25,
     })
   );
@@ -210,7 +210,7 @@ export function buildMedievalHouses(
     new THREE.MeshStandardMaterial({
       color: 0xff6b2b,
       emissive: 0xea580c,
-      emissiveIntensity: 2.8,
+      emissiveIntensity: 1.6,
       roughness: 0.4,
     })
   );

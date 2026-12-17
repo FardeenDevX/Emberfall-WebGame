@@ -100,7 +100,7 @@ export class EffectsManager {
     ring.lookAt(0, 1, 5);
     group.add(ring);
 
-    const light = new THREE.PointLight(colorHex, 5.5, 8, 2);
+    const light = new THREE.PointLight(colorHex, 3.6, 8, 2);
     group.add(light);
 
     this.scene.add(group);
@@ -191,7 +191,7 @@ export class EffectsManager {
     }
 
     const mid = new THREE.Vector3().lerpVectors(start, end, 0.5);
-    const light = new THREE.PointLight(colorHex, 8.0, 14, 1.5);
+    const light = new THREE.PointLight(colorHex, 5.2, 13, 1.6);
     light.position.copy(mid);
     group.add(light);
 
@@ -245,7 +245,7 @@ export class EffectsManager {
         (b.ring.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.85;
       }
       if (b.light) {
-        b.light.intensity = 5.5 * (1 - t);
+        b.light.intensity = 3.6 * (1 - t);
       }
     }
 
@@ -263,7 +263,7 @@ export class EffectsManager {
       }
 
       const flicker = Math.random() > 0.25 ? 1 - t : (1 - t) * 0.35;
-      bolt.light.intensity = 8.0 * flicker;
+      bolt.light.intensity = 5.2 * flicker;
       bolt.group.traverse((child) => {
         if ('material' in child && child.material) {
           const mat = child.material as THREE.Material & { opacity?: number };

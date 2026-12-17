@@ -107,17 +107,26 @@
 
 .rpg-button,
 .rpg-square-button {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border-style: solid;
   border-color: transparent;
+  line-height: 1.15;
   color: #e8d4a0;
   font-family: var(--font-display);
   font-weight: 600;
   text-shadow: 0 1px 2px #090909;
   background-color: rgba(20, 18, 15, 0.5);
   transition: filter 120ms ease, color 120ms ease;
+}
+
+.rpg-button svg,
+.rpg-square-button svg,
+.rpg-button img,
+.rpg-square-button img {
+  flex-shrink: 0;
 }
 
 .rpg-button {
@@ -144,7 +153,15 @@
   color: #9c9278;
 }
 
+.rpg-button.is-selected {
+  border-image-source: url('/assets/ui/buttons/btn_primary_hover.png');
+  color: #fff2c6;
+  filter: brightness(1.12);
+}
+
 .rpg-square-button {
+  padding: 0;
+  line-height: 1;
   border-width: 9px;
   border-image-source: url('/assets/ui/buttons/btn_square_normal.png');
   border-image-slice: 18 fill;

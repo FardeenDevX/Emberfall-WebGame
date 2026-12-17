@@ -374,7 +374,7 @@ export class DebrisManager {
     allowScorch = true
   ): void {
     // 1. Impact Flash Light
-    this.triggerFlash(point, normal, material === 'metal' ? 0xfef08a : 0xff7b29, 10.5 * powerScale);
+    this.triggerFlash(point, normal, material === 'metal' ? 0xfef08a : 0xff7b29, 6.4 * powerScale);
 
     // 2. Fiery White-Gold & Orange Explosion Core + Additive Flame Plumes
     this.spawnExplosionBurst(point, normal, powerScale);

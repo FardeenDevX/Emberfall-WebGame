@@ -86,7 +86,7 @@ export function createVillageWorld(
     })
   );
   group.add(new THREE.Mesh(skyGeo, skyMat));
-  scene.fog = new THREE.FogExp2(0x56352d, 0.0105);
+  scene.fog = new THREE.FogExp2(0x4a2d26, 0.0096);
 
   // 2. Ground Plane with Procedural PBR Cobblestones, Dirt Roads & Meadow Grass
   // Keep inner 38m flat (y=0) for exact Rapier collision parity; gently sculpt outer edge (>40m)
@@ -159,7 +159,7 @@ export function createVillageWorld(
     new THREE.MeshStandardMaterial({
       color: 0xffe49c,
       emissive: 0xf59e0b,
-      emissiveIntensity: 2.5,
+      emissiveIntensity: 1.35,
       roughness: 0.2,
     })
   );
@@ -282,7 +282,7 @@ export function createVillageWorld(
     new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0284c7,
-      emissiveIntensity: 1.1,
+      emissiveIntensity: 0.65,
       roughness: 0.2,
     })
   );
@@ -462,7 +462,7 @@ export function createVillageWorld(
     group.add(lGroup);
 
     if (idx < 3) {
-      const pLight = new THREE.PointLight(0xffa947, 3.8, 15, 1.8);
+      const pLight = new THREE.PointLight(0xffa947, 2.1, 12, 1.8);
       pLight.position.set(lx, 3.0, lz);
       group.add(pLight);
     }
@@ -917,10 +917,10 @@ export function createVillageWorld(
   group.add(motes);
 
   // 14. Golden-Hour Dusk Three-Point Lighting Rig
-  const hemiLight = new THREE.HemisphereLight(0x8ea4d8, 0x3f2a1d, 0.92);
+  const hemiLight = new THREE.HemisphereLight(0x7e94c8, 0x352216, 0.56);
   group.add(hemiLight);
 
-  const sunLight = new THREE.DirectionalLight(0xffb469, 2.35);
+  const sunLight = new THREE.DirectionalLight(0xffad5e, 1.88);
   sunLight.position.set(-30, 18, -24);
   sunLight.castShadow = !isSoftwareGl;
   if (!isSoftwareGl) {
@@ -936,7 +936,7 @@ export function createVillageWorld(
   }
   group.add(sunLight);
 
-  const twilightRim = new THREE.DirectionalLight(0x7c86f5, 0.52);
+  const twilightRim = new THREE.DirectionalLight(0x737de6, 0.36);
   twilightRim.position.set(24, 14, 28);
   group.add(twilightRim);
 
@@ -965,7 +965,7 @@ export function createVillageWorld(
 
   const update = (elapsed: number, delta: number) => {
     motes.rotation.y += delta * 0.022;
-    lanternGlowMat.emissiveIntensity = 2.3 + Math.sin(elapsed * 3.1) * 0.2;
+    lanternGlowMat.emissiveIntensity = 1.28 + Math.sin(elapsed * 3.1) * 0.14;
     natureSwayNodes.forEach(({ object, phase }) => {
       object.rotation.x = Math.sin(elapsed * 0.24 + phase) * 0.003;
       object.rotation.z = Math.cos(elapsed * 0.19 + phase) * 0.004;

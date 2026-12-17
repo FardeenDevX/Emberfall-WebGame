@@ -140,7 +140,7 @@ export class FireballSystem {
     // Charging visual orb
     this.chargeCore = new THREE.Mesh(this.coreGeo, this.coreMat);
     this.chargeCorona = new THREE.Mesh(this.coronaGeo, this.coronaMat);
-    this.chargeLight = new THREE.PointLight(0xff8a2b, 3.0, 7.5, 2);
+    this.chargeLight = new THREE.PointLight(0xff8a2b, 1.8, 6.5, 2);
     this.chargeGroup.add(this.chargeCore, this.chargeCorona, this.chargeLight);
     this.chargeGroup.visible = false;
     this.scene.add(this.chargeGroup);
@@ -150,7 +150,7 @@ export class FireballSystem {
       const group = new THREE.Group();
       const core = new THREE.Mesh(this.coreGeo, this.coreMat);
       const corona = new THREE.Mesh(this.coronaGeo, this.coronaMat);
-      const light = new THREE.PointLight(0xff7b29, 3.8, 9.5, 2);
+      const light = new THREE.PointLight(0xff7b29, 2.3, 8.5, 2);
       group.add(core, corona, light);
       group.visible = false;
       this.scene.add(group);
@@ -351,7 +351,7 @@ export class FireballSystem {
       this.chargeGroup.scale.setScalar((0.42 + r * 0.72) * pulse * fpChargeScale);
       this.chargeCorona.rotation.y += delta * 5.2;
       this.chargeCorona.rotation.x += delta * 3.1;
-      this.chargeLight.intensity = (2.4 + r * 3.5) * (this.firstPersonMode ? 0.55 : 1.0);
+      this.chargeLight.intensity = (1.4 + r * 2.0) * (this.firstPersonMode ? 0.5 : 1.0);
       this.audio.updateChargeHum(r);
 
       if (!this.firstPersonMode && Math.random() < 0.45) {

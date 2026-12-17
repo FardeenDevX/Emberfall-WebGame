@@ -1,327 +1,447 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as THREE from 'three';
+import { type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import {
-  calculateWizardViewmodelLayout,
-  extractWizardRightArmGeometry,
-  selectWizardViewmodelClip,
-  WizardFirstPersonViewmodel,
-  type WizardViewmodelState,
+  createCompactFirstPersonStaffGeometry,
+  createFirstPersonRightArmClips,
+  extractRightArmSkinIndices,
+  normalizeWizardNodeName,
+  WizardViewmodelController,
 } from '../src/game/WizardViewmodel';
 
-const idleState = (): WizardViewmodelState => ({
-  speedRatio: 0,
-  airborne: false,
-  spellCharging: false,
-  spellChargeRatio: 0,
-  lightningCharging: false,
-  lightningChargeRatio: 0,
-  runeDrawing: false,
-  dashActive: false,
-  dashProgress: 0,
-  dashLocalForward: 1,
-  dashLocalRight: 0,
-});
-
-function createViewmodelFixture() {
-  const scene = new THREE.Group();
-  const bones = [
-    new THREE.Bone(),
-    new THREE.Bone(),
-    new THREE.Bone(),
-    new THREE.Bone(),
-    new THREE.Bone(),
-    new THREE.Bone(),
-  ];
-  bones[0].name = 'Root';
-  bones[1].name = 'Shoulder.R';
-  bones[2].name = 'UpperArm.R';
-  bones[3].name = 'LowerArm.R';
-  bones[4].name = 'Fist.R';
-  bones[5].name = 'Weapon.R';
-  bones[0].add(bones[1]);
-  bones[1].add(bones[2]);
-  bones[2].add(bones[3]);
-  bones[3].add(bones[4]);
-  bones[4].add(bones[5]);
-  scene.add(bones[0]);
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute(
-    'position',
-    new THREE.Float32BufferAttribute(
-      [-1, 1, 0, -0.8, 1, 0, -0.9, 1.2, 0, 0, 0.5, 0, 0.2, 0.5, 0, 0.1, 0.7, 0],
-      3
-    )
-  );
-  geometry.setAttribute(
-    'skinIndex',
-    new THREE.Uint16BufferAttribute([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 4)
-  );
-  geometry.setAttribute(
-    'skinWeight',
-    new THREE.Float32BufferAttribute([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], 4)
-  );
-  geometry.setIndex([0, 1, 2, 3, 4, 5]);
-  const armMesh = new THREE.SkinnedMesh(geometry, new THREE.MeshStandardMaterial());
-  armMesh.name = 'Wizard.001';
-  scene.add(armMesh);
-  scene.updateMatrixWorld(true);
-  armMesh.bind(new THREE.Skeleton(bones), new THREE.Matrix4());
-
-  const shoulderPad = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
-  shoulderPad.name = 'ShoulderPad.R';
-  bones[2].add(shoulderPad);
-  const staff = new THREE.Mesh(
-    new THREE.BoxGeometry(0.04, 0.04, 0.8),
-    new THREE.MeshStandardMaterial()
-  );
-  staff.name = 'Wizard_Staff';
-  bones[5].add(staff);
-  const face = new THREE.Mesh(new THREE.SphereGeometry(), new THREE.MeshStandardMaterial());
-  face.name = 'Face';
-  scene.add(face);
-
-  const animationNames = [
-    'Idle_Weapon',
-    'Walk',
-    'Run_Weapon',
-    'Spell1',
-    'Spell2',
-    'Staff_Attack',
-  ];
-  const animations = animationNames.map(
-    (name) =>
-      new THREE.AnimationClip(name, 0.4, [
-        new THREE.QuaternionKeyframeTrack(
-          'UpperArm.R.quaternion',
-          [0, 0.4],
-          [0, 0, 0, 1, 0, 0.15, 0, 0.989]
-        ),
-      ])
-  );
-  return { scene, animations };
+interface RawGltfAccessor {
+  bufferView: number;
+  byteOffset?: number;
+  componentType: number;
+  count: number;
+  type: 'SCALAR' | 'VEC2' | 'VEC3' | 'VEC4' | 'MAT4';
 }
 
-test('right-arm extraction keeps weighted arm triangles and preserves skin attributes', () => {
-  const { scene } = createViewmodelFixture();
-  const mesh = scene.getObjectByName('Wizard.001') as THREE.SkinnedMesh;
-  const extracted = extractWizardRightArmGeometry(mesh.geometry, mesh.skeleton.bones);
+interface RawGltfBufferView {
+  buffer: number;
+  byteOffset?: number;
+  byteLength: number;
+}
 
-  assert.equal(extracted.getIndex()?.count, 3);
-  assert.equal(extracted.getAttribute('skinIndex').count, mesh.geometry.getAttribute('skinIndex').count);
-  assert.equal(extracted.getAttribute('skinWeight').count, mesh.geometry.getAttribute('skinWeight').count);
-  assert.deepEqual(
-    Array.from(extracted.getAttribute('skinIndex').array),
-    Array.from(mesh.geometry.getAttribute('skinIndex').array)
-  );
-  assert.deepEqual(
-    Array.from(extracted.getAttribute('skinWeight').array),
-    Array.from(mesh.geometry.getAttribute('skinWeight').array)
-  );
-  assert.equal(mesh.geometry.getIndex()?.count, 6, 'source geometry remains unchanged');
-  extracted.dispose();
-});
+interface RawGltfNode {
+  name?: string;
+  children?: number[];
+  mesh?: number;
+  skin?: number;
+  translation?: [number, number, number];
+  rotation?: [number, number, number, number];
+  scale?: [number, number, number];
+}
 
-test('viewmodel omits the detached shoulder pad and keeps the staff on the cloned hand rig', () => {
-  const { scene, animations } = createViewmodelFixture();
-  const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.1, 180);
-  let releaseCount = 0;
-  const viewmodel = new WizardFirstPersonViewmodel(scene, animations, () => {
-    releaseCount += 1;
-  });
-  camera.add(viewmodel.root);
+interface RawGltfAnimation {
+  name: string;
+  samplers: Array<{
+    input: number;
+    output: number;
+    interpolation?: string;
+  }>;
+  channels: Array<{
+    sampler: number;
+    target: {
+      node?: number;
+      path: 'translation' | 'rotation' | 'scale' | 'weights';
+    };
+  }>;
+}
 
-  const visibleMeshes: string[] = [];
-  scene.traverse((object) => {
-    if (object instanceof THREE.Mesh) visibleMeshes.push(object.name);
-  });
-  assert.deepEqual(visibleMeshes.sort(), ['Wizard.001', 'Wizard_Staff']);
-  assert.equal(scene.getObjectByName('ShoulderPad.R'), undefined);
-  assert.equal(viewmodel.staffMesh.parent?.name, 'Weapon.R');
-  assert.equal(viewmodel.root.visible, false);
+interface RawGltf {
+  buffers: Array<{ uri: string; byteLength: number }>;
+  bufferViews: RawGltfBufferView[];
+  accessors: RawGltfAccessor[];
+  nodes: RawGltfNode[];
+  scenes: Array<{ nodes: number[] }>;
+  meshes: Array<{
+    name?: string;
+    primitives: Array<{
+      indices?: number;
+      attributes: Record<string, number>;
+    }>;
+  }>;
+  skins: Array<{
+    inverseBindMatrices: number;
+    joints: number[];
+  }>;
+  animations: RawGltfAnimation[];
+}
 
-  for (let i = 0; i < 5; i += 1) {
-    viewmodel.setVisible(true);
-    viewmodel.setVisible(false);
+const COMPONENT_COMPONENTS: Record<RawGltfAccessor['type'], number> = {
+  SCALAR: 1,
+  VEC2: 2,
+  VEC3: 3,
+  VEC4: 4,
+  MAT4: 16,
+};
+
+function readAccessorArray(
+  gltf: RawGltf,
+  buffer: Buffer,
+  accessorIndex: number
+): Float32Array | Uint16Array | Uint8Array | Uint32Array {
+  const acc = gltf.accessors[accessorIndex];
+  const bv = gltf.bufferViews[acc.bufferView];
+  const byteOffset = (bv.byteOffset ?? 0) + (acc.byteOffset ?? 0);
+  const itemSize = COMPONENT_COMPONENTS[acc.type];
+  const totalCount = acc.count * itemSize;
+
+  switch (acc.componentType) {
+    case 5126: {
+      const out = new Float32Array(totalCount);
+      for (let i = 0; i < totalCount; i++) {
+        out[i] = buffer.readFloatLE(byteOffset + i * 4);
+      }
+      return out;
+    }
+    case 5123: {
+      const out = new Uint16Array(totalCount);
+      for (let i = 0; i < totalCount; i++) {
+        out[i] = buffer.readUInt16LE(byteOffset + i * 2);
+      }
+      return out;
+    }
+    case 5121: {
+      return new Uint8Array(buffer.subarray(byteOffset, byteOffset + totalCount));
+    }
+    case 5125: {
+      const out = new Uint32Array(totalCount);
+      for (let i = 0; i < totalCount; i++) {
+        out[i] = buffer.readUInt32LE(byteOffset + i * 4);
+      }
+      return out;
+    }
+    default:
+      throw new Error(`Unsupported glTF componentType: ${acc.componentType}`);
   }
-  assert.equal(camera.children.filter((child) => child === viewmodel.root).length, 1);
-  assert.equal(viewmodel.root.visible, false);
+}
 
-  let geometryDisposeCount = 0;
-  viewmodel.armMesh.geometry.addEventListener('dispose', () => {
-    geometryDisposeCount += 1;
+function loadRawWizardGltf() {
+  const rawJson = readFileSync(
+    new URL('../public/assets/characters/wizard/Wizard.gltf', import.meta.url),
+    'utf8'
+  );
+  const gltf = JSON.parse(rawJson) as RawGltf;
+  const uri = gltf.buffers[0].uri;
+  const base64 = uri.slice(uri.indexOf(',') + 1);
+  const bin = Buffer.from(base64, 'base64');
+  return { gltf, bin };
+}
+
+function buildGeometryFromPrimitive(
+  gltf: RawGltf,
+  bin: Buffer,
+  prim: RawGltf['meshes'][number]['primitives'][number]
+): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry();
+  const pos = readAccessorArray(gltf, bin, prim.attributes.POSITION);
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+
+  if (prim.attributes.NORMAL !== undefined) {
+    const norm = readAccessorArray(gltf, bin, prim.attributes.NORMAL);
+    geo.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+  }
+  if (prim.attributes.TEXCOORD_0 !== undefined) {
+    const uv = readAccessorArray(gltf, bin, prim.attributes.TEXCOORD_0);
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  }
+  if (prim.attributes.JOINTS_0 !== undefined) {
+    const joints = readAccessorArray(gltf, bin, prim.attributes.JOINTS_0);
+    geo.setAttribute('skinIndex', new THREE.BufferAttribute(joints, 4));
+  }
+  if (prim.attributes.WEIGHTS_0 !== undefined) {
+    const weights = readAccessorArray(gltf, bin, prim.attributes.WEIGHTS_0);
+    geo.setAttribute('skinWeight', new THREE.BufferAttribute(weights, 4));
+  }
+  if (prim.indices !== undefined) {
+    const indices = readAccessorArray(gltf, bin, prim.indices);
+    geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  }
+  return geo;
+}
+
+function buildSceneAndAnimationsFromRawWizard(gltf: RawGltf, bin: Buffer): {
+  scene: THREE.Group;
+  gltfStub: GLTF;
+  skinnedMesh: THREE.SkinnedMesh;
+  staffMesh: THREE.Mesh;
+} {
+  const skin = gltf.skins[0];
+  const jointSet = new Set(skin.joints);
+  const nodeObjects: THREE.Object3D[] = gltf.nodes.map((nodeDef, idx) => {
+    let obj: THREE.Object3D;
+    if (jointSet.has(idx)) {
+      obj = new THREE.Bone();
+    } else if (nodeDef.mesh !== undefined && nodeDef.skin !== undefined) {
+      const prim = gltf.meshes[nodeDef.mesh].primitives[0];
+      const geo = buildGeometryFromPrimitive(gltf, bin, prim);
+      obj = new THREE.SkinnedMesh(geo, new THREE.MeshStandardMaterial());
+    } else if (nodeDef.mesh !== undefined) {
+      const prim = gltf.meshes[nodeDef.mesh].primitives[0];
+      const geo = buildGeometryFromPrimitive(gltf, bin, prim);
+      obj = new THREE.Mesh(geo, new THREE.MeshStandardMaterial());
+    } else {
+      obj = new THREE.Object3D();
+    }
+    obj.name = nodeDef.name ?? `node_${idx}`;
+    if (nodeDef.translation) {
+      obj.position.set(...nodeDef.translation);
+    }
+    if (nodeDef.rotation) {
+      obj.quaternion.set(...nodeDef.rotation);
+    }
+    if (nodeDef.scale) {
+      obj.scale.set(...nodeDef.scale);
+    }
+    return obj;
   });
-  viewmodel.dispose();
-  viewmodel.dispose();
-  assert.equal(viewmodel.root.parent, null);
-  assert.equal(geometryDisposeCount, 1);
-  assert.equal(releaseCount, 1);
+
+  gltf.nodes.forEach((nodeDef, idx) => {
+    for (const childIdx of nodeDef.children ?? []) {
+      nodeObjects[idx].add(nodeObjects[childIdx]);
+    }
+  });
+
+  const scene = new THREE.Group();
+  for (const rootIdx of gltf.scenes[0].nodes) {
+    scene.add(nodeObjects[rootIdx]);
+  }
+  scene.updateMatrixWorld(true);
+
+  const bones = skin.joints.map((jointIdx) => nodeObjects[jointIdx] as THREE.Bone);
+  const ibmRaw = readAccessorArray(gltf, bin, skin.inverseBindMatrices) as Float32Array;
+  const boneInverses: THREE.Matrix4[] = [];
+  for (let i = 0; i < bones.length; i++) {
+    boneInverses.push(new THREE.Matrix4().fromArray(ibmRaw, i * 16));
+  }
+  const skeleton = new THREE.Skeleton(bones, boneInverses);
+
+  let skinnedMesh!: THREE.SkinnedMesh;
+  let staffMesh!: THREE.Mesh;
+  for (const obj of nodeObjects) {
+    if (obj instanceof THREE.SkinnedMesh) {
+      obj.bind(skeleton, new THREE.Matrix4());
+      skinnedMesh = obj;
+    } else if (obj instanceof THREE.Mesh && normalizeWizardNodeName(obj.name) === 'wizardstaff') {
+      staffMesh = obj;
+    }
+  }
+
+  const animations: THREE.AnimationClip[] = gltf.animations.map((animDef) => {
+    let duration = 0;
+    const tracks: THREE.KeyframeTrack[] = [];
+
+    for (const channel of animDef.channels) {
+      const nodeIdx = channel.target.node;
+      if (nodeIdx === undefined) continue;
+      const nodeName = nodeObjects[nodeIdx].name;
+      const sampler = animDef.samplers[channel.sampler];
+      const times = Array.from(readAccessorArray(gltf, bin, sampler.input));
+      const values = Array.from(readAccessorArray(gltf, bin, sampler.output));
+      if (times.length > 0) {
+        duration = Math.max(duration, times[times.length - 1]);
+      }
+
+      if (channel.target.path === 'rotation') {
+        tracks.push(new THREE.QuaternionKeyframeTrack(`${nodeName}.quaternion`, times, values));
+      } else if (channel.target.path === 'translation') {
+        tracks.push(new THREE.VectorKeyframeTrack(`${nodeName}.position`, times, values));
+      } else if (channel.target.path === 'scale') {
+        tracks.push(new THREE.VectorKeyframeTrack(`${nodeName}.scale`, times, values));
+      }
+    }
+
+    return new THREE.AnimationClip(animDef.name, duration, tracks);
+  });
+
+  const gltfStub = {
+    scene,
+    scenes: [scene],
+    animations,
+  } as unknown as GLTF;
+
+  return { scene, gltfStub, skinnedMesh, staffMesh };
+}
+
+test('extractRightArmSkinIndices isolates contiguous right sleeve, wrist and fingers while dropping torso/cape', () => {
+  const { gltf, bin } = loadRawWizardGltf();
+  const { skinnedMesh } = buildSceneAndAnimationsFromRawWizard(gltf, bin);
+
+  const coreNames = new Set([
+    'upperarmr',
+    'lowerarmr',
+    'fistr',
+    'fist1r',
+    'fist2r',
+    'weaponr',
+    'thumb1r',
+    'thumb2r',
+  ]);
+  const seamNames = new Set(['shoulderr', ...coreNames]);
+
+  const coreIndices = new Set<number>();
+  const seamIndices = new Set<number>();
+  skinnedMesh.skeleton.bones.forEach((bone, idx) => {
+    const norm = normalizeWizardNodeName(bone.name);
+    if (coreNames.has(norm)) coreIndices.add(idx);
+    if (seamNames.has(norm)) seamIndices.add(idx);
+  });
+
+  const kept = extractRightArmSkinIndices(skinnedMesh.geometry, coreIndices, seamIndices);
+  assert.equal(kept.length / 3, 220, 'keeps the exact 220 right sleeve + hand triangles');
+
+  const jointsAttr = skinnedMesh.geometry.getAttribute('skinIndex');
+  const weightsAttr = skinnedMesh.geometry.getAttribute('skinWeight');
+  for (const vIdx of kept) {
+    let bestJ = jointsAttr.getX(vIdx);
+    let bestW = weightsAttr.getX(vIdx);
+    if (weightsAttr.getY(vIdx) > bestW) {
+      bestW = weightsAttr.getY(vIdx);
+      bestJ = jointsAttr.getY(vIdx);
+    }
+    if (weightsAttr.getZ(vIdx) > bestW) {
+      bestW = weightsAttr.getZ(vIdx);
+      bestJ = jointsAttr.getZ(vIdx);
+    }
+    if (weightsAttr.getW(vIdx) > bestW) {
+      bestJ = jointsAttr.getW(vIdx);
+    }
+    assert.ok(seamIndices.has(Math.round(bestJ)), 'no torso/head/left-arm triangles leak in');
+  }
 });
 
-test('viewmodel animation transitions cover locomotion, charging, release, cancellation and recovery', () => {
-  const { scene, animations } = createViewmodelFixture();
-  const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.1, 180);
-  const viewmodel = new WizardFirstPersonViewmodel(scene, animations, () => {});
-  camera.add(viewmodel.root);
-  const state = idleState();
+test('createCompactFirstPersonStaffGeometry shortens tail behind grip and preserves finial and UVs', () => {
+  const { gltf, bin } = loadRawWizardGltf();
+  const { staffMesh } = buildSceneAndAnimationsFromRawWizard(gltf, bin);
 
-  viewmodel.update(0, 0.016, state);
-  assert.equal(viewmodel.currentClipName, 'Idle_Weapon');
-  state.speedRatio = 1;
-  viewmodel.update(0.1, 0.016, state);
-  assert.equal(viewmodel.currentClipName, 'Walk');
-  state.speedRatio = 1.5;
-  viewmodel.update(0.2, 0.016, state);
-  assert.equal(viewmodel.currentClipName, 'Run_Weapon');
+  staffMesh.geometry.computeBoundingBox();
+  const origBox = staffMesh.geometry.boundingBox!;
+  const compact = createCompactFirstPersonStaffGeometry(staffMesh.geometry);
+  const compactBox = compact.boundingBox!;
 
-  state.speedRatio = 0;
-  state.spellCharging = true;
-  state.spellChargeRatio = 0.6;
-  viewmodel.update(0.3, 0.016, state);
-  assert.equal(viewmodel.currentClipName, 'Spell1');
-  state.spellCharging = false;
-  state.spellChargeRatio = 0;
-  viewmodel.update(0.4, 0.016, state);
-  assert.equal(viewmodel.currentClipName, 'Idle_Weapon', 'cancelled charge returns to idle');
-
-  state.lightningCharging = true;
-  state.lightningChargeRatio = 0.4;
-  viewmodel.update(0.5, 0.016, state);
-  assert.equal(viewmodel.currentClipName, 'Spell2');
-  state.lightningCharging = false;
-  state.lightningChargeRatio = 0;
-  viewmodel.update(0.6, 0.016, state);
-  assert.equal(viewmodel.currentClipName, 'Idle_Weapon', 'cancelled Stormcall returns to idle');
-
-  state.runeDrawing = true;
-  viewmodel.update(0.7, 0.016, state);
-  assert.equal(viewmodel.currentClipName, 'Idle_Weapon');
-  state.runeDrawing = false;
-  viewmodel.triggerCastRecoil('rune');
-  assert.equal(viewmodel.currentClipName, 'Staff_Attack');
-  viewmodel.update(0.8, 0.2, state);
-  viewmodel.update(1.0, 0.2, state);
-  assert.equal(viewmodel.currentClipName, 'Idle_Weapon', 'release animation recovers to locomotion');
-  viewmodel.dispose();
+  assert.ok(origBox.min.z < -1.0, 'source third-person staff has long bottom pole');
+  assert.ok(compactBox.min.z >= -0.45, 'compact staff tail stays cleanly inside viewmodel depth');
+  assert.ok(
+    Math.abs(compactBox.max.z - origBox.max.z) < 0.001 && compactBox.max.z > 0.78,
+    'staff finial tip length is preserved'
+  );
+  assert.ok(compact.getAttribute('uv'), 'UV attribute remains intact on compact staff');
 });
 
-test('viewmodel clip selection distinguishes charge, rune, dash locomotion and release', () => {
-  const clips = new Set(['Idle_Weapon', 'Walk', 'Run_Weapon', 'Spell1', 'Spell2', 'Staff_Attack']);
-  const state = idleState();
-  assert.equal(selectWizardViewmodelClip(clips, state, false), 'Idle_Weapon');
+test('createFirstPersonRightArmClips prevents third-person arm swings and body motion from disturbing FP framing', () => {
+  const { gltf, bin } = loadRawWizardGltf();
+  const { gltfStub } = buildSceneAndAnimationsFromRawWizard(gltf, bin);
 
-  state.speedRatio = 1.5;
-  assert.equal(selectWizardViewmodelClip(clips, state, false), 'Run_Weapon');
-  state.dashActive = true;
-  assert.equal(selectWizardViewmodelClip(clips, state, false), 'Run_Weapon');
-  state.lightningCharging = true;
-  assert.equal(selectWizardViewmodelClip(clips, state, false), 'Spell2');
-  state.spellCharging = true;
-  assert.equal(selectWizardViewmodelClip(clips, state, false), 'Spell2');
-  assert.equal(selectWizardViewmodelClip(clips, state, true), 'Staff_Attack');
+  const clips = createFirstPersonRightArmClips(gltfStub.animations);
+  const idle = clips.find((c) => c.name === 'Idle_Weapon');
+  const spell1 = clips.find((c) => c.name === 'Spell1');
+  const spell2 = clips.find((c) => c.name === 'Spell2');
+  const attack = clips.find((c) => c.name === 'Staff_Attack');
+
+  assert.ok(idle && spell1 && spell2 && attack, 'expected Wizard clips are retained');
+
+  for (const track of idle.tracks) {
+    const bone = normalizeWizardNodeName(track.name.slice(0, track.name.lastIndexOf('.')));
+    assert.ok(!['root', 'torso', 'head', 'upperarml', 'shoulderr'].includes(bone));
+  }
+
+  for (const actionClip of [spell1, spell2, attack]) {
+    for (const track of actionClip.tracks) {
+      const bone = normalizeWizardNodeName(track.name.slice(0, track.name.lastIndexOf('.')));
+      assert.ok(
+        ['fistr', 'fist1r', 'fist2r', 'thumb1r', 'thumb2r'].includes(bone),
+        `${actionClip.name} only animates fingers/wrist (${bone}), never knocking UpperArm.R offscreen`
+      );
+    }
+  }
 });
 
-test('camera-space layout stays within safe near-plane distance at supported viewports', () => {
-  const viewports = [
+test('WizardViewmodelController frames hand, staff tip, and hidden attachments across all target viewports', () => {
+  const { gltf, bin } = loadRawWizardGltf();
+  const { scene, gltfStub, skinnedMesh } = buildSceneAndAnimationsFromRawWizard(gltf, bin);
+
+  const controller = new WizardViewmodelController(scene, gltfStub);
+  controller.setFirstPersonMode(true);
+  controller.update(0.25, 0.016, {
+    speedRatio: 0,
+    airborne: false,
+    spellCharging: false,
+    spellChargeRatio: 0,
+    lightningCharging: false,
+    lightningChargeRatio: 0,
+    runeDrawing: false,
+    dashActive: false,
+    dashProgress: 0,
+    dashLocalRight: 0,
+  });
+
+  // Verify non-arm meshes on cloned scene are hidden
+  const visibleNamedMeshes: string[] = [];
+  scene.traverse((obj) => {
+    if (obj instanceof THREE.Mesh && obj.visible) {
+      visibleNamedMeshes.push(obj.name);
+    }
+  });
+  assert.ok(!visibleNamedMeshes.includes('ShoulderPad.L'));
+  assert.ok(!visibleNamedMeshes.includes('ShoulderPad.R'));
+  assert.ok(!visibleNamedMeshes.includes('Pouch'));
+  assert.ok(!visibleNamedMeshes.includes('Wizard'));
+  assert.ok(visibleNamedMeshes.includes('Wizard_Staff'));
+  assert.ok(visibleNamedMeshes.includes('Wizard.001'));
+
+  const fistBone = skinnedMesh.skeleton.bones.find(
+    (b) => normalizeWizardNodeName(b.name) === 'fistr'
+  )!;
+  assert.ok(fistBone);
+
+  const targetResolutions: Array<[number, number]> = [
     [854, 480],
     [1024, 600],
     [1366, 768],
     [1920, 1080],
   ];
-  const normalizedAnchors = viewports.map(([width, height]) => {
-    const layout = calculateWizardViewmodelLayout(58, width / height, 0.1);
-    const halfHeight = layout.depth * Math.tan(THREE.MathUtils.degToRad(58 * 0.5));
-    const halfWidth = halfHeight * (width / height);
-    assert.ok(layout.depth > 0.1 + 0.5);
-    assert.ok(layout.scale > 0);
-    assert.ok(layout.anchorX > 0 && layout.anchorX < halfWidth);
-    assert.ok(layout.anchorY > -halfHeight && layout.anchorY < halfHeight);
-    return [layout.anchorX / halfWidth, layout.anchorY / halfHeight];
-  });
-  normalizedAnchors.forEach((anchor) => {
-    assert.ok(Math.abs(anchor[0] - 0.2) < 1e-8);
-    assert.ok(Math.abs(anchor[1] - 0.14) < 1e-8);
-  });
-});
 
-test('viewmodel staff tip follows the camera transform and FOV/aspect updates', () => {
-  const { scene, animations } = createViewmodelFixture();
-  const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.1, 180);
-  const viewmodel = new WizardFirstPersonViewmodel(scene, animations, () => {});
-  camera.add(viewmodel.root);
-  viewmodel.setVisible(true);
-  viewmodel.update(0, 0.016, idleState());
-  camera.updateMatrixWorld(true);
+  const fistWorld = new THREE.Vector3();
+  const tipWorld = new THREE.Vector3();
 
-  const before = viewmodel.getStaffTipWorldPosition(new THREE.Vector3());
-  camera.position.set(1, 2, 3);
-  camera.updateMatrixWorld(true);
-  const after = viewmodel.getStaffTipWorldPosition(new THREE.Vector3());
-  assert.ok(after.distanceTo(before) > 1, 'tip position follows camera movement');
+  for (const [width, height] of targetResolutions) {
+    const camera = new THREE.PerspectiveCamera(72, width / height, 0.1, 220);
+    camera.position.set(0, 1.56, 0);
+    camera.add(controller.fpViewmodelRoot);
+    camera.updateMatrixWorld(true);
 
-  camera.aspect = 4 / 3;
-  camera.fov = 66;
-  camera.updateProjectionMatrix();
-  viewmodel.update(0.1, 0.016, idleState());
-  assert.ok(Number.isFinite(viewmodel.root.position.x));
-  assert.ok(Number.isFinite(viewmodel.root.position.y));
-  const synchronizedTip = viewmodel.getStaffTipWorldPosition(new THREE.Vector3());
-  assert.ok(Number.isFinite(synchronizedTip.z));
-  viewmodel.dispose();
-});
+    controller.fpViewmodelRoot.updateMatrixWorld(true);
+    fistBone.getWorldPosition(fistWorld);
+    controller.getStaffTipWorldPosition(tipWorld);
 
-test('shoulder anchoring follows the camera and the staff follows its animated hand bone', () => {
-  const { scene, animations } = createViewmodelFixture();
-  const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.1, 180);
-  const viewmodel = new WizardFirstPersonViewmodel(scene, animations, () => {});
-  camera.add(viewmodel.root);
-  viewmodel.setVisible(true);
+    const fistCam = fistWorld.clone().applyMatrix4(camera.matrixWorldInverse);
+    const tipCam = tipWorld.clone().applyMatrix4(camera.matrixWorldInverse);
 
-  const shoulderBone = scene.getObjectByName('Shoulder.R');
-  assert.ok(shoulderBone instanceof THREE.Bone);
-  const layout = calculateWizardViewmodelLayout(camera.fov, camera.aspect, camera.near);
-  viewmodel.update(0, 0, idleState());
-  camera.updateMatrixWorld(true);
-  const shoulderPosition = shoulderBone.getWorldPosition(new THREE.Vector3());
-  camera.worldToLocal(shoulderPosition);
-  assert.ok(Math.abs(shoulderPosition.x - layout.anchorX) < 1e-6);
-  assert.ok(Math.abs(shoulderPosition.y - layout.anchorY) < 1e-6);
-  assert.ok(Math.abs(shoulderPosition.z + layout.depth) < 1e-6);
+    assert.ok(fistCam.z < -0.15, `${width}x${height}: fist stays cleanly in front of near=0.1`);
+    assert.ok(tipCam.z < -0.15, `${width}x${height}: staff tip stays cleanly in front of near=0.1`);
 
-  const state = idleState();
-  const weaponBone = viewmodel.staffMesh.parent;
-  const upperArmBone = scene.getObjectByName('UpperArm.R');
-  assert.ok(upperArmBone instanceof THREE.Bone);
-  const staffLocalRotation = viewmodel.staffMesh.quaternion.clone();
-  const upperArmRotationBefore = upperArmBone.quaternion.clone();
-  const tipBeforeAnimation = viewmodel.getStaffTipWorldPosition(new THREE.Vector3());
-  assert.equal(weaponBone?.name, 'Weapon.R');
-  state.speedRatio = 1.5;
-  for (let frame = 0; frame < 20; frame += 1) {
-    viewmodel.update(frame / 60, 1 / 60, state);
+    const fistNdc = fistWorld.clone().project(camera);
+    const tipNdc = tipWorld.clone().project(camera);
+
+    assert.ok(
+      fistNdc.x >= 0.18 && fistNdc.x <= 0.85,
+      `${width}x${height}: fist NDC X (${fistNdc.x.toFixed(3)}) sits cleanly on right side`
+    );
+    assert.ok(
+      fistNdc.y >= -0.95 && fistNdc.y <= -0.2,
+      `${width}x${height}: fist NDC Y (${fistNdc.y.toFixed(3)}) sits cleanly in lower foreground`
+    );
+    assert.ok(
+      Math.hypot(tipNdc.x, tipNdc.y) >= 0.22,
+      `${width}x${height}: staff tip (${tipNdc.x.toFixed(3)}, ${tipNdc.y.toFixed(3)}) never obstructs crosshair`
+    );
+
+    camera.remove(controller.fpViewmodelRoot);
   }
-  assert.equal(viewmodel.staffMesh.parent, weaponBone);
-  assert.ok(viewmodel.staffMesh.quaternion.equals(staffLocalRotation));
-  assert.ok(upperArmBone.quaternion.angleTo(upperArmRotationBefore) > 0.01);
-  const tipAfterAnimation = viewmodel.getStaffTipWorldPosition(new THREE.Vector3());
-  assert.ok(
-    tipAfterAnimation.distanceTo(tipBeforeAnimation) > 0.001,
-    'staff tip should follow its animated hand attachment'
-  );
 
-  state.speedRatio = 0;
-  state.dashActive = true;
-  state.dashProgress = 0.5;
-  state.dashLocalRight = 1;
-  viewmodel.update(0.5, 1 / 60, state);
-  const dashPosition = viewmodel.root.position.clone();
-  state.dashActive = false;
-  state.dashProgress = 0;
-  state.dashLocalRight = 0;
-  for (let frame = 0; frame < 90; frame += 1) {
-    viewmodel.update(0.52 + frame / 60, 1 / 60, state);
-  }
-  assert.ok(viewmodel.root.position.distanceTo(dashPosition) > 0.01);
-  viewmodel.dispose();
+  controller.dispose();
 });

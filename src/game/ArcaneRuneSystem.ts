@@ -161,7 +161,7 @@ export class ArcaneRuneSystem {
     this.previewTipHalo = new THREE.Mesh(tipHaloGeo, tipHaloMat);
     this.previewTipCore.renderOrder = 22;
     this.previewTipHalo.renderOrder = 21;
-    this.previewTipLight = new THREE.PointLight(0x38bdf8, 2.4, 4.5, 2);
+    this.previewTipLight = new THREE.PointLight(0x38bdf8, 1.4, 4.0, 2);
     this.previewTipGroup.add(this.previewTipCore, this.previewTipHalo, this.previewTipLight);
 
     // Pre-allocated ribbon geometries for smooth zero-GC drawing trails
@@ -556,7 +556,7 @@ export class ArcaneRuneSystem {
       particles.push({ mesh, vel, baseScale });
     }
 
-    const light = new THREE.PointLight(0x38bdf8, 8.5, 18, 1.5);
+    const light = new THREE.PointLight(0x38bdf8, 5.2, 16, 1.6);
     light.position.set(0, 0, 0.45);
     group.add(light);
 
@@ -785,7 +785,7 @@ export class ArcaneRuneSystem {
         if (b.fillMat) b.fillMat.opacity = 0.28 + t * 0.34;
         b.outlineMat.opacity = 0.78 + t * 0.22;
         b.haloMat.opacity = 0.52 + t * 0.34;
-        b.light.intensity = 6.0 + t * 7.5;
+        b.light.intensity = 3.8 + t * 4.5;
         continue;
       }
 
@@ -840,7 +840,7 @@ export class ArcaneRuneSystem {
         p.mesh.scale.setScalar(Math.max(0.06, p.baseScale * (1 - tBurst * 0.72)));
       }
 
-      b.light.intensity = Math.max(0, 14.0 * Math.pow(1 - tBurst, 1.6));
+      b.light.intensity = Math.max(0, 8.2 * Math.pow(1 - tBurst, 1.6));
     }
   }
 
