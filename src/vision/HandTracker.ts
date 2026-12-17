@@ -23,11 +23,17 @@ export class HandTracker {
   } | null = null;
   private stream: MediaStream | null = null;
   private videoElement: HTMLVideoElement | null = null;
+  private vfcId = 0;
+  private vfcVideo: (HTMLVideoElement & {
+    requestVideoFrameCallback?: (cb: (now: number, metadata: unknown) => void) => number;
+    cancelVideoFrameCallback?: (handle: number) => void;
+  }) | null = null;
   private rafId = 0;
   private running = false;
   private lastVideoTime = -1;
   private status: HandTrackerStatus = 'idle';
   private errorMessage: string | null = null;
+  private reusableFrame: HandDetectionFrame = { hands: [], timestampMs: 0 };
 
   private onFrameCallback: ((frame: HandDetectionFrame) => void) | null = null;
   private onStatusCallback: ((status: HandTrackerStatus, error: string | null) => void) | null =
@@ -57,12 +63,17 @@ export class HandTracker {
   }
 
   public attachVideoElement(video: HTMLVideoElement | null): void {
+    const changed = this.videoElement !== video;
     this.videoElement = video;
     if (video && this.stream) {
       if (video.srcObject !== this.stream) {
         video.srcObject = this.stream;
       }
       video.play().catch(() => {});
+    }
+    if (changed && this.running) {
+      this.stopLoop();
+      this.startLoop();
     }
   }
 
@@ -171,34 +182,60 @@ export class HandTracker {
     }
   }
 
+  private processVideoFrame(timestampMs: number): void {
+    const video = this.videoElement;
+    if (
+      this.status !== 'ready' ||
+      !this.handLandmarker ||
+      !video ||
+      video.readyState < 2 ||
+      video.videoWidth <= 0
+    ) {
+      return;
+    }
+
+    if (video.currentTime === this.lastVideoTime) {
+      return;
+    }
+    this.lastVideoTime = video.currentTime;
+
+    try {
+      const result = this.handLandmarker.detectForVideo(video, timestampMs);
+      this.reusableFrame.hands = result.landmarks ?? [];
+      this.reusableFrame.timestampMs = timestampMs;
+      this.onFrameCallback?.(this.reusableFrame);
+    } catch {
+      // Skip transient frame error
+    }
+  }
+
   private startLoop(): void {
     if (this.running) return;
     this.running = true;
 
+    const videoWithVfc = this.videoElement as
+      | (HTMLVideoElement & {
+          requestVideoFrameCallback?: (cb: (now: number, metadata: unknown) => void) => number;
+          cancelVideoFrameCallback?: (handle: number) => void;
+        })
+      | null;
+
+    if (videoWithVfc && typeof videoWithVfc.requestVideoFrameCallback === 'function') {
+      this.vfcVideo = videoWithVfc;
+      const onVideoFrame = (_now: number) => {
+        if (!this.running) return;
+        this.processVideoFrame(performance.now());
+        if (this.running && this.vfcVideo?.requestVideoFrameCallback) {
+          this.vfcId = this.vfcVideo.requestVideoFrameCallback(onVideoFrame);
+        }
+      };
+      this.vfcId = videoWithVfc.requestVideoFrameCallback(onVideoFrame);
+      return;
+    }
+
     const loop = () => {
       if (!this.running) return;
-      const video = this.videoElement;
-      if (
-        this.status === 'ready' &&
-        this.handLandmarker &&
-        video &&
-        video.readyState >= 2 &&
-        video.videoWidth > 0
-      ) {
-        if (video.currentTime !== this.lastVideoTime) {
-          this.lastVideoTime = video.currentTime;
-          const now = performance.now();
-          try {
-            const result = this.handLandmarker.detectForVideo(video, now);
-            this.onFrameCallback?.({
-              hands: result.landmarks ?? [],
-              timestampMs: now,
-            });
-          } catch {
-            // Skip transient frame error
-          }
-        }
-      }
+      this.processVideoFrame(performance.now());
       this.rafId = requestAnimationFrame(loop);
     };
 
@@ -208,6 +245,12 @@ export class HandTracker {
   public stopLoop(): void {
     this.running = false;
     cancelAnimationFrame(this.rafId);
+    this.rafId = 0;
+    if (this.vfcVideo && typeof this.vfcVideo.cancelVideoFrameCallback === 'function' && this.vfcId) {
+      this.vfcVideo.cancelVideoFrameCallback(this.vfcId);
+    }
+    this.vfcId = 0;
+    this.vfcVideo = null;
   }
 
   private stopCameraTracks(): void {
@@ -232,6 +275,7 @@ export class HandTracker {
       }
       this.handLandmarker = null;
     }
+    this.reusableFrame.hands = [];
     this.setStatus('idle', null);
   }
 }

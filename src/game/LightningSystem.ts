@@ -237,6 +237,7 @@ export class LightningSystem {
       GAME_CONFIG.spells.lightning.visualLifetimeSec
     );
     this.audio.playLightningDischarge(chargeRatio);
+    this.setFeedback('STORMCALL RELEASED', 1.1);
 
     let damaged = false;
     let buildingResult: BuildingDamageResult | undefined;
@@ -384,9 +385,9 @@ export class LightningSystem {
     this.effects.update(delta);
   }
 
-  private setFeedback(message: string): void {
+  private setFeedback(message: string, duration = 2.2): void {
     this.statusMessage = message;
-    this.statusTimer = 2.2;
+    this.statusTimer = duration;
   }
 
   public dispose(): void {

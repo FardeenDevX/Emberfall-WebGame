@@ -4,6 +4,9 @@ import { EmberfallSettings } from '../game/GameConfig';
 
 interface SettingsModalProps {
   settings: EmberfallSettings;
+  calibrating?: boolean;
+  calibrationFeedback?: string | null;
+  webcamReady?: boolean;
   onChange: (next: EmberfallSettings) => void;
   onClose: () => void;
   onStartCalibration?: () => void;
@@ -12,6 +15,9 @@ interface SettingsModalProps {
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
+  calibrating = false,
+  calibrationFeedback = null,
+  webcamReady = false,
   onChange,
   onClose,
   onStartCalibration,
@@ -142,10 +148,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
+                disabled={calibrating}
                 onClick={onStartCalibration}
-                className="rpg-button py-2 text-[10px]"
+                className="rpg-button py-2 text-[10px] disabled:opacity-60"
               >
-                Calibrate
+                {calibrating ? 'Calibrating (3s)...' : 'Calibrate Range'}
               </button>
               <button
                 type="button"
@@ -155,6 +162,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 Reset Calibration
               </button>
             </div>
+            {(calibrationFeedback || settings.runeTrackingCalibration || !webcamReady) && (
+              <p className="text-[11px] leading-snug text-slate-400">
+                {calibrationFeedback
+                  ? calibrationFeedback
+                  : settings.runeTrackingCalibration
+                    ? 'Custom hand range active.'
+                    : webcamReady
+                      ? 'Default hand range active.'
+                      : 'Enable Hand Tracking in the village, then click Calibrate Range.'}
+              </p>
+            )}
           </div>
 
           <div className="pt-2 border-t border-white/10 space-y-3">

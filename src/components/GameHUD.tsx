@@ -14,6 +14,8 @@ interface GameHUDProps {
   onAttachWebcamVideo: (videoEl: HTMLVideoElement | null) => void;
   onOpenHelp: () => void;
   onOpenSettings: () => void;
+  onOpenGrimoire: () => void;
+  grimoireOpen: boolean;
   onExitToMenu: () => void;
   onSpellSlotPointerDown: (slot: SpellSlotId, clientX: number, clientY: number) => void;
   onSpellSlotPointerUp: (slot: SpellSlotId) => void;
@@ -127,6 +129,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onAttachWebcamVideo,
   onOpenHelp,
   onOpenSettings,
+  onOpenGrimoire,
+  grimoireOpen,
   onExitToMenu,
   onSpellSlotPointerDown,
   onSpellSlotPointerUp,
@@ -142,12 +146,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     '--mana-fill': `${manaPct}%`,
   };
   const isWebcamReady = telemetry.webcamEnabled && telemetry.webcamStatus === 'ready';
-  const showOneFingerHint =
+  const showWebcamStatusBanner =
     isWebcamReady &&
     !telemetry.runeDrawing &&
     !telemetry.fireballCharging &&
     !telemetry.lightningCharging &&
+    !telemetry.lightningFeedback &&
     !telemetry.runeFeedback;
+  const stormcallReadyForGesture =
+    telemetry.lightningCooldownRatio <= 0 &&
+    telemetry.mana >= GAME_CONFIG.spells.lightning.manaCost;
   const isReleasedFeedback = telemetry.runeFeedback === 'RUNE RELEASED.';
   const aetherstepActive = telemetry.aetherstepState === 'dashing';
 
@@ -190,11 +198,29 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         <div className="relative flex flex-col items-end gap-1.5 pointer-events-auto">
           <div className="flex items-center gap-1 sm:gap-1.5">
             <button
+              id="grimoire-hud-btn"
+              type="button"
+              onClick={onOpenGrimoire}
+              aria-expanded={grimoireOpen}
+              aria-label="Open Arcane Grimoire (B)"
+              title="Arcane Grimoire (B)"
+              className="rpg-button min-h-10 px-2.5 py-1 text-[11px] sm:px-3"
+            >
+              <img
+                src="/assets/ui/spell-icons/grimoire.png"
+                alt=""
+                className="mr-1 h-4 w-4 object-contain"
+                draggable={false}
+              />
+              <span className="hidden sm:inline">Grimoire</span>
+              <span className="ml-1 font-mono-num text-[10px] text-[#f3dca0]">[B]</span>
+            </button>
+            <button
               id="compact-controls-btn"
               type="button"
               onClick={() => setShowCompactControls((value) => !value)}
               aria-expanded={showCompactControls}
-              className="rpg-button min-h-10 px-3 py-1 text-[11px]"
+              className="rpg-button min-h-10 px-2.5 py-1 text-[11px] sm:px-3"
               title="Toggle Quick Controls"
             >
               <HelpCircle className="mr-1 h-4 w-4 text-[#d5b75f]" />
@@ -249,6 +275,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <span className="text-right font-mono-num text-violet-200">Hold R · Trace</span>
                 <span className="text-amber-200">Aetherstep</span>
                 <span className="text-right font-mono-num text-amber-100">Q</span>
+                <span className="text-amber-200">Grimoire</span>
+                <span className="text-right font-mono-num text-amber-100">B</span>
               </div>
               <button
                 id="open-full-guide-btn"
@@ -377,9 +405,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             id="lightning-charging-status"
             className="rpg-panel-inset px-3 py-1 text-[11px] text-cyan-100 shadow-lg"
           >
-            <span className="font-display text-cyan-200">CHARGING STORMCALL</span>
+            <span className="font-display text-cyan-200">STORMCALL CHARGING</span>
             <span className="mx-1.5 text-slate-500">·</span>
-            {Math.round(telemetry.lightningChargeRatio * 100)}% · Release 2 to strike
+            <span className="font-mono-num">{Math.round(telemetry.lightningChargeRatio * 100)}%</span>
+            <span className="mx-1.5 text-slate-500">·</span>
+            {telemetry.lightningSource === 'webcam'
+              ? 'Thumbs down fist to strike · Open hand cancels'
+              : 'Release 2 to strike'}
           </div>
         ) : telemetry.lightningFeedback ? (
           <div
@@ -397,9 +429,26 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           >
             {telemetry.runeFeedback}
           </div>
-        ) : showOneFingerHint ? (
-          <div className="rpg-panel-inset px-3 py-1 text-[10px] text-violet-200">
-            Index finger to draw
+        ) : showWebcamStatusBanner ? (
+          <div
+            id="webcam-stormcall-status"
+            className="rpg-panel-inset flex items-center gap-2 px-3 py-1 text-[10px] text-slate-200"
+          >
+            {!telemetry.webcamHandDetected ? (
+              <span className="font-display tracking-wide text-amber-200">HAND NOT DETECTED</span>
+            ) : (
+              <>
+                <span
+                  className={`font-display tracking-wide ${
+                    stormcallReadyForGesture ? 'text-cyan-200' : 'text-slate-400'
+                  }`}
+                >
+                  {stormcallReadyForGesture ? 'STORMCALL READY' : 'STORMCALL RECHARGING'}
+                </span>
+                <span className="text-slate-500">·</span>
+                <span className="text-violet-200">Index to draw · Thumbs up Stormcall</span>
+              </>
+            )}
           </div>
         ) : null}
 

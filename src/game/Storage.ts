@@ -49,8 +49,25 @@ export function loadSettings(): EmberfallSettings {
           ? Math.max(0, Math.min(1, p.drawingSmoothness))
           : DEFAULT_SETTINGS.drawingSmoothness,
       runeTrackingCalibration:
-        p.runeTrackingCalibration && typeof p.runeTrackingCalibration === 'object'
-          ? p.runeTrackingCalibration
+        p.runeTrackingCalibration &&
+        typeof p.runeTrackingCalibration === 'object' &&
+        typeof p.runeTrackingCalibration.anchorX === 'number' &&
+        Number.isFinite(p.runeTrackingCalibration.anchorX) &&
+        typeof p.runeTrackingCalibration.anchorY === 'number' &&
+        Number.isFinite(p.runeTrackingCalibration.anchorY) &&
+        typeof p.runeTrackingCalibration.rangeX === 'number' &&
+        Number.isFinite(p.runeTrackingCalibration.rangeX) &&
+        typeof p.runeTrackingCalibration.rangeY === 'number' &&
+        Number.isFinite(p.runeTrackingCalibration.rangeY)
+          ? {
+              anchorX: Math.max(0.06, Math.min(0.94, p.runeTrackingCalibration.anchorX)),
+              anchorY: Math.max(0.06, Math.min(0.94, p.runeTrackingCalibration.anchorY)),
+              rangeX: Math.max(0.08, Math.min(0.95, p.runeTrackingCalibration.rangeX)),
+              rangeY: Math.max(0.08, Math.min(0.95, p.runeTrackingCalibration.rangeY)),
+              ...(typeof p.runeTrackingCalibration.mirrored === 'boolean'
+                ? { mirrored: p.runeTrackingCalibration.mirrored }
+                : {}),
+            }
           : null,
     };
   } catch {

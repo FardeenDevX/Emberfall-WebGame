@@ -341,3 +341,476 @@
   transform: translateY(-1px);
   filter: brightness(1.12);
 }
+
+/* ---------------- Arcane Grimoire Spellbook ---------------- */
+
+.grimoire-backdrop {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(16, 12, 18, 0.78) 0%,
+    rgba(6, 7, 11, 0.9) 70%,
+    rgba(4, 5, 8, 0.95) 100%
+  );
+  backdrop-filter: blur(2px);
+  transition: opacity 220ms ease;
+}
+
+.grimoire-backdrop.is-opening {
+  animation: grimoire-backdrop-in 240ms ease-out forwards;
+}
+
+.grimoire-backdrop.is-closing {
+  opacity: 0;
+}
+
+.grimoire-stage {
+  perspective: 1600px;
+  height: 100%;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.grimoire-book-shell {
+  width: min(96vw, clamp(760px, 86vw, 1140px));
+  height: min(calc(100dvh - 1rem), clamp(446px, 86dvh, 730px));
+  border-style: solid;
+  border-width: clamp(10px, 1.7dvh, 18px);
+  border-color: transparent;
+  border-image-source: url('/assets/ui/panels/panel_iron_dark.png');
+  border-image-slice: 40 fill;
+  border-image-width: clamp(10px, 1.7dvh, 18px);
+  border-image-repeat: stretch;
+  background:
+    radial-gradient(circle at 50% 45%, rgba(60, 44, 24, 0.22), rgba(11, 10, 14, 0.97) 78%),
+    #0e0c11;
+  padding: clamp(0.22rem, 0.75dvh, 0.55rem) clamp(0.45rem, 0.95vw, 0.8rem);
+  box-shadow:
+    0 24px 70px rgba(0, 0, 0, 0.85),
+    0 0 36px rgba(201, 161, 86, 0.16);
+  transform-origin: center center;
+}
+
+@media (max-width: 799px) {
+  .grimoire-book-shell {
+    width: 96vw;
+  }
+}
+
+@media (max-width: 639px) {
+  .grimoire-book-shell {
+    height: auto;
+    max-height: calc(100dvh - 1rem);
+  }
+}
+
+.grimoire-backdrop.is-opening .grimoire-book-shell {
+  animation: grimoire-book-unfold 320ms cubic-bezier(0.2, 0.85, 0.28, 1) forwards;
+}
+
+.grimoire-backdrop.is-closing .grimoire-book-shell {
+  animation: grimoire-book-close 220ms ease-in forwards;
+}
+
+.grimoire-backdrop.is-opening .grimoire-page-content {
+  animation: grimoire-content-reveal 340ms ease-out forwards;
+}
+
+.grimoire-backdrop.is-closing .grimoire-page-content {
+  opacity: 0.2;
+  transition: opacity 160ms ease;
+}
+
+.grimoire-cover-flap {
+  border-style: solid;
+  border-width: clamp(10px, 1.7dvh, 18px);
+  border-color: transparent;
+  border-image-source: url('/assets/ui/panels/panel_iron_dark.png');
+  border-image-slice: 40 fill;
+  border-image-width: clamp(10px, 1.7dvh, 18px);
+  border-image-repeat: stretch;
+  background:
+    radial-gradient(circle at 50% 45%, rgba(120, 88, 38, 0.28), rgba(14, 12, 18, 0.98) 76%),
+    #131018;
+  transform-origin: left center;
+  backface-visibility: hidden;
+  box-shadow: inset 0 0 32px rgba(0, 0, 0, 0.78);
+}
+
+.grimoire-backdrop.is-opening .grimoire-cover-flap {
+  animation: grimoire-cover-swing-open 330ms cubic-bezier(0.22, 0.8, 0.26, 1) forwards;
+}
+
+.grimoire-backdrop.is-closing .grimoire-cover-flap {
+  animation: grimoire-cover-swing-close 210ms ease-in forwards;
+}
+
+.grimoire-header-ribbon {
+  border-style: solid;
+  border-width: 4px 18px;
+  border-color: transparent;
+  border-image-source: url('/assets/ui/ornaments/header_ribbon_gold.png');
+  border-image-slice: 16 84 fill;
+  border-image-width: 4px 18px;
+  border-image-repeat: stretch;
+}
+
+.grimoire-bookmark-tab {
+  border: 1px solid rgba(158, 124, 64, 0.4);
+  background: linear-gradient(180deg, rgba(35, 29, 25, 0.94), rgba(19, 16, 15, 0.96));
+  color: #cbb88f;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.grimoire-bookmark-tab:hover {
+  border-color: rgba(222, 186, 106, 0.72);
+  color: #f7e6ba;
+}
+
+.grimoire-bookmark-tab.is-active {
+  border-color: #deba6a;
+  background: linear-gradient(180deg, rgba(114, 83, 35, 0.88), rgba(59, 41, 18, 0.95));
+  color: #fae096;
+  box-shadow: 0 0 12px rgba(222, 186, 106, 0.26);
+}
+
+.grimoire-spread-frame {
+  flex: 1 1 0%;
+  min-height: 0;
+  border: 1px solid rgba(124, 96, 52, 0.55);
+  border-radius: 3px;
+  background: #2b2014;
+  box-shadow: inset 0 0 22px rgba(0, 0, 0, 0.65);
+  perspective: 1400px;
+}
+
+.grimoire-spread {
+  height: 100%;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (max-width: 639px) {
+  .grimoire-spread {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+}
+
+.grimoire-parchment-page {
+  height: 100%;
+  min-height: 0;
+  background:
+    radial-gradient(circle at 22% 18%, rgba(255, 246, 224, 0.34), transparent 55%),
+    radial-gradient(circle at 78% 82%, rgba(118, 95, 62, 0.2), transparent 58%),
+    linear-gradient(165deg, #dfd0af 0%, #d2bc91 52%, #c2a777 100%);
+  color: #241a12;
+  padding: clamp(0.42rem, 1.35dvh, 1.15rem) clamp(0.65rem, 1.55vw, 1.4rem);
+}
+
+.grimoire-page-left {
+  box-shadow: inset -16px 0 24px -14px rgba(34, 21, 9, 0.56);
+}
+
+.grimoire-page-right {
+  box-shadow: inset 16px 0 24px -14px rgba(34, 21, 9, 0.56);
+}
+
+.grimoire-inner-border {
+  position: absolute;
+  inset: clamp(4px, 0.8dvh, 9px);
+  pointer-events: none;
+  border: 1px solid rgba(92, 66, 30, 0.38);
+  box-shadow: inset 0 0 0 3px rgba(92, 66, 30, 0.08);
+}
+
+.grimoire-spine-crease {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: clamp(12px, 1.6vw, 18px);
+  transform: translateX(-50%);
+  z-index: 4;
+  background: linear-gradient(
+    90deg,
+    rgba(30, 19, 8, 0) 0%,
+    rgba(34, 21, 9, 0.44) 36%,
+    rgba(19, 12, 6, 0.72) 50%,
+    rgba(34, 21, 9, 0.44) 64%,
+    rgba(30, 19, 8, 0) 100%
+  );
+}
+
+.grimoire-spine-stitch {
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background-image: repeating-linear-gradient(
+    180deg,
+    rgba(222, 186, 106, 0.45) 0 8px,
+    transparent 8px 20px
+  );
+}
+
+.grimoire-sigil-stage {
+  width: clamp(78px, 18.5dvh, 170px);
+  height: clamp(78px, 18.5dvh, 170px);
+}
+
+.grimoire-index-crest {
+  width: clamp(62px, 13.5dvh, 114px);
+  height: clamp(62px, 13.5dvh, 114px);
+}
+
+.grimoire-sigil-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.grimoire-medallion {
+  width: clamp(40px, 8.6dvh, 72px);
+  height: clamp(40px, 8.6dvh, 72px);
+}
+
+.grimoire-medallion,
+.grimoire-mini-medallion {
+  border-style: solid;
+  border-width: 2px;
+  border-color: rgba(158, 124, 64, 0.85);
+  background: radial-gradient(circle at 40% 35%, #241f2a 0%, #121017 75%);
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.85),
+    0 3px 10px rgba(36, 26, 18, 0.35);
+}
+
+.grimoire-heading-lg {
+  font-size: clamp(1rem, 2.25dvh, 1.55rem);
+  line-height: 1.12;
+}
+
+.grimoire-subtitle {
+  font-size: clamp(0.68rem, 1.45dvh, 0.9rem);
+  line-height: 1.18;
+}
+
+.grimoire-body-text {
+  font-size: clamp(0.69rem, 1.52dvh, 0.92rem);
+  line-height: 1.28;
+}
+
+.grimoire-note-text {
+  font-size: clamp(0.64rem, 1.38dvh, 0.84rem);
+  line-height: 1.26;
+}
+
+.grimoire-dropcap::first-letter {
+  float: left;
+  font-family: var(--font-display);
+  font-size: 2em;
+  line-height: 0.82;
+  padding-right: 0.14em;
+  padding-top: 0.04em;
+  font-weight: 700;
+  color: #5c2a12;
+}
+
+/* Grouped manuscript specification ledger & invocation ledger */
+.grimoire-ledger-group {
+  border: 1px solid rgba(98, 70, 33, 0.36);
+  background: rgba(74, 52, 24, 0.075);
+  border-radius: 2px;
+}
+
+.grimoire-ledger-cell {
+  border-bottom: 1px solid rgba(98, 70, 33, 0.2);
+}
+
+.grimoire-ledger-group > .grimoire-ledger-cell:nth-child(odd):not(.is-span-full) {
+  border-right: 1px solid rgba(98, 70, 33, 0.2);
+}
+
+.grimoire-ledger-group > .grimoire-ledger-cell.is-span-full {
+  border-right: none;
+  border-bottom: none;
+}
+
+.grimoire-ledger-group > .grimoire-ledger-cell.is-last-row {
+  border-bottom: none;
+}
+
+.grimoire-ledger-list > .grimoire-ledger-row + .grimoire-ledger-row {
+  border-top: 1px solid rgba(98, 70, 33, 0.2);
+}
+
+.grimoire-chapter-card {
+  border: 1px solid rgba(98, 70, 33, 0.34);
+  background: rgba(74, 52, 24, 0.08);
+  border-radius: 2px;
+}
+
+.grimoire-chapter-card:hover {
+  border-color: rgba(98, 70, 33, 0.68);
+  background: rgba(142, 104, 48, 0.16);
+}
+
+.grimoire-status-badge {
+  border-radius: 2px;
+  border: 1px solid rgba(92, 66, 30, 0.35);
+}
+
+.grimoire-status-badge.is-ready {
+  background: rgba(24, 88, 52, 0.14);
+  border-color: rgba(24, 88, 52, 0.42);
+  color: #164f2f;
+}
+
+.grimoire-status-badge.is-cooldown {
+  background: rgba(14, 72, 98, 0.14);
+  border-color: rgba(14, 72, 98, 0.4);
+  color: #0e4a63;
+}
+
+.grimoire-status-badge.is-mana {
+  background: rgba(138, 42, 24, 0.14);
+  border-color: rgba(138, 42, 24, 0.4);
+  color: #7d2514;
+}
+
+.grimoire-page-turn-next {
+  animation: grimoire-turn-next 190ms cubic-bezier(0.22, 0.78, 0.32, 1);
+}
+
+.grimoire-page-turn-prev {
+  animation: grimoire-turn-prev 190ms cubic-bezier(0.22, 0.78, 0.32, 1);
+}
+
+.grimoire-page-turn-jump {
+  animation: grimoire-turn-jump 170ms ease-out;
+}
+
+@keyframes grimoire-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes grimoire-book-unfold {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.92) rotateX(10deg);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(0) scale(1.01) rotateX(0deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotateX(0deg);
+  }
+}
+
+@keyframes grimoire-cover-swing-open {
+  0% {
+    opacity: 1;
+    transform: rotateY(0deg);
+  }
+  70% {
+    opacity: 0.72;
+    transform: rotateY(-78deg);
+  }
+  100% {
+    opacity: 0;
+    transform: rotateY(-108deg);
+  }
+}
+
+@keyframes grimoire-cover-swing-close {
+  0% {
+    opacity: 0;
+    transform: rotateY(-105deg);
+  }
+  100% {
+    opacity: 0.96;
+    transform: rotateY(0deg);
+  }
+}
+
+@keyframes grimoire-content-reveal {
+  0% {
+    opacity: 0.15;
+  }
+  55% {
+    opacity: 0.45;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes grimoire-book-close {
+  from {
+    opacity: 1;
+    transform: scale(1) rotateX(0deg);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(10px) scale(0.94) rotateX(8deg);
+  }
+}
+
+@keyframes grimoire-turn-next {
+  from {
+    opacity: 0.4;
+    transform: rotateY(-5deg) translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: rotateY(0deg) translateX(0);
+  }
+}
+
+@keyframes grimoire-turn-prev {
+  from {
+    opacity: 0.4;
+    transform: rotateY(5deg) translateX(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: rotateY(0deg) translateX(0);
+  }
+}
+
+@keyframes grimoire-turn-jump {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .grimoire-backdrop,
+  .grimoire-backdrop.is-opening,
+  .grimoire-backdrop.is-opening .grimoire-book-shell,
+  .grimoire-backdrop.is-closing .grimoire-book-shell,
+  .grimoire-backdrop.is-opening .grimoire-cover-flap,
+  .grimoire-backdrop.is-closing .grimoire-cover-flap,
+  .grimoire-backdrop.is-opening .grimoire-page-content,
+  .grimoire-page-turn-next,
+  .grimoire-page-turn-prev,
+  .grimoire-page-turn-jump {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+

@@ -1,5 +1,7 @@
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import * as THREE from "three";
 
 // Minimal DOM Canvas/Document shim for headless Node physics & Three.js tests
@@ -57,8 +59,17 @@ import { ImpactAudioManager } from "../src/game/ImpactAudio";
 import { LightningCastResult, LightningSystem } from "../src/game/LightningSystem";
 import { PhysicsWorld } from "../src/game/PhysicsWorld";
 import { SpellInputController } from "../src/game/SpellInput";
+import { loadSettings, saveSettings } from "../src/game/Storage";
 import { RunePoint2D } from "../src/game/RuneGeometry";
 import { SandboxEngine } from "../src/game/SandboxEngine";
+import {
+  buildGrimoirePages,
+  getGrimoireSpellLiveStatus,
+  GRIMOIRE_PAGES,
+  resolveExclusiveModalOpen,
+  resolveGrimoireKeyAction,
+  stepGrimoirePage,
+} from "../src/game/GrimoireData";
 import {
   applyBuildingImpact,
   buildMedievalHouses,
@@ -2347,7 +2358,675 @@ async function runTests() {
     console.log("✓ Suite 6 passed (Stormcall range clamp, floorboard damage and safe targeting)");
   }
 
-  console.log("\nALL MILESTONE G & H AUTOMATED TESTS PASSED!");
+  // =========================================================================
+  // SUITE 7: Natural Webcam Rune Filtering, Calibration & Stormcall Gesture Parity
+  // =========================================================================
+  {
+    const makeThumbPose = (opts: {
+      side: "left" | "right";
+      dir: "up" | "down" | "side";
+      tiltX?: number;
+      wristX?: number;
+      wristY?: number;
+    }): NormalizedLandmark[] => {
+      const sign = opts.side === "right" ? 1 : -1;
+      const wx = opts.wristX ?? 0.5;
+      const wy = opts.wristY ?? 0.65;
+      const lm: NormalizedLandmark[] = Array.from({ length: 21 }, () => ({
+        x: wx,
+        y: wy,
+        z: 0,
+      }));
+      // Horizontal rotated hand (common in real camera thumbs up / thumbs down)
+      lm[0] = { x: wx, y: wy, z: 0 };
+      lm[5] = { x: wx + sign * 0.14, y: wy - 0.08, z: 0 };
+      lm[9] = { x: wx + sign * 0.16, y: wy, z: 0 }; // palmScale = 0.16
+      lm[13] = { x: wx + sign * 0.15, y: wy + 0.06, z: 0 };
+      lm[17] = { x: wx + sign * 0.13, y: wy + 0.12, z: 0 };
+
+      // 4 fingers tightly curled toward palm center
+      lm[6] = { x: wx + sign * 0.18, y: wy - 0.07, z: 0 };
+      lm[8] = { x: wx + sign * 0.13, y: wy - 0.06, z: 0 };
+      lm[10] = { x: wx + sign * 0.19, y: wy, z: 0 };
+      lm[12] = { x: wx + sign * 0.14, y: wy + 0.01, z: 0 };
+      lm[14] = { x: wx + sign * 0.18, y: wy + 0.06, z: 0 };
+      lm[16] = { x: wx + sign * 0.13, y: wy + 0.06, z: 0 };
+      lm[18] = { x: wx + sign * 0.16, y: wy + 0.11, z: 0 };
+      lm[20] = { x: wx + sign * 0.12, y: wy + 0.11, z: 0 };
+
+      // Thumb MCP/IP/TIP
+      lm[1] = { x: wx + sign * 0.04, y: wy - 0.05, z: 0 };
+      lm[2] = { x: wx + sign * 0.08, y: wy - 0.09, z: 0 };
+      const tilt = opts.tiltX ?? 0.03;
+      if (opts.dir === "up") {
+        lm[3] = { x: wx + sign * 0.08 + tilt * 0.5, y: wy - 0.17, z: 0 };
+        lm[4] = { x: wx + sign * 0.08 + tilt, y: wy - 0.27, z: 0 };
+      } else if (opts.dir === "down") {
+        lm[2] = { x: wx + sign * 0.08, y: wy + 0.04, z: 0 };
+        lm[3] = { x: wx + sign * 0.08 + tilt * 0.5, y: wy + 0.14, z: 0 };
+        lm[4] = { x: wx + sign * 0.08 + tilt, y: wy + 0.24, z: 0 };
+      } else {
+        // Sideways transitional thumb mid-rotation
+        lm[3] = { x: wx + sign * 0.13, y: wy - 0.03, z: 0 };
+        lm[4] = { x: wx + sign * 0.19, y: wy - 0.02, z: 0 };
+      }
+      return lm;
+    };
+
+    const makePalm = (): NormalizedLandmark[] =>
+      makeHandLandmarks({
+        thumbTip: [0.34, 0.52],
+        indexTip: [0.46, 0.34],
+        indexExt: true,
+        middleExt: true,
+        ringExt: true,
+        pinkyExt: true,
+      });
+
+    const makeFist = (): NormalizedLandmark[] =>
+      makeHandLandmarks({
+        thumbTip: [0.47, 0.56],
+        indexTip: [0.46, 0.65],
+        indexExt: false,
+        middleExt: false,
+        ringExt: false,
+        pinkyExt: false,
+      });
+
+    const makeIndex = (x = 0.46, y = 0.34): NormalizedLandmark[] =>
+      makeHandLandmarks({
+        thumbTip: [0.32, 0.56],
+        indexTip: [x, y],
+        indexExt: true,
+        middleExt: false,
+        ringExt: false,
+        pinkyExt: false,
+      });
+
+    // 1-4: Left & Right hands + Mirrored & Unmirrored modes + Rotation Grace + Open Palm vs Thumbs Up/Down
+    for (const side of ["left", "right"] as const) {
+      for (const mirror of [true, false]) {
+        const rec = new PlayerGestureRecognizer();
+        let chargeStarted = 0;
+        let released = 0;
+
+        // Open palm & closed fist in idle NEVER start Stormcall
+        for (let t = 0; t <= 240; t += 40) {
+          const evOpen = rec.update(makePalm(), { x: 0.5, y: 0.5 }, t, 1.0, mirror);
+          assert.equal(evOpen.triggerLightning, false, "Open palm never starts Stormcall");
+        }
+        for (let t = 280; t <= 480; t += 40) {
+          const evFist = rec.update(makeFist(), { x: 0.5, y: 0.5 }, t, 1.0, mirror);
+          assert.equal(evFist.triggerLightning, false, "Closed fist never starts Stormcall");
+        }
+
+        // Thumbs up starts charging once
+        for (let t = 520; t <= 760; t += 40) {
+          const ev = rec.update(makeThumbPose({ side, dir: "up", tiltX: 0.04 }), { x: 0.5, y: 0.5 }, t, 1.0, mirror);
+          if (ev.triggerLightning && ev.gesture === "thumbs_up") chargeStarted++;
+        }
+        assert.equal(chargeStarted, 1, `${side} hand (mirror=${mirror}) thumbs up starts Stormcall once`);
+
+        // Mid-rotation through sideways thumb (320ms) does NOT cancel Stormcall prematurely
+        for (let t = 800; t <= 1120; t += 40) {
+          const evMid = rec.update(makeThumbPose({ side, dir: "side" }), { x: 0.5, y: 0.5 }, t, 1.0, mirror);
+          assert.equal(evMid.cancelLightning ?? false, false, "Wrist rotation grace preserves Stormcall charge");
+        }
+
+        // Thumbs down closed fist releases Stormcall exactly once
+        for (let t = 1160; t <= 1400; t += 40) {
+          const ev = rec.update(makeThumbPose({ side, dir: "down", tiltX: -0.03 }), { x: 0.5, y: 0.5 }, t, 1.0, mirror);
+          if (ev.triggerLightning && ev.gesture === "thumbs_down") {
+            released++;
+            assert.equal(ev.activeSpellMode, "stormcall_release");
+          }
+        }
+        assert.equal(released, 1, `${side} hand (mirror=${mirror}) thumbs down fist releases Stormcall once`);
+
+        // Continuing to hold thumbs down OR jumping immediately to thumbs up without neutral recovery must NOT re-trigger
+        let prematureRetrigger = 0;
+        for (let t = 1440; t <= 2000; t += 40) {
+          const ev = rec.update(makeThumbPose({ side, dir: "up" }), { x: 0.5, y: 0.5 }, t, 1.0, mirror);
+          if (ev.triggerLightning) prematureRetrigger++;
+        }
+        assert.equal(prematureRetrigger, 0, "Requires neutral hand recovery before restarting Stormcall");
+
+        // Return to neutral (open palm) -> now after cooldown + neutral recovery, next thumbs up works
+        for (let t = 2040; t <= 2200; t += 40) {
+          rec.update(makePalm(), { x: 0.5, y: 0.5 }, t, 1.0, mirror);
+        }
+        let secondStarted = 0;
+        for (let t = 2240; t <= 2480; t += 40) {
+          const ev = rec.update(makeThumbPose({ side, dir: "up" }), { x: 0.5, y: 0.5 }, t, 1.0, mirror);
+          if (ev.triggerLightning && ev.gesture === "thumbs_up") secondStarted++;
+        }
+        assert.equal(secondStarted, 1, "Stormcall sequence restarts cleanly after neutral recovery");
+      }
+    }
+
+    // 5. Thumbs down alone in idle cannot cast Stormcall; Closed fist commits Rune without triggering Stormcall
+    {
+      const rec = new PlayerGestureRecognizer();
+      for (let t = 0; t <= 320; t += 40) {
+        const ev = rec.update(makeThumbPose({ side: "right", dir: "down" }), { x: 0.5, y: 0.5 }, t, 1.0, false);
+        assert.equal(ev.triggerLightning, false, "Idle thumbs down never casts Stormcall");
+      }
+      // Transition into Rune drawing via index point, then closed fist commits Rune & never touches Stormcall
+      for (let t = 360; t <= 520; t += 40) {
+        rec.update(makeIndex(), { x: 0.5, y: 0.5 }, t, 1.0, false);
+      }
+      let committed = 0;
+      for (let t = 560; t <= 720; t += 40) {
+        const ev = rec.update(makeFist(), { x: 0.5, y: 0.5 }, t, 1.0, false);
+        if (ev.commitRuneDraw) committed++;
+        assert.equal(ev.triggerLightning, false, "Rune commit closed fist never triggers Stormcall");
+      }
+      assert.equal(committed, 1, "Closed fist commits active Rune cleanly");
+    }
+
+    // 6-8. Stormcall cooldown matches Fireball (420ms), shared keyboard & webcam cooldown, single mana deduction, insufficient mana, tracking loss isolation
+    {
+      assert.equal(
+        GAME_CONFIG.spells.lightning.cooldownMs,
+        GAME_CONFIG.spells.fireball.cooldownMs,
+        "Stormcall cooldown matches Fireball cooldown (420ms)",
+      );
+      assert.equal(GAME_CONFIG.spells.lightning.cooldownMs, 420);
+
+      const physics = await PhysicsWorld.create();
+      const fixture = createTestWorld(physics);
+      const { scene, world, debris, audio, camera } = fixture;
+      const lightning = new LightningSystem(scene, physics, debris, audio);
+      const wizard = createPlayableWizard(true);
+      wizard.root.position.set(0, 0, 12);
+      scene.add(wizard.root);
+      camera.position.set(0, 1.8, 17);
+      camera.lookAt(0, 1.5, 0);
+      camera.updateMatrixWorld(true);
+      scene.updateMatrixWorld(true);
+
+      let mana = GAME_CONFIG.player.maxMana;
+      const gestureRec = new PlayerGestureRecognizer();
+      const spellInput = new SpellInputController({
+        onFireballChargeStart: () => {},
+        onFireballRelease: () => {},
+        onLightningChargeStart: (source) => {
+          if (!lightning.startCharge(mana)) {
+            spellInput.abortLightningStart(source);
+            if (source === "webcam") {
+              gestureRec.syncExternalStormcallEnd(
+                Math.ceil(lightning.getCooldownRemainingRatio() * GAME_CONFIG.spells.lightning.cooldownMs),
+                false,
+              );
+            }
+          }
+        },
+        onLightningRelease: (source) => {
+          const cast = lightning.releaseAndCast(camera, wizard, world, (cost) => {
+            if (mana < cost) return false;
+            mana -= cost;
+            return true;
+          });
+          if (cast) {
+            gestureRec.syncExternalStormcallEnd(
+              GAME_CONFIG.spells.lightning.cooldownMs,
+              source === "webcam",
+            );
+            gestureRec.syncExternalSpellCooldown(GAME_CONFIG.spells.lightning.cooldownMs);
+          }
+        },
+        onLightningCancel: (source) => {
+          lightning.cancelCharge();
+          if (source === "webcam") gestureRec.syncExternalStormcallEnd(200, false);
+        },
+      });
+      spellInput.setEnabled(true);
+
+      // Keyboard cast puts shared cooldown active; webcam gesture immediately after must NOT bypass cooldown
+      spellInput.handleKeyDown({ code: "Digit2", repeat: false } as KeyboardEvent);
+      assert.equal(lightning.isCharging, true);
+      spellInput.handleKeyUp({ code: "Digit2" } as KeyboardEvent);
+      assert.equal(mana, GAME_CONFIG.player.maxMana - GAME_CONFIG.spells.lightning.manaCost, "Single cast deducts mana once");
+      assert.equal(lightning.feedbackMessage, "STORMCALL RELEASED");
+
+      for (let t = 0; t <= 240; t += 40) {
+        const ev = gestureRec.update(makeThumbPose({ side: "right", dir: "up" }), { x: 0.5, y: 0.5 }, t, 1.0, false);
+        if (ev.triggerLightning && ev.gesture === "thumbs_up") spellInput.triggerWebcamLightning(true);
+      }
+      assert.equal(lightning.isCharging, false, "Webcam thumbs-up cannot bypass keyboard Stormcall cooldown");
+
+      // Advance past shared 420ms cooldown -> webcam Stormcall sequence succeeds
+      fakeNowMs += GAME_CONFIG.spells.lightning.cooldownMs + 10;
+      for (let t = 440; t <= 680; t += 40) {
+        const ev = gestureRec.update(makeThumbPose({ side: "right", dir: "up" }), { x: 0.5, y: 0.5 }, t, 1.0, false);
+        if (ev.triggerLightning && ev.gesture === "thumbs_up") spellInput.triggerWebcamLightning(true);
+      }
+      assert.equal(lightning.isCharging, true, "Webcam thumbs-up charges Stormcall after cooldown expires");
+      assert.equal(spellInput.isLightningWebcamActive, true);
+
+      // Rapid duplicate release frames cast once
+      for (let t = 720; t <= 920; t += 40) {
+        const ev = gestureRec.update(makeThumbPose({ side: "right", dir: "down" }), { x: 0.5, y: 0.5 }, t, 1.0, false);
+        if (ev.triggerLightning && ev.gesture === "thumbs_down") spellInput.triggerWebcamLightning(false);
+      }
+      assert.equal(
+        mana,
+        GAME_CONFIG.player.maxMana - GAME_CONFIG.spells.lightning.manaCost * 2,
+        "Webcam thumbs-down casts and deducts mana exactly once",
+      );
+
+      // Webcam tracking loss must NOT cancel active Keyboard 2 Stormcall charge
+      fakeNowMs += GAME_CONFIG.spells.lightning.cooldownMs + 10;
+      spellInput.handleKeyDown({ code: "Digit2", repeat: false } as KeyboardEvent);
+      assert.equal(spellInput.isLightningKeyboardActive, true);
+      assert.equal(lightning.isCharging, true);
+      for (let t = 1400; t <= 1900; t += 40) {
+        const ev = gestureRec.update(null, null, t, 1.0, false);
+        if (ev.cancelLightning && !spellInput.isLightningKeyboardActive) {
+          spellInput.cancelWebcamLightning();
+        }
+      }
+      assert.equal(lightning.isCharging, true, "Webcam tracking loss does not cancel Keyboard 2 Stormcall");
+      spellInput.handleKeyUp({ code: "Digit2" } as KeyboardEvent);
+
+      spellInput.setEnabled(false);
+      lightning.dispose();
+      wizard.dispose();
+      fixture.runeSystem.dispose();
+      fixture.fireballs.dispose();
+      debris.dispose();
+      audio.dispose();
+      physics.dispose();
+    }
+
+    // 9. OneEuroFilter mouse-vs-webcam lag benchmark + smoothness=0 pass-through + stationary jitter attenuation
+    {
+      // Smoothness = 0 is zero-lag pass-through
+      const directFilter = new OneEuroFilter();
+      assert.equal(directFilter.filter(0.3, 0, 0), 0.3);
+      assert.equal(directFilter.filter(0.75, 16, 0), 0.75, "Zero smoothness follows target with zero filter lag");
+
+      // Fast stroke responsiveness comparison: default smoothness (0.55) vs ideal trajectory
+      const strokeFilterX = new OneEuroFilter();
+      const strokeFilterY = new OneEuroFilter();
+      let maxTrailLag = 0;
+      for (let step = 0; step <= 24; step++) {
+        const tMs = step * 33;
+        const angle = (step / 24) * Math.PI * 2;
+        const idealX = 0.5 + Math.cos(angle) * 0.22;
+        const idealY = 0.5 + Math.sin(angle) * 0.22;
+        const fx = strokeFilterX.filter(idealX, tMs, 0.55);
+        const fy = strokeFilterY.filter(idealY, tMs, 0.55);
+        if (step >= 2) {
+          maxTrailLag = Math.max(maxTrailLag, Math.hypot(fx - idealX, fy - idealY));
+        }
+      }
+      assert.ok(
+        maxTrailLag < 0.045,
+        `Default webcam filter tracks fast 30fps circle within <4.5% viewport error (measured ${(maxTrailLag * 100).toFixed(2)}%)`,
+      );
+
+      // High smoothness (0.9) suppresses stationary hand micro-tremor effectively
+      const jitterFilter = new OneEuroFilter();
+      jitterFilter.filter(0.5, 0, 0.9);
+      let maxJitterOutput = 0;
+      for (let i = 1; i <= 20; i++) {
+        const noisy = 0.5 + (i % 2 === 0 ? 0.005 : -0.005);
+        const out = jitterFilter.filter(noisy, i * 33, 0.9);
+        maxJitterOutput = Math.max(maxJitterOutput, Math.abs(out - 0.5));
+      }
+      assert.ok(
+        maxJitterOutput < 0.003,
+        `High smoothness reduces +/-0.005 tremor below 0.003 (measured ${maxJitterOutput.toFixed(5)})`,
+      );
+    }
+
+    // 10. Calibration mirror toggle compensation & storage persistence round-trip
+    {
+      const cal = { anchorX: 0.35, anchorY: 0.45, rangeX: 0.4, rangeY: 0.4, mirrored: true };
+      // Center raw hand position under mirrored capture was rawX = 1 - 0.35 = 0.65
+      const centerMirrored = mapRuneTrackingCoordinate(0.65, 0.45, 1.0, true, cal);
+      const centerUnmirrored = mapRuneTrackingCoordinate(0.65, 0.45, 1.0, false, cal);
+      assert.ok(Math.abs(centerMirrored.x - 0.5) < 1e-6, "Calibrated center maps to 0.5 when mirrored matches");
+      assert.ok(Math.abs(centerUnmirrored.x - 0.5) < 1e-6, "Mirrored metadata keeps center aligned if mirror toggle flips");
+
+      const memStore = new Map<string, string>();
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        value: {
+          getItem: (k: string) => memStore.get(k) ?? null,
+          setItem: (k: string, v: string) => void memStore.set(k, v),
+        },
+      });
+      saveSettings({
+        ...loadSettings(),
+        handSensitivity: 1.45,
+        drawingSmoothness: 0.35,
+        runeTrackingCalibration: cal,
+      });
+      const reloaded = loadSettings();
+      assert.equal(reloaded.handSensitivity, 1.45);
+      assert.equal(reloaded.drawingSmoothness, 0.35);
+      assert.deepEqual(reloaded.runeTrackingCalibration, cal);
+    }
+
+    console.log(
+      "✓ Suite 7 passed (Natural webcam OneEuro filter, calibration mirror persistence, Stormcall gesture state machine & cooldown parity)",
+    );
+  }
+
+  // ------------------------------------------------------------------
+  // SUITE 8: Arcane Grimoire Data, Navigation, Pause & Modal Safety
+  // ------------------------------------------------------------------
+  {
+    // 1. Dynamic GameConfig spell data & no Shield entry
+    assert.deepEqual(
+      GRIMOIRE_PAGES.map((p) => p.id),
+      ["index", "fireball", "stormcall", "arcane_rune", "aetherstep"],
+      "Grimoire includes Index and the four working spells in chapter order",
+    );
+    assert.equal(
+      GRIMOIRE_PAGES.some((p) => /shield/i.test(p.id) || /shield/i.test(p.tabLabel)),
+      false,
+      "Grimoire must not list an unimplemented Shield spell",
+    );
+
+    const aetherPage = GRIMOIRE_PAGES.find((p) => p.id === "aetherstep");
+    assert.ok(aetherPage?.spell);
+    const aetherStatsText = aetherPage.spell.stats.map((s) => `${s.label}:${s.value}`).join("|");
+    assert.ok(aetherStatsText.includes("6.0 m"), "Aetherstep distance reflects GAME_CONFIG (6.0 m)");
+    assert.ok(aetherStatsText.includes("0.50 s"), "Aetherstep duration/cooldown reflects 0.50 s");
+    assert.ok(aetherStatsText.includes("0 MP"), "Aetherstep mana cost reflects 0 MP");
+
+    // Verify dynamic derivation if config values change
+    const customConfig = structuredClone(GAME_CONFIG) as unknown as typeof GAME_CONFIG;
+    (customConfig.spells.fireball as { manaCost: number }).manaCost = 99;
+    (customConfig.player.aetherstep as { distanceMeters: number }).distanceMeters = 8.5;
+    const customPages = buildGrimoirePages(customConfig);
+    const customFireball = customPages.find((p) => p.id === "fireball")?.spell;
+    const customAether = customPages.find((p) => p.id === "aetherstep")?.spell;
+    assert.equal(customFireball?.stats[0]?.value, "99 MP", "Fireball stats compute dynamically from config");
+    assert.equal(customAether?.stats[1]?.value, "8.5 m", "Aetherstep stats compute dynamically from config");
+
+    // 2. Keyboard toggles (B, Esc, Arrows), key-repeat suppression & modal exclusivity
+    assert.equal(
+      resolveGrimoireKeyAction({
+        playing: false,
+        activeModal: "none",
+        currentPageId: "index",
+        event: { code: "KeyB" },
+      }).handled,
+      false,
+      "KeyB does not open Grimoire on main menu when not playing",
+    );
+
+    const opened = resolveGrimoireKeyAction({
+      playing: true,
+      activeModal: "none",
+      currentPageId: "index",
+      event: { code: "KeyB", repeat: false },
+    });
+    assert.equal(opened.handled, true);
+    assert.equal(opened.nextModal, "grimoire");
+
+    const repeated = resolveGrimoireKeyAction({
+      playing: true,
+      activeModal: "grimoire",
+      currentPageId: "index",
+      event: { code: "KeyB", repeat: true },
+    });
+    assert.equal(repeated.nextModal, "grimoire", "Held KeyB repeat must not flicker close Grimoire");
+
+    const arrowNext = resolveGrimoireKeyAction({
+      playing: true,
+      activeModal: "grimoire",
+      currentPageId: "index",
+      event: { code: "ArrowRight" },
+    });
+    assert.equal(arrowNext.nextPageId, "fireball");
+    assert.equal(stepGrimoirePage("aetherstep", 1), "aetherstep", "Forward clamps at last spread");
+    assert.equal(stepGrimoirePage("index", -1), "index", "Backward clamps at index spread");
+
+    const closedByB = resolveGrimoireKeyAction({
+      playing: true,
+      activeModal: "grimoire",
+      currentPageId: "fireball",
+      event: { code: "KeyB", repeat: false },
+    });
+    assert.equal(closedByB.nextModal, "none");
+
+    const closedByEsc = resolveGrimoireKeyAction({
+      playing: true,
+      activeModal: "grimoire",
+      currentPageId: "stormcall",
+      event: { code: "Escape" },
+    });
+    assert.equal(closedByEsc.nextModal, "none");
+
+    const blockedBySettings = resolveGrimoireKeyAction({
+      playing: true,
+      activeModal: "settings",
+      currentPageId: "index",
+      event: { code: "KeyB" },
+    });
+    assert.equal(blockedBySettings.nextModal, "settings", "Grimoire cannot overlap Settings");
+    assert.equal(resolveExclusiveModalOpen("grimoire", "help"), "grimoire");
+
+    // 3. SandboxEngine pause, Pointer Lock exit, input blocking & preserved state
+    interface PauseProbeShape {
+      playing: boolean;
+      modalOpen: boolean;
+      pointerLocked: boolean;
+      cameraMode: string;
+      camYaw: number;
+      camPitch: number;
+      mana: number;
+      webcamEnabled: boolean;
+      keys: Set<string>;
+      renderer: { domElement: unknown };
+      spellInput: SpellInputController;
+      gestureRecognizer: { reset: () => void; update: (...args: unknown[]) => unknown };
+      fireballs: { cancelCharge: () => void };
+      lightning: { cancelCharge: () => void };
+      arcaneRune: { cancelDrawing: (reset?: boolean) => void; isDrawing: boolean };
+      wizard: { root: { position: THREE.Vector3 } };
+      aetherstep: AetherstepController;
+      audio: { playSpellSelection: () => void; playAetherstep: () => void };
+      debris: { spawnAetherstepBurst: () => void };
+      physics: { isGrounded: () => boolean };
+      dashCamImpulse: THREE.Vector3;
+      aetherstepTrailTimer: number;
+      emitTelemetry: () => void;
+      setModalOpen: (open: boolean) => void;
+      handleSpellSlotPointerDown: (slot: "fireball" | "stormcall" | "rune" | "aetherstep", x: number, y: number) => void;
+      activateSpellSlot: (slot: "fireball" | "stormcall" | "rune" | "aetherstep") => void;
+    }
+
+    const pauseProbe = Object.create(SandboxEngine.prototype) as unknown as PauseProbeShape;
+
+    const dummyCanvas = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 1280, height: 720 }) };
+    let pointerLockExitCalls = 0;
+    const prevDoc = (globalThis as unknown as { document: Record<string, unknown> }).document;
+    (globalThis as unknown as { document: Record<string, unknown> }).document = {
+      ...prevDoc,
+      pointerLockElement: dummyCanvas,
+      exitPointerLock: () => {
+        pointerLockExitCalls += 1;
+        (globalThis as unknown as { document: Record<string, unknown> }).document.pointerLockElement = null;
+      },
+    };
+
+    let fireballCancelCount = 0;
+    let lightningCancelCount = 0;
+    let runeCancelCount = 0;
+    let gestureResetCount = 0;
+    let fireballChargeAttempts = 0;
+
+    pauseProbe.playing = true;
+    pauseProbe.modalOpen = false;
+    pauseProbe.pointerLocked = true;
+    pauseProbe.cameraMode = "first_person";
+    pauseProbe.camYaw = 1.25;
+    pauseProbe.camPitch = -0.18;
+    pauseProbe.mana = 73;
+    pauseProbe.webcamEnabled = true;
+    pauseProbe.keys = new Set(["KeyW", "ShiftLeft"]);
+    pauseProbe.renderer = { domElement: dummyCanvas };
+    pauseProbe.wizard = { root: { position: new THREE.Vector3(4.5, 1.1, -6.2) } };
+    pauseProbe.aetherstep = new AetherstepController();
+    pauseProbe.audio = { playSpellSelection: () => {}, playAetherstep: () => {} };
+    pauseProbe.debris = { spawnAetherstepBurst: () => {} };
+    pauseProbe.dashCamImpulse = new THREE.Vector3();
+    pauseProbe.aetherstepTrailTimer = 0;
+    pauseProbe.physics = { isGrounded: () => true };
+    pauseProbe.emitTelemetry = () => {};
+    pauseProbe.gestureRecognizer = {
+      reset: () => {
+        gestureResetCount += 1;
+      },
+      update: () => ({}),
+    };
+    pauseProbe.fireballs = { cancelCharge: () => { fireballCancelCount += 1; } };
+    pauseProbe.lightning = { cancelCharge: () => { lightningCancelCount += 1; } };
+    pauseProbe.arcaneRune = {
+      isDrawing: false,
+      cancelDrawing: () => { runeCancelCount += 1; },
+    };
+    pauseProbe.spellInput = new SpellInputController({
+      onFireballChargeStart: () => { fireballChargeAttempts += 1; },
+      onFireballRelease: () => {},
+      onFireballCancel: () => {},
+      onLightningChargeStart: () => {},
+      onLightningRelease: () => {},
+      onLightningCancel: () => {},
+      onRuneDrawStart: () => {},
+      onRuneDrawPoint: () => {},
+      onRuneDrawCommit: () => {},
+      onRuneDrawCancel: () => {},
+    });
+    pauseProbe.spellInput.setEnabled(true);
+
+    // Open Grimoire -> pauses inputs and exits Pointer Lock without altering player/camera/mana/webcam
+    pauseProbe.setModalOpen(true);
+    assert.equal(pointerLockExitCalls, 1, "Opening Grimoire exits active Pointer Lock");
+    assert.equal(pauseProbe.pointerLocked, false);
+    assert.equal(pauseProbe.keys.size, 0, "Opening Grimoire clears held movement keys");
+    assert.equal(fireballCancelCount, 1);
+    assert.equal(lightningCancelCount, 1);
+    assert.equal(runeCancelCount, 1);
+    assert.equal(gestureResetCount, 1);
+
+    // Attempt spell activations & dash while Grimoire is open
+    pauseProbe.handleSpellSlotPointerDown("fireball", 100, 100);
+    pauseProbe.activateSpellSlot("aetherstep");
+    assert.equal(fireballChargeAttempts, 0, "Fireball blocked while Grimoire open");
+    assert.equal(pauseProbe.aetherstep.phase, "ready", "Aetherstep blocked while Grimoire open");
+
+    // Verify player/camera/mana/webcam preserved across close
+    pauseProbe.setModalOpen(false);
+    assert.equal(pauseProbe.mana, 73);
+    assert.equal(pauseProbe.cameraMode, "first_person");
+    assert.equal(pauseProbe.camYaw, 1.25);
+    assert.equal(pauseProbe.camPitch, -0.18);
+    assert.equal(pauseProbe.webcamEnabled, true);
+    assert.deepEqual(pauseProbe.wizard.root.position.toArray(), [4.5, 1.1, -6.2]);
+
+    // Gameplay inputs resume cleanly once closed
+    pauseProbe.activateSpellSlot("aetherstep");
+    assert.equal(pauseProbe.aetherstep.phase, "dashing", "Spells & dash resume cleanly after Grimoire closes");
+
+    // 4. Live telemetry synchronization & control text completeness
+    assert.deepEqual(
+      getGrimoireSpellLiveStatus("stormcall", {
+        mana: 100,
+        fireballCooldownRatio: 0,
+        lightningCooldownRatio: 0,
+        runeCooldownRatio: 0,
+        aetherstepState: "ready",
+        aetherstepCooldownRatio: 0,
+      }),
+      { label: "Ready to Cast", tone: "ready" },
+    );
+    assert.equal(
+      getGrimoireSpellLiveStatus("fireball", {
+        mana: 100,
+        fireballCooldownRatio: 0.5,
+        lightningCooldownRatio: 0,
+        runeCooldownRatio: 0,
+        aetherstepState: "ready",
+        aetherstepCooldownRatio: 0,
+      }).tone,
+      "cooldown",
+    );
+    assert.equal(
+      getGrimoireSpellLiveStatus("stormcall", {
+        mana: 10,
+        fireballCooldownRatio: 0,
+        lightningCooldownRatio: 0,
+        runeCooldownRatio: 0,
+        aetherstepState: "ready",
+        aetherstepCooldownRatio: 0,
+      }).tone,
+      "mana",
+    );
+    assert.equal(
+      getGrimoireSpellLiveStatus("aetherstep", {
+        mana: 0,
+        fireballCooldownRatio: 0,
+        lightningCooldownRatio: 0,
+        runeCooldownRatio: 0,
+        aetherstepState: "dashing",
+        aetherstepCooldownRatio: 0,
+      }).tone,
+      "active",
+    );
+
+    const arrowIgnoredWhenClosed = resolveGrimoireKeyAction({
+      playing: true,
+      activeModal: "none",
+      currentPageId: "index",
+      event: { code: "ArrowRight" },
+    });
+    assert.equal(arrowIgnoredWhenClosed.handled, false, "Arrows ignored when Grimoire is closed");
+
+    const allControlsJoined = GRIMOIRE_PAGES.flatMap((p) => p.spell?.controls.map((c) => c.instruction) ?? []).join(" | ");
+    assert.ok(allControlsJoined.includes("Hold 1") && allControlsJoined.includes("Thumb-Index Pinch"));
+    assert.ok(allControlsJoined.includes("Hold 2") && allControlsJoined.includes("Thumbs Up") && allControlsJoined.includes("Thumbs Down Closed Fist"));
+    assert.ok(allControlsJoined.includes("Hold R") && allControlsJoined.includes("Index Finger Point") && allControlsJoined.includes("Closed Fist"));
+    assert.ok(allControlsJoined.includes("Press Q"));
+
+    // 5. Repeated open/close cycles & audio mute safety without leaks
+    for (let i = 0; i < 5; i++) {
+      pauseProbe.setModalOpen(true);
+      pauseProbe.setModalOpen(false);
+    }
+    assert.equal(pauseProbe.mana, 73, "Repeated open/close cycles preserve mana");
+    assert.equal(pauseProbe.cameraMode, "first_person", "Repeated cycles preserve camera mode");
+
+    const grimoireAudio = new ImpactAudioManager();
+    grimoireAudio.updateSettings(true, 0.8);
+    grimoireAudio.playGrimoireOpen();
+    grimoireAudio.playGrimoirePageTurn();
+    grimoireAudio.playGrimoireBookmark();
+    grimoireAudio.playGrimoireClose();
+    grimoireAudio.dispose();
+
+    // 6. Full-page no-scroll layout invariants across Grimoire components & CSS
+    const bookSrc = fs.readFileSync(path.resolve("src/components/grimoire/GrimoireBook.tsx"), "utf8");
+    const pageSrc = fs.readFileSync(path.resolve("src/components/grimoire/GrimoirePage.tsx"), "utf8");
+    const cssSrc = fs.readFileSync(path.resolve("src/index.css"), "utf8");
+    assert.ok(!bookSrc.includes("overflow-y-auto") && !bookSrc.includes("overflow-x-auto"), "GrimoireBook must not scroll spreads");
+    assert.ok(!pageSrc.includes("overflow-y-auto") && !pageSrc.includes("overflow-x-auto"), "GrimoirePage must not scroll pages");
+    assert.ok(cssSrc.includes("grid-template-columns: repeat(2, minmax(0, 1fr))"), "Grimoire spread preserves two visible pages together");
+
+    (globalThis as unknown as { document: Record<string, unknown> }).document = prevDoc;
+
+    console.log(
+      "✓ Suite 8 passed (Arcane Grimoire dynamic config stats, live telemetry sync, No Shield entry, modal exclusivity, B/Esc/Arrow controls, audio lifecycle, full-page layout & SandboxEngine pause/resume)",
+    );
+  }
+
+  console.log("\nALL MILESTONE G, H & J AUTOMATED TESTS PASSED!");
 }
 
 runTests().catch((err) => {

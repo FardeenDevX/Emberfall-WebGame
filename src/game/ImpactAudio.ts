@@ -3,6 +3,8 @@ export type SurfaceMaterial = 'wood' | 'stone' | 'roof_tile' | 'metal' | 'foliag
 const SOUND_ASSETS = {
   uiClick: '/assets/audio/kenney/ui/click1.ogg',
   spellSelect: '/assets/audio/kenney/ui/click2.ogg',
+  uiMouseDown: '/assets/audio/kenney/ui/mouseclick1.ogg',
+  uiMouseRelease: '/assets/audio/kenney/ui/mouserelease1.ogg',
   wandEquip: '/assets/audio/kenney/rpg/drawKnife1.ogg',
   castSwipe: '/assets/audio/kenney/rpg/knifeSlice.ogg',
   footsteps: {
@@ -33,6 +35,8 @@ const SOUND_ASSETS = {
 const ALL_SOUND_ASSETS = [
   SOUND_ASSETS.uiClick,
   SOUND_ASSETS.spellSelect,
+  SOUND_ASSETS.uiMouseDown,
+  SOUND_ASSETS.uiMouseRelease,
   SOUND_ASSETS.wandEquip,
   SOUND_ASSETS.castSwipe,
   ...SOUND_ASSETS.footsteps.grass,
@@ -62,6 +66,8 @@ export class ImpactAudioManager {
   private masterVolume = 1;
   private musicVolume = 0.65;
   private ambienceVolume = 0.7;
+  private lastGrimoireToggleMs = 0;
+  private lastGrimoirePageTurnMs = 0;
 
   public updateSettings(
     muted: boolean,
@@ -136,6 +142,7 @@ export class ImpactAudioManager {
     if (!ctx) return;
     await Promise.all(
       [...new Set(ALL_SOUND_ASSETS)].map(async (url) => {
+        if (this.assetBuffers.has(url)) return;
         try {
           const response = await fetch(url);
           if (!response.ok) {
@@ -179,6 +186,46 @@ export class ImpactAudioManager {
 
   public playSpellSelection(): void {
     this.playAsset(SOUND_ASSETS.spellSelect, 0.22, 0.96 + Math.random() * 0.08);
+  }
+
+  public playGrimoireOpen(): void {
+    if (this.muted || this.volume <= 0.01) return;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastGrimoireToggleMs < 60) return;
+    this.lastGrimoireToggleMs = nowMs;
+
+    this.playAsset(SOUND_ASSETS.uiMouseRelease, 0.15, 0.84);
+    const ctx = this.ensureContext();
+    if (ctx && this.noiseBuffer) {
+      this.playNoiseBurst(ctx, ctx.currentTime, 920, 1.4, 0.14, 0.045 * this.volume);
+    }
+  }
+
+  public playGrimoireClose(): void {
+    if (this.muted || this.volume <= 0.01) return;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastGrimoireToggleMs < 60) return;
+    this.lastGrimoireToggleMs = nowMs;
+
+    this.playAsset(SOUND_ASSETS.uiMouseDown, 0.16, 0.86);
+  }
+
+  public playGrimoirePageTurn(): void {
+    if (this.muted || this.volume <= 0.01) return;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastGrimoirePageTurnMs < 70) return;
+    this.lastGrimoirePageTurnMs = nowMs;
+
+    this.playAsset(SOUND_ASSETS.uiMouseRelease, 0.1, 1.18 + Math.random() * 0.08);
+    const ctx = this.ensureContext();
+    if (ctx && this.noiseBuffer) {
+      this.playNoiseBurst(ctx, ctx.currentTime, 1450, 1.8, 0.09, 0.035 * this.volume);
+    }
+  }
+
+  public playGrimoireBookmark(): void {
+    if (this.muted || this.volume <= 0.01) return;
+    this.playAsset(SOUND_ASSETS.spellSelect, 0.14, 1.04 + Math.random() * 0.06);
   }
 
   public playWandEquip(): void {

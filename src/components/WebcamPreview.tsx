@@ -127,7 +127,7 @@ export const WebcamPreview: React.FC<WebcamPreviewProps> = ({
           {isReady && !collapsed && telemetry.webcamHandDetected && telemetry.webcamIndexTip && (
             <div
               id="webcam-tip-indicator"
-              className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none transition-all duration-75"
+              className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none"
               style={{
                 left: `${(telemetry.webcamIndexTip.x * 100).toFixed(1)}%`,
                 top: `${(telemetry.webcamIndexTip.y * 100).toFixed(1)}%`,

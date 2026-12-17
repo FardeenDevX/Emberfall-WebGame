@@ -140,6 +140,11 @@ export const HowToPlayModal: React.FC<HowToPlayModalProps> = ({ onClose }) => {
                 <span className="font-mono-num text-emerald-200">Thumb-Index Pinch</span> — Hold to
                 charge Fireball; release pinch to launch.
               </li>
+              <li>
+                <span className="font-mono-num text-cyan-200">Thumbs Up → Thumbs Down Fist</span>{' '}
+                — Hold Thumbs Up to charge Stormcall, then turn into a Thumbs Down Closed Fist to
+                strike (Open Hand cancels).
+              </li>
             </ul>
           </div>
 

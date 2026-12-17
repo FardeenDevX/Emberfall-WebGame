@@ -8,7 +8,7 @@ import { EmberfallSettings, GAME_CONFIG, GestureType } from './GameConfig';
 import { ImpactAudioManager } from './ImpactAudio';
 import { LightningSystem } from './LightningSystem';
 import { PhysicsWorld } from './PhysicsWorld';
-import { SpellInputController, SpellSlotId } from './SpellInput';
+import { SpellInputController, SpellInputSource, SpellSlotId } from './SpellInput';
 import { updateDamagedBuildingsSmoke } from './VillageBuildings';
 import { createVillageWorld, getGroundSurfaceMaterial, VillageWorldHandles } from './VillageWorld';
 import { createPlayableWizard, PlayableWizardRig } from './Wizard';
@@ -33,6 +33,7 @@ export interface SandboxTelemetry {
   lightningCharging: boolean;
   lightningChargeRatio: number;
   lightningCooldownRatio: number;
+  lightningSource: SpellInputSource | null;
   lightningFeedback: string | null;
   runeDrawing: boolean;
   runeSource: 'keyboard' | 'webcam' | 'pointer' | null;
@@ -50,6 +51,7 @@ export interface SandboxTelemetry {
   webcamReason: string | null;
   webcamIndexTip: { x: number; y: number } | null;
   webcamCalibrating: boolean;
+  webcamCalibrationFeedback: string | null;
   aetherstepState: AetherstepPhase;
   aetherstepCooldownRatio: number;
   position: { x: number; y: number; z: number };
@@ -140,12 +142,18 @@ export class SandboxEngine {
   private webcamActiveSpellMode: ActiveSpellMode = 'idle';
   private webcamConfidence = 0;
   private webcamReason: string | null = null;
-  private webcamIndexTip: { x: number; y: number } | null = null;
+  private hasWebcamIndexTip = false;
+  private webcamIndexTipX = 0.5;
+  private webcamIndexTipY = 0.5;
+  private visualCenterScratch = { x: 0.5, y: 0.5 };
   private pendingRuneCancelReason: string | null = null;
   private lastHandFrameMs = 0;
   private lastWebcamHudPushMs = 0;
   private webcamCalibrating = false;
+  private webcamCalibrationFeedback: string | null = null;
   private calibrationStartedMs = 0;
+  private calibrationSampleCount = 0;
+  private calibrationMirrorCamera = true;
   private calibrationMinX = 1;
   private calibrationMaxX = 0;
   private calibrationMinY = 1;
@@ -218,12 +226,19 @@ export class SandboxEngine {
       settings.ambienceVolume
     );
     this.spellInput = new SpellInputController({
-      onFireballChargeStart: () => {
-        if (!this.playing || !this.fireballs) return;
+      onFireballChargeStart: (source) => {
+        if (!this.playing || !this.fireballs) {
+          this.spellInput.abortFireballStart(source);
+          return;
+        }
         const started = this.fireballs.startCharge(this.mana);
-        if (started) this.audio.playSpellCharge();
-        else if (this.mana < GAME_CONFIG.spells.fireball.manaCost) {
-          this.audio.playInsufficientMana();
+        if (started) {
+          this.audio.playSpellCharge();
+        } else {
+          if (this.mana < GAME_CONFIG.spells.fireball.manaCost) {
+            this.audio.playInsufficientMana();
+          }
+          this.spellInput.abortFireballStart(source);
         }
       },
       onFireballRelease: () => {
@@ -236,18 +251,39 @@ export class SandboxEngine {
         if (launched) {
           this.wizard.triggerCastRecoil?.('fireball');
           this.audio.playSpellCast();
+          this.gestureRecognizer.syncExternalSpellCooldown(
+            GAME_CONFIG.spells.fireball.cooldownMs * 0.76
+          );
         }
       },
       onFireballCancel: () => {
         this.fireballs?.cancelCharge();
         this.emitTelemetry();
       },
-      onLightningChargeStart: () => {
-        if (!this.playing || !this.lightning) return;
-        if (this.lightning.startCharge(this.mana)) this.audio.playSpellCharge();
+      onLightningChargeStart: (source) => {
+        if (!this.playing || !this.lightning) {
+          this.spellInput.abortLightningStart(source);
+          if (source === 'webcam') this.gestureRecognizer.syncExternalStormcallEnd(0, false);
+          return;
+        }
+        const started = this.lightning.startCharge(this.mana);
+        if (started) {
+          this.audio.playSpellCharge();
+        } else {
+          if (this.mana < GAME_CONFIG.spells.lightning.manaCost) {
+            this.audio.playInsufficientMana();
+          }
+          this.spellInput.abortLightningStart(source);
+          if (source === 'webcam') {
+            const remMs = Math.ceil(
+              this.lightning.getCooldownRemainingRatio() * GAME_CONFIG.spells.lightning.cooldownMs
+            );
+            this.gestureRecognizer.syncExternalStormcallEnd(remMs, false);
+          }
+        }
         this.emitTelemetry();
       },
-      onLightningRelease: () => {
+      onLightningRelease: (source) => {
         if (!this.playing || !this.lightning || !this.wizard || !this.world) return;
         const cast = this.lightning.releaseAndCast(
           this.camera,
@@ -262,11 +298,23 @@ export class SandboxEngine {
         if (cast) {
           this.wizard.triggerCastRecoil?.('lightning');
           this.audio.playSpellCast();
+          this.gestureRecognizer.syncExternalStormcallEnd(
+            GAME_CONFIG.spells.lightning.cooldownMs,
+            source === 'webcam'
+          );
+          this.gestureRecognizer.syncExternalSpellCooldown(
+            GAME_CONFIG.spells.lightning.cooldownMs
+          );
+        } else if (source === 'webcam') {
+          this.gestureRecognizer.syncExternalStormcallEnd(0, true);
         }
         this.emitTelemetry();
       },
-      onLightningCancel: () => {
+      onLightningCancel: (source) => {
         this.lightning?.cancelCharge();
+        if (source === 'webcam') {
+          this.gestureRecognizer.syncExternalStormcallEnd(200, false);
+        }
         this.emitTelemetry();
       },
       onRuneDrawStart: (source) => {
@@ -276,9 +324,9 @@ export class SandboxEngine {
         if (source !== 'webcam' && !this.pointerLocked) {
           startX = this.lastUnlockedNormX;
           startY = this.lastUnlockedNormY;
-        } else if (source === 'webcam' && this.webcamIndexTip) {
-          startX = this.webcamIndexTip.x;
-          startY = this.webcamIndexTip.y;
+        } else if (source === 'webcam' && this.hasWebcamIndexTip) {
+          startX = this.webcamIndexTipX;
+          startY = this.webcamIndexTipY;
         }
         this.runeCursorX = THREE.MathUtils.clamp(startX, 0.06, 0.94);
         this.runeCursorY = THREE.MathUtils.clamp(startY, 0.06, 0.94);
@@ -301,9 +349,15 @@ export class SandboxEngine {
       },
       onRuneDrawPoint: (normX, normY, source) => {
         if (!this.playing || !this.arcaneRune?.isDrawing) return;
-        const smoothing = source === 'webcam' ? 0.92 : 0.78;
-        this.runeSmoothX = THREE.MathUtils.lerp(this.runeSmoothX, normX, smoothing);
-        this.runeSmoothY = THREE.MathUtils.lerp(this.runeSmoothY, normY, smoothing);
+        if (source === 'webcam') {
+          // One Euro Filter in GestureRecognizer already shapes webcam velocity responsiveness;
+          // avoid double-smoothing latency on webcam strokes.
+          this.runeSmoothX = normX;
+          this.runeSmoothY = normY;
+        } else {
+          this.runeSmoothX = THREE.MathUtils.lerp(this.runeSmoothX, normX, 0.78);
+          this.runeSmoothY = THREE.MathUtils.lerp(this.runeSmoothY, normY, 0.78);
+        }
         this.runeCursorX = this.runeSmoothX;
         this.runeCursorY = this.runeSmoothY;
         this.arcaneRune.addDrawPoint(this.runeSmoothX, this.runeSmoothY);
@@ -334,6 +388,7 @@ export class SandboxEngine {
     this.handTracker.setCallbacks(
       (frame) => {
         if (!this.playing || !this.webcamEnabled || this.disposed) return;
+        if (this.modalOpen) return;
         this.lastHandFrameMs = performance.now();
 
         const landmarks = frame.hands[0] ?? null;
@@ -341,10 +396,9 @@ export class SandboxEngine {
         if (landmarks && landmarks.length >= 10) {
           const rawX = (landmarks[0].x + landmarks[9].x) * 0.5;
           const rawY = (landmarks[0].y + landmarks[9].y) * 0.5;
-          visualCenter = {
-            x: this.settings.mirrorCamera ? 1 - rawX : rawX,
-            y: rawY,
-          };
+          this.visualCenterScratch.x = this.settings.mirrorCamera ? 1 - rawX : rawX;
+          this.visualCenterScratch.y = rawY;
+          visualCenter = this.visualCenterScratch;
         }
 
         if (this.webcamCalibrating && landmarks && landmarks[8]) {
@@ -354,6 +408,7 @@ export class SandboxEngine {
           this.calibrationMaxX = Math.max(this.calibrationMaxX, rawX);
           this.calibrationMinY = Math.min(this.calibrationMinY, rawY);
           this.calibrationMaxY = Math.max(this.calibrationMaxY, rawY);
+          this.calibrationSampleCount += 1;
         }
         if (
           this.webcamCalibrating &&
@@ -377,6 +432,8 @@ export class SandboxEngine {
           this.webcamGesture !== events.gesture ||
           this.webcamActiveSpellMode !== events.activeSpellMode ||
           this.webcamReason !== events.reason ||
+          events.triggerLightning ||
+          Boolean(events.cancelLightning) ||
           events.startRuneDraw ||
           events.commitRuneDraw ||
           events.cancelRuneDraw ||
@@ -389,9 +446,15 @@ export class SandboxEngine {
         this.webcamActiveSpellMode = events.activeSpellMode;
         this.webcamConfidence = events.confidence;
         this.webcamReason = events.reason;
-        this.webcamIndexTip = events.indexTip;
+        if (events.indexTip) {
+          this.hasWebcamIndexTip = true;
+          this.webcamIndexTipX = events.indexTip.x;
+          this.webcamIndexTipY = events.indexTip.y;
+        } else {
+          this.hasWebcamIndexTip = false;
+        }
 
-        // Mutually exclusive routing: Rune drawing & Fireball charging cannot activate together
+        // Mutually exclusive routing: Rune drawing, Fireball, and Stormcall cannot activate together
         if (events.startRuneDraw) {
           this.spellInput.triggerWebcamRuneStart();
         }
@@ -419,12 +482,19 @@ export class SandboxEngine {
           } else if (events.gesture === 'thumbs_down') {
             this.spellInput.triggerWebcamLightning(false);
           }
-        } else if (events.cancelLightning) {
+        } else if (events.cancelLightning && !this.spellInput.isLightningKeyboardActive) {
           this.spellInput.cancelWebcamLightning();
         }
 
         const nowMs = performance.now();
-        if (stateChanged || nowMs - this.lastWebcamHudPushMs >= 50) {
+        if (stateChanged) {
+          this.lastWebcamHudPushMs = nowMs;
+          this.emitTelemetry();
+        } else if (
+          !this.arcaneRune?.isDrawing &&
+          !this.lightning?.isCharging &&
+          nowMs - this.lastWebcamHudPushMs >= 120
+        ) {
           this.lastWebcamHudPushMs = nowMs;
           this.emitTelemetry();
         }
@@ -443,13 +513,14 @@ export class SandboxEngine {
           this.webcamGesture = 'none';
           this.webcamActiveSpellMode = 'idle';
           this.webcamConfidence = 0;
-          this.webcamIndexTip = null;
+          this.hasWebcamIndexTip = false;
           this.gestureRecognizer.reset();
           if (this.arcaneRune?.activeDrawSource === 'webcam') {
             this.pendingRuneCancelReason = 'Webcam disconnected — rune cancelled';
             this.spellInput.cancelRuneDraw();
           }
           this.spellInput.triggerWebcamFireballCancel();
+          this.spellInput.cancelWebcamLightning();
         }
         this.emitTelemetry();
       }
@@ -577,7 +648,10 @@ export class SandboxEngine {
 
   public startRuneCalibration(): void {
     this.webcamCalibrating = true;
+    this.webcamCalibrationFeedback = 'Move hand side-to-side and up/down for 3s...';
     this.calibrationStartedMs = performance.now();
+    this.calibrationSampleCount = 0;
+    this.calibrationMirrorCamera = this.settings.mirrorCamera;
     this.calibrationMinX = 1;
     this.calibrationMaxX = 0;
     this.calibrationMinY = 1;
@@ -587,6 +661,8 @@ export class SandboxEngine {
 
   public resetRuneCalibration(): void {
     this.webcamCalibrating = false;
+    this.calibrationSampleCount = 0;
+    this.webcamCalibrationFeedback = 'Calibration reset to default';
     this.settings = { ...this.settings, runeTrackingCalibration: null };
     this.onCalibrationChange?.(null);
     this.emitTelemetry();
@@ -594,13 +670,27 @@ export class SandboxEngine {
 
   private finishRuneCalibration(): void {
     if (!this.webcamCalibrating) return;
-    const centerX = (this.calibrationMinX + this.calibrationMaxX) * 0.5;
-    const centerY = (this.calibrationMinY + this.calibrationMaxY) * 0.5;
-    const rangeX = Math.max(0.12, this.calibrationMaxX - this.calibrationMinX);
-    const rangeY = Math.max(0.12, this.calibrationMaxY - this.calibrationMinY);
-    const calibration = { anchorX: centerX, anchorY: centerY, rangeX, rangeY };
-    this.settings = { ...this.settings, runeTrackingCalibration: calibration };
+    const spanX = this.calibrationMaxX - this.calibrationMinX;
+    const spanY = this.calibrationMaxY - this.calibrationMinY;
     this.webcamCalibrating = false;
+    if (this.calibrationSampleCount < 4 || spanX < 0.04 || spanY < 0.04) {
+      this.webcamCalibrationFeedback = 'Calibration incomplete — show hand clearly and try again';
+      this.emitTelemetry();
+      return;
+    }
+    const centerX = THREE.MathUtils.clamp((this.calibrationMinX + this.calibrationMaxX) * 0.5, 0.06, 0.94);
+    const centerY = THREE.MathUtils.clamp((this.calibrationMinY + this.calibrationMaxY) * 0.5, 0.06, 0.94);
+    const rangeX = THREE.MathUtils.clamp(spanX, 0.12, 0.95);
+    const rangeY = THREE.MathUtils.clamp(spanY, 0.12, 0.95);
+    const calibration = {
+      anchorX: centerX,
+      anchorY: centerY,
+      rangeX,
+      rangeY,
+      mirrored: this.calibrationMirrorCamera,
+    };
+    this.settings = { ...this.settings, runeTrackingCalibration: calibration };
+    this.webcamCalibrationFeedback = 'Hand range calibrated';
     this.onCalibrationChange?.(calibration);
     this.emitTelemetry();
   }
@@ -623,6 +713,22 @@ export class SandboxEngine {
 
   public playUiClick(): void {
     this.audio.playUiClick();
+  }
+
+  public playGrimoireOpen(): void {
+    this.audio?.playGrimoireOpen();
+  }
+
+  public playGrimoireClose(): void {
+    this.audio?.playGrimoireClose();
+  }
+
+  public playGrimoirePageTurn(): void {
+    this.audio?.playGrimoirePageTurn();
+  }
+
+  public playGrimoireBookmark(): void {
+    this.audio?.playGrimoireBookmark();
   }
 
   public handleSpellSlotPointerDown(
@@ -756,10 +862,23 @@ export class SandboxEngine {
     this.modalOpen = open;
     if (open) {
       this.keys.clear();
-      this.spellInput.resetAll();
+      this.spellInput?.resetAll();
+      this.gestureRecognizer?.reset();
       this.fireballs?.cancelCharge();
       this.lightning?.cancelCharge();
       this.arcaneRune?.cancelDrawing(false);
+      if (
+        typeof document !== 'undefined' &&
+        this.renderer?.domElement &&
+        document.pointerLockElement === this.renderer.domElement &&
+        typeof document.exitPointerLock === 'function'
+      ) {
+        document.exitPointerLock();
+      }
+      if (this.pointerLocked) {
+        this.pointerLocked = false;
+      }
+      this.emitTelemetry?.();
     }
   }
 
@@ -787,7 +906,7 @@ export class SandboxEngine {
       this.webcamActiveSpellMode = 'idle';
       this.webcamConfidence = 0;
       this.webcamReason = null;
-      this.webcamIndexTip = null;
+      this.hasWebcamIndexTip = false;
       this.fireballs?.cancelCharge();
       this.lightning?.cancelCharge();
       this.arcaneRune?.cancelDrawing(true);
@@ -824,14 +943,16 @@ export class SandboxEngine {
     this.webcamActiveSpellMode = 'idle';
     this.webcamConfidence = 0;
     this.webcamReason = null;
-    this.webcamIndexTip = null;
+    this.hasWebcamIndexTip = false;
     this.webcamError = null;
+    this.webcamCalibrating = false;
     this.gestureRecognizer.reset();
     if (this.arcaneRune?.activeDrawSource === 'webcam') {
       this.pendingRuneCancelReason = 'Webcam disabled — rune cancelled';
       this.spellInput.cancelRuneDraw();
     }
     this.spellInput.triggerWebcamFireballCancel();
+    this.spellInput.cancelWebcamLightning();
     this.handTracker.dispose();
     this.emitTelemetry();
   }
@@ -863,7 +984,7 @@ export class SandboxEngine {
   };
 
   private handleMouseDown = (e: MouseEvent) => {
-    if (!this.playing) return;
+    if (!this.playing || this.modalOpen) return;
     if (e.button === 2 && (this.arcaneRune?.isDrawing || this.spellInput.isRuneHeld)) {
       e.preventDefault();
       this.spellInput.cancelRuneDraw();
@@ -873,6 +994,7 @@ export class SandboxEngine {
   private handleContextMenu = (e: MouseEvent) => {
     if (
       this.playing &&
+      !this.modalOpen &&
       (this.pointerLocked || this.arcaneRune?.isDrawing || this.spellInput.isRuneHeld)
     ) {
       e.preventDefault();
@@ -880,6 +1002,8 @@ export class SandboxEngine {
   };
 
   private handleMouseMove = (e: MouseEvent) => {
+    if (!this.playing || this.modalOpen) return;
+
     const rect = this.renderer.domElement.getBoundingClientRect();
     const width = rect.width || this.container.clientWidth || window.innerWidth || 1280;
     const height = rect.height || this.container.clientHeight || window.innerHeight || 720;
@@ -888,8 +1012,6 @@ export class SandboxEngine {
       this.lastUnlockedNormX = THREE.MathUtils.clamp((e.clientX - rect.left) / width, 0.06, 0.94);
       this.lastUnlockedNormY = THREE.MathUtils.clamp((e.clientY - rect.top) / height, 0.06, 0.94);
     }
-
-    if (!this.playing) return;
 
     // During Keyboard Rune Drawing: record virtual normalized stroke & freeze camera rotation
     if (
@@ -1168,29 +1290,35 @@ export class SandboxEngine {
           this.lightning?.chargeRatio ?? 0
         );
 
-        // Passive mana regeneration slows while actively charging/drawing a spell.
-        const regenFactor =
-          this.fireballs?.isCharging ||
-          this.lightning?.isCharging ||
-          this.arcaneRune?.isDrawing
-            ? 0.25
-            : 1.0;
-        this.mana = Math.min(
-          GAME_CONFIG.player.maxMana,
-          this.mana + GAME_CONFIG.player.manaRegenPerSec * regenFactor * delta
-        );
+        // Passive mana regeneration pauses while a modal/Grimoire is open and slows while charging/drawing.
+        if (!this.modalOpen) {
+          const regenFactor =
+            this.fireballs?.isCharging ||
+            this.lightning?.isCharging ||
+            this.arcaneRune?.isDrawing
+              ? 0.25
+              : 1.0;
+          this.mana = Math.min(
+            GAME_CONFIG.player.maxMana,
+            this.mana + GAME_CONFIG.player.manaRegenPerSec * regenFactor * delta
+          );
+        }
 
-        // Guard against stalled webcam frames mid-rune draw
+        // Guard against stalled webcam frames mid-rune draw or mid-Stormcall gesture charge
         if (
           this.webcamEnabled &&
           this.webcamStatus === 'ready' &&
-          this.arcaneRune?.isDrawing &&
-          this.arcaneRune.activeDrawSource === 'webcam' &&
           performance.now() - this.lastHandFrameMs > GAME_CONFIG.spells.arcaneRune.lostGraceMs + 120
         ) {
-          this.pendingRuneCancelReason = 'Tracking lost — rune cancelled';
-          this.spellInput.cancelRuneDraw();
-          this.gestureRecognizer.syncExternalRuneEnd();
+          if (this.arcaneRune?.isDrawing && this.arcaneRune.activeDrawSource === 'webcam') {
+            this.pendingRuneCancelReason = 'Tracking lost — rune cancelled';
+            this.spellInput.cancelRuneDraw();
+            this.gestureRecognizer.syncExternalRuneEnd();
+          }
+          if (this.spellInput.isLightningWebcamActive) {
+            this.spellInput.cancelWebcamLightning();
+            this.gestureRecognizer.syncExternalStormcallEnd(200, false);
+          }
         }
 
         // Update Camera & Wizard Viewmodel BEFORE spell effects so wand-tip positions have zero lag
@@ -1320,7 +1448,7 @@ export class SandboxEngine {
         this.previousCooldownRatios[key] = cooldownRatios[key];
       }
     }
-    if (cooldownReady) this.audio?.playCooldownReady();
+    if (cooldownReady && !this.modalOpen) this.audio?.playCooldownReady();
 
     this.onTelemetry({
       ready: Boolean(this.physics && this.world && this.wizard),
@@ -1338,6 +1466,7 @@ export class SandboxEngine {
       lightningCharging: this.lightning?.isCharging ?? false,
       lightningChargeRatio: this.lightning?.chargeRatio ?? 0,
       lightningCooldownRatio: cooldownRatios.lightning,
+      lightningSource: this.spellInput?.activeLightningSource ?? null,
       lightningFeedback: this.lightning?.feedbackMessage ?? null,
       runeDrawing: this.arcaneRune?.isDrawing ?? false,
       runeSource: this.arcaneRune?.activeDrawSource ?? null,
@@ -1353,8 +1482,11 @@ export class SandboxEngine {
       webcamActiveSpellMode: this.webcamActiveSpellMode,
       webcamConfidence: this.webcamConfidence,
       webcamReason: this.webcamReason,
-      webcamIndexTip: this.webcamIndexTip,
+      webcamIndexTip: this.hasWebcamIndexTip
+        ? { x: this.webcamIndexTipX, y: this.webcamIndexTipY }
+        : null,
       webcamCalibrating: this.webcamCalibrating,
+      webcamCalibrationFeedback: this.webcamCalibrationFeedback,
       aetherstepState: this.aetherstep.phase,
       aetherstepCooldownRatio: cooldownRatios.aetherstep,
       position: { x: pos.x, y: pos.y, z: pos.z },

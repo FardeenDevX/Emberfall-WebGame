@@ -28,7 +28,24 @@ export interface GestureEvents {
   handDetected: boolean;
 }
 
-type ReleaseRequirement = 'none' | 'fist_or_point' | 'point' | 'pinch_or_point';
+type ReleaseRequirement =
+  | 'none'
+  | 'fist_or_point'
+  | 'point'
+  | 'pinch_or_point'
+  | 'thumb_neutral';
+
+const FINGER_TRIPLES: ReadonlyArray<readonly [number, number, number]> = [
+  [8, 6, 5],
+  [12, 10, 9],
+  [16, 14, 13],
+  [20, 18, 17],
+];
+
+const THUMBS_UP_HOLD_MS = 180;
+const THUMBS_DOWN_CONFIRM_MS = 90;
+const STORMCALL_ROTATION_GRACE_MS = 1100;
+const STORMCALL_OPEN_CANCEL_MS = 200;
 
 function clamp01(v: number, min = 0, max = 1): number {
   return Math.max(min, Math.min(max, v));
@@ -50,7 +67,7 @@ function isFingerExtended(
   const wrist = lm[0];
   return (
     dist2d(lm[tipIdx], wrist) > dist2d(lm[pipIdx], wrist) * 1.12 &&
-    dist2d(lm[tipIdx], lm[mcpIdx]) > palmScale * 0.50
+    dist2d(lm[tipIdx], lm[mcpIdx]) > palmScale * 0.5
   );
 }
 
@@ -64,21 +81,15 @@ function isFingerCurled(
   const wrist = lm[0];
   return (
     dist2d(lm[tipIdx], wrist) < dist2d(lm[pipIdx], wrist) * 1.08 ||
-    dist2d(lm[tipIdx], lm[mcpIdx]) < palmScale * 0.60
+    dist2d(lm[tipIdx], lm[mcpIdx]) < palmScale * 0.6
   );
 }
 
 function countExtendedFingers(lm: NormalizedLandmark[], palmScale: number): number {
   let extended = 0;
-  const fingerTriples: Array<[number, number, number]> = [
-    [8, 6, 5],
-    [12, 10, 9],
-    [16, 14, 13],
-    [20, 18, 17],
-  ];
-
-  for (const [tip, pip, mcp] of fingerTriples) {
-    if (isFingerExtended(lm, tip, pip, mcp, palmScale)) {
+  for (let i = 0; i < FINGER_TRIPLES.length; i++) {
+    const triple = FINGER_TRIPLES[i];
+    if (isFingerExtended(lm, triple[0], triple[1], triple[2], palmScale)) {
       extended++;
     }
   }
@@ -93,6 +104,19 @@ function countExtendedFingers(lm: NormalizedLandmark[], palmScale: number): numb
   return extended;
 }
 
+function areFourFingersCurled(lm: NormalizedLandmark[], palmScale: number): boolean {
+  for (let i = 0; i < FINGER_TRIPLES.length; i++) {
+    const triple = FINGER_TRIPLES[i];
+    if (
+      !isFingerCurled(lm, triple[0], triple[1], triple[2], palmScale) ||
+      isFingerExtended(lm, triple[0], triple[1], triple[2], palmScale)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function isIndexPointPose(lm: NormalizedLandmark[], palmScale: number, pinchRatio: number): boolean {
   if (pinchRatio <= GAME_CONFIG.gestures.pinchRatioExit) return false;
   const indexExt = isFingerExtended(lm, 8, 6, 5, palmScale);
@@ -103,7 +127,6 @@ function isIndexPointPose(lm: NormalizedLandmark[], palmScale: number, pinchRati
   const pinkyCurled = isFingerCurled(lm, 20, 18, 17, palmScale);
   if (!middleCurled || !ringCurled || !pinkyCurled) return false;
 
-  // Ensure index tip clearly leads curled fingers & separates from thumb
   const indexWrist = dist2d(lm[8], lm[0]);
   const maxOtherWrist = Math.max(
     dist2d(lm[12], lm[0]),
@@ -114,16 +137,7 @@ function isIndexPointPose(lm: NormalizedLandmark[], palmScale: number, pinchRati
 }
 
 function isClosedFistPose(lm: NormalizedLandmark[], palmScale: number): boolean {
-  const indexCurled =
-    isFingerCurled(lm, 8, 6, 5, palmScale) && !isFingerExtended(lm, 8, 6, 5, palmScale);
-  const middleCurled =
-    isFingerCurled(lm, 12, 10, 9, palmScale) && !isFingerExtended(lm, 12, 10, 9, palmScale);
-  const ringCurled =
-    isFingerCurled(lm, 16, 14, 13, palmScale) && !isFingerExtended(lm, 16, 14, 13, palmScale);
-  const pinkyCurled =
-    isFingerCurled(lm, 20, 18, 17, palmScale) && !isFingerExtended(lm, 20, 18, 17, palmScale);
-
-  if (!indexCurled || !middleCurled || !ringCurled || !pinkyCurled) {
+  if (!areFourFingersCurled(lm, palmScale)) {
     return false;
   }
 
@@ -145,9 +159,6 @@ function isDeliberatePinchPose(
   if (closedFist || indexPoint) return false;
   if (pinchRatio > enterThreshold) return false;
 
-  // Distinguish a deliberate pinch from a closing fist:
-  // Either middle/ring/pinky are not all tightly curled against the palm,
-  // or thumb+index meet forward of the index knuckle (not tucked into the palm).
   const middleOpen = !isFingerCurled(lm, 12, 10, 9, palmScale) || dist2d(lm[12], lm[9]) > palmScale * 0.74;
   const ringOpen = !isFingerCurled(lm, 16, 14, 13, palmScale) || dist2d(lm[16], lm[13]) > palmScale * 0.74;
   const pinkyOpen = !isFingerCurled(lm, 20, 18, 17, palmScale) || dist2d(lm[20], lm[17]) > palmScale * 0.72;
@@ -156,24 +167,74 @@ function isDeliberatePinchPose(
   return middleOpen || ringOpen || pinkyOpen || forwardPinch;
 }
 
+function isThumbExtendedAwayFromFist(lm: NormalizedLandmark[], palmScale: number): boolean {
+  if (!areFourFingersCurled(lm, palmScale)) return false;
+
+  const thumbLen = dist2d(lm[4], lm[2]);
+  if (thumbLen <= palmScale * 0.42) return false;
+
+  // Separate deliberate thumbs-up/down from an ordinary closed fist or thumb-index pinch
+  if (dist2d(lm[4], lm[5]) <= palmScale * 0.36) return false;
+  if (dist2d(lm[4], lm[9]) <= palmScale * 0.38) return false;
+  if (dist2d(lm[4], lm[8]) <= palmScale * 0.36) return false;
+  return true;
+}
+
 function isThumbsUpPose(lm: NormalizedLandmark[], palmScale: number): boolean {
-  const fingersCurled =
-    isFingerCurled(lm, 8, 6, 5, palmScale) &&
-    isFingerCurled(lm, 12, 10, 9, palmScale) &&
-    isFingerCurled(lm, 16, 14, 13, palmScale) &&
-    isFingerCurled(lm, 20, 18, 17, palmScale);
-  const thumbUp = lm[4].y < lm[3].y - palmScale * 0.12 && lm[4].y < lm[9].y;
-  return fingersCurled && thumbUp;
+  if (!isThumbExtendedAwayFromFist(lm, palmScale)) return false;
+  const dx = lm[4].x - lm[2].x;
+  const dy = lm[4].y - lm[2].y;
+  const thumbLen = Math.hypot(dx, dy);
+  if (thumbLen <= 1e-5) return false;
+  return (
+    -dy > palmScale * 0.30 &&
+    -dy / thumbLen >= 0.52 &&
+    lm[4].y < lm[3].y - palmScale * 0.08
+  );
 }
 
 function isThumbsDownPose(lm: NormalizedLandmark[], palmScale: number): boolean {
-  const fingersCurled =
-    isFingerCurled(lm, 8, 6, 5, palmScale) &&
-    isFingerCurled(lm, 12, 10, 9, palmScale) &&
-    isFingerCurled(lm, 16, 14, 13, palmScale) &&
-    isFingerCurled(lm, 20, 18, 17, palmScale);
-  const thumbDown = lm[4].y > lm[3].y + palmScale * 0.12 && lm[4].y > lm[9].y;
-  return fingersCurled && thumbDown;
+  if (!isThumbExtendedAwayFromFist(lm, palmScale)) return false;
+  const dx = lm[4].x - lm[2].x;
+  const dy = lm[4].y - lm[2].y;
+  const thumbLen = Math.hypot(dx, dy);
+  if (thumbLen <= 1e-5) return false;
+  return (
+    dy > palmScale * 0.30 &&
+    dy / thumbLen >= 0.52 &&
+    lm[4].y > lm[3].y + palmScale * 0.08
+  );
+}
+
+function mapRuneTrackingCoordinateInto(
+  rawX: number,
+  rawY: number,
+  sensitivity: number,
+  mirrorCamera: boolean,
+  calibration: RuneTrackingCalibration | null,
+  out: { x: number; y: number }
+): { x: number; y: number } {
+  const mirroredX = mirrorCamera ? 1 - rawX : rawX;
+  let x = mirroredX;
+  let y = rawY;
+
+  if (calibration) {
+    const safeRangeX = Math.max(0.08, calibration.rangeX);
+    const safeRangeY = Math.max(0.08, calibration.rangeY);
+    const anchorX =
+      calibration.mirrored !== undefined && calibration.mirrored !== mirrorCamera
+        ? 1 - calibration.anchorX
+        : calibration.anchorX;
+    x = 0.5 + ((mirroredX - anchorX) / safeRangeX) * 0.88;
+    y = 0.5 + ((rawY - calibration.anchorY) / safeRangeY) * 0.88;
+  }
+
+  const sens = clamp01(sensitivity, 0.5, 2.0);
+  x = 0.5 + (x - 0.5) * sens;
+  y = 0.5 + (y - 0.5) * sens;
+  out.x = clamp01(x, 0.06, 0.94);
+  out.y = clamp01(y, 0.06, 0.94);
+  return out;
 }
 
 export function mapRuneTrackingCoordinate(
@@ -183,23 +244,10 @@ export function mapRuneTrackingCoordinate(
   mirrorCamera: boolean,
   calibration: RuneTrackingCalibration | null = null
 ): { x: number; y: number } {
-  const mirroredX = mirrorCamera ? 1 - rawX : rawX;
-  let x = mirroredX;
-  let y = rawY;
-
-  if (calibration) {
-    const safeRangeX = Math.max(0.08, calibration.rangeX);
-    const safeRangeY = Math.max(0.08, calibration.rangeY);
-    x = 0.5 + ((mirroredX - calibration.anchorX) / safeRangeX) * 0.88;
-    y = 0.5 + ((rawY - calibration.anchorY) / safeRangeY) * 0.88;
-  }
-
-  x = 0.5 + (x - 0.5) * clamp01(sensitivity, 0.5, 2);
-  y = 0.5 + (y - 0.5) * clamp01(sensitivity, 0.5, 2);
-  return {
-    x: clamp01(x, 0.06, 0.94),
-    y: clamp01(y, 0.06, 0.94),
-  };
+  return mapRuneTrackingCoordinateInto(rawX, rawY, sensitivity, mirrorCamera, calibration, {
+    x: 0.5,
+    y: 0.5,
+  });
 }
 
 export class OneEuroFilter {
@@ -209,8 +257,8 @@ export class OneEuroFilter {
   private derivative = 0;
 
   constructor(
-    private minCutoff = 1.2,
-    private beta = 0.03,
+    private minCutoff = 1.35,
+    private beta = 4.8,
     private derivativeCutoff = 1.0
   ) {}
 
@@ -233,20 +281,26 @@ export class OneEuroFilter {
     const dt = clamp01((timestampMs - this.lastTime) / 1000, 0.001, 0.1);
     this.lastTime = timestampMs;
     const rawDerivative = (value - this.filtered) / dt;
-    const derivativeAlpha =
-      (2 * Math.PI * this.derivativeCutoff * dt) /
-      (1 + 2 * Math.PI * this.derivativeCutoff * dt);
+    const derivativeTau = 2 * Math.PI * this.derivativeCutoff * dt;
+    const derivativeAlpha = derivativeTau / (1 + derivativeTau);
     this.derivative =
-      derivativeAlpha * this.derivative +
-      (1 - derivativeAlpha) * rawDerivative;
+      derivativeAlpha * rawDerivative +
+      (1 - derivativeAlpha) * this.derivative;
 
-    const cutoff =
-      this.minCutoff * (1.45 - smoothness * 0.85) +
-      this.beta * smoothness * Math.abs(this.derivative);
-    const alpha =
-      (2 * Math.PI * cutoff * dt) /
-      (1 + 2 * Math.PI * cutoff * dt);
-    this.filtered = alpha * this.filtered + (1 - alpha) * value;
+    const s = clamp01(smoothness, 0, 1);
+    if (s <= 0.001) {
+      this.filtered = value;
+      return value;
+    }
+
+    // Standard Casiez One Euro Filter: alpha * value + (1 - alpha) * prevFiltered
+    // Low smoothness boosts minCutoff; high speed boosts cutoff via beta * |dValue/dt|
+    const minCutoffEffective = this.minCutoff * (0.85 + Math.pow(1 - s, 1.6) * 7.8);
+    const speedScale = 1.25 - 0.55 * s;
+    const cutoff = minCutoffEffective + this.beta * speedScale * Math.abs(this.derivative);
+    const tau = 2 * Math.PI * cutoff * dt;
+    const alpha = tau / (1 + tau);
+    this.filtered = alpha * value + (1 - alpha) * this.filtered;
     return this.filtered;
   }
 }
@@ -259,6 +313,7 @@ export class PlayerGestureRecognizer {
   private pinchHoldMs = 0;
   private fistPoseHoldMs = 0;
   private openCancelHoldMs = 0;
+  private stormOpenCancelHoldMs = 0;
   private lostGraceMs = 0;
   private thumbUpHoldMs = 0;
   private thumbDownHoldMs = 0;
@@ -266,12 +321,11 @@ export class PlayerGestureRecognizer {
 
   private cooldownUntilMs = -10000;
   private requireReleaseKind: ReleaseRequirement = 'none';
-  private lastReason: string | null = 'Ready: show one finger or pinch';
+  private lastReason: string | null = 'Ready: show one finger, pinch, or thumbs up';
 
-  private smoothedTip: { x: number; y: number } | null = null;
-  private pendingOutlierTip: { x: number; y: number } | null = null;
   private filterX = new OneEuroFilter();
   private filterY = new OneEuroFilter();
+  private tipScratch = { x: 0.5, y: 0.5 };
 
   public reset(): void {
     this.prevTimestampMs = 0;
@@ -280,20 +334,14 @@ export class PlayerGestureRecognizer {
     this.pinchHoldMs = 0;
     this.fistPoseHoldMs = 0;
     this.openCancelHoldMs = 0;
+    this.stormOpenCancelHoldMs = 0;
     this.lostGraceMs = 0;
-    this.thumbUpHoldMs = 0;
-    this.thumbDownHoldMs = 0;
-    this.thumbNeutralHoldMs = 0;
-    this.filterX.reset();
-    this.filterY.reset();
     this.thumbUpHoldMs = 0;
     this.thumbDownHoldMs = 0;
     this.thumbNeutralHoldMs = 0;
     this.cooldownUntilMs = -10000;
     this.requireReleaseKind = 'none';
-    this.lastReason = 'Ready: show one finger or pinch';
-    this.smoothedTip = null;
-    this.pendingOutlierTip = null;
+    this.lastReason = 'Ready: show one finger, pinch, or thumbs up';
     this.filterX.reset();
     this.filterY.reset();
   }
@@ -311,7 +359,67 @@ export class PlayerGestureRecognizer {
     this.lostGraceMs = 0;
   }
 
-  private mapTip(
+  public syncExternalStormcallEnd(
+    cooldownMs: number = GAME_CONFIG.spells.lightning.cooldownMs,
+    requireNeutral = true
+  ): void {
+    if (this.mode === 'stormcall_charging') {
+      this.mode = cooldownMs > 0 || requireNeutral ? 'cooldown' : 'idle';
+      this.cooldownUntilMs = Math.max(this.cooldownUntilMs, this.prevTimestampMs + cooldownMs);
+      this.requireReleaseKind = requireNeutral ? 'thumb_neutral' : 'none';
+      this.lastReason = 'Stormcall ended';
+    }
+    this.thumbUpHoldMs = 0;
+    this.thumbDownHoldMs = 0;
+    this.thumbNeutralHoldMs = 0;
+    this.stormOpenCancelHoldMs = 0;
+    this.lostGraceMs = 0;
+  }
+
+  public syncExternalSpellCooldown(cooldownMs: number): void {
+    if (cooldownMs <= 0) return;
+    const until = this.prevTimestampMs + cooldownMs;
+    if (until > this.cooldownUntilMs) {
+      this.cooldownUntilMs = until;
+    }
+    if (this.mode === 'idle') {
+      this.mode = 'cooldown';
+      this.requireReleaseKind = 'none';
+    }
+    this.thumbUpHoldMs = 0;
+    this.pinchHoldMs = 0;
+    this.indexPoseHoldMs = 0;
+  }
+
+  private emit(
+    gesture: GestureType,
+    activeSpellMode: ActiveSpellMode,
+    confidence: number,
+    reason: string | null,
+    handDetected: boolean,
+    indexTip: { x: number; y: number } | null
+  ): GestureEvents {
+    return {
+      gesture,
+      activeSpellMode,
+      confidence,
+      reason,
+      triggerLightning: false,
+      cancelLightning: false,
+      startFireballCharge: false,
+      releaseFireball: false,
+      cancelFireball: false,
+      shieldActive: false,
+      startRuneDraw: false,
+      runeDrawPoint: null,
+      commitRuneDraw: false,
+      cancelRuneDraw: false,
+      indexTip: indexTip ? { x: indexTip.x, y: indexTip.y } : null,
+      handDetected,
+    };
+  }
+
+  private mapTipInPlace(
     lm: NormalizedLandmark,
     mirrorCamera: boolean,
     sensitivity: number,
@@ -319,19 +427,25 @@ export class PlayerGestureRecognizer {
     calibration: RuneTrackingCalibration | null,
     timestampMs: number
   ): { x: number; y: number } {
-    const mapped = mapRuneTrackingCoordinate(
+    mapRuneTrackingCoordinateInto(
       lm.x,
       lm.y,
       sensitivity,
       mirrorCamera,
-      calibration
+      calibration,
+      this.tipScratch
     );
-    mapped.x = this.filterX.filter(mapped.x, timestampMs, smoothness);
-    mapped.y = this.filterY.filter(mapped.y, timestampMs, smoothness);
-    mapped.x = clamp01(mapped.x, 0.06, 0.94);
-    mapped.y = clamp01(mapped.y, 0.06, 0.94);
-    this.smoothedTip = mapped;
-    return { ...mapped };
+    this.tipScratch.x = clamp01(
+      this.filterX.filter(this.tipScratch.x, timestampMs, smoothness),
+      0.06,
+      0.94
+    );
+    this.tipScratch.y = clamp01(
+      this.filterY.filter(this.tipScratch.y, timestampMs, smoothness),
+      0.06,
+      0.94
+    );
+    return this.tipScratch;
   }
 
   public update(
@@ -356,7 +470,7 @@ export class PlayerGestureRecognizer {
       this.pinchHoldMs = 0;
       this.fistPoseHoldMs = 0;
       this.openCancelHoldMs = 0;
-      this.pendingOutlierTip = null;
+      this.stormOpenCancelHoldMs = 0;
       this.thumbUpHoldMs = 0;
       this.thumbDownHoldMs = 0;
       this.thumbNeutralHoldMs = 0;
@@ -376,7 +490,6 @@ export class PlayerGestureRecognizer {
           this.cooldownUntilMs = timestampMs + 280;
           this.requireReleaseKind = 'none';
           this.lostGraceMs = 0;
-          this.smoothedTip = null;
           this.lastReason = 'Tracking lost — rune cancelled';
           cancelRuneDraw = true;
         }
@@ -388,7 +501,6 @@ export class PlayerGestureRecognizer {
           this.cooldownUntilMs = timestampMs + 260;
           this.requireReleaseKind = 'none';
           this.lostGraceMs = 0;
-          this.smoothedTip = null;
           this.lastReason = 'Tracking lost — fireball cancelled';
           cancelFireball = true;
         }
@@ -404,37 +516,23 @@ export class PlayerGestureRecognizer {
           cancelLightningLost = true;
         }
       } else {
-        this.smoothedTip = null;
         this.lostGraceMs = 0;
         if (this.mode === 'cooldown') {
           this.requireReleaseKind = 'none';
           if (timestampMs >= this.cooldownUntilMs) {
             this.mode = 'idle';
-            this.lastReason = 'Ready: show one finger or pinch';
+            this.lastReason = 'Ready: show one finger, pinch, or thumbs up';
           }
         } else {
           this.lastReason = 'No hand in view';
         }
       }
 
-      return {
-        gesture: 'none',
-        activeSpellMode: this.mode,
-        confidence,
-        reason: this.lastReason,
-        triggerLightning: false,
-        cancelLightning: Boolean(typeof cancelLightningLost !== 'undefined' && cancelLightningLost),
-        startFireballCharge: false,
-        releaseFireball: false,
-        cancelFireball,
-        shieldActive: false,
-        startRuneDraw: false,
-        runeDrawPoint: null,
-        commitRuneDraw: false,
-        cancelRuneDraw,
-        indexTip: null,
-        handDetected: false,
-      };
+      const ev = this.emit('none', this.mode, confidence, this.lastReason, false, null);
+      ev.cancelRuneDraw = cancelRuneDraw;
+      ev.cancelFireball = cancelFireball;
+      ev.cancelLightning = cancelLightningLost;
+      return ev;
     }
 
     // 2. Compute scale-invariant hand kinematics
@@ -460,7 +558,7 @@ export class PlayerGestureRecognizer {
       extendedFingers >= GAME_CONFIG.gestures.openPalmMinExtended;
     const thumbsUp = isThumbsUpPose(landmarks, palmScale);
     const thumbsDown = isThumbsDownPose(landmarks, palmScale);
-    const tip = this.mapTip(
+    const tip = this.mapTipInPlace(
       landmarks[8],
       mirrorCamera,
       sensitivity,
@@ -470,7 +568,9 @@ export class PlayerGestureRecognizer {
     );
 
     // -------------------------------------------------------------------------
-    // MODE: STORMCALL CHARGING (Thumbs up -> charge, thumbs down -> release)
+    // MODE: STORMCALL CHARGING (Thumbs up -> hold -> thumbs down fist -> release once)
+    // Allows natural wrist rotation through sideways thumb without premature drop;
+    // Open palm cancels intentionally. Never triggers Rune or Fireball.
     // -------------------------------------------------------------------------
     if (this.mode === 'stormcall_charging') {
       this.lostGraceMs = 0;
@@ -479,106 +579,88 @@ export class PlayerGestureRecognizer {
       if (thumbsDown) {
         this.thumbDownHoldMs += dtMs;
         this.thumbNeutralHoldMs = 0;
-        if (this.thumbDownHoldMs >= 120) {
+        this.stormOpenCancelHoldMs = 0;
+        if (this.thumbDownHoldMs >= THUMBS_DOWN_CONFIRM_MS) {
           this.mode = 'cooldown';
-          this.cooldownUntilMs = timestampMs + 420;
-          this.requireReleaseKind = 'none';
+          this.cooldownUntilMs = timestampMs + GAME_CONFIG.spells.lightning.cooldownMs;
+          this.requireReleaseKind = 'thumb_neutral';
           this.thumbDownHoldMs = 0;
-          this.lastReason = 'Thumbs down — stormcall released';
-          return {
-            gesture: 'thumbs_down',
-            activeSpellMode: 'stormcall_release',
-            confidence: 1,
-            reason: this.lastReason,
-            triggerLightning: true,
-            startFireballCharge: false,
-            releaseFireball: false,
-            cancelFireball: false,
-            shieldActive: false,
-            startRuneDraw: false,
-            runeDrawPoint: null,
-            commitRuneDraw: false,
-            cancelRuneDraw: false,
-            indexTip: tip,
-            handDetected: true,
-          };
+          this.lastReason = 'Thumbs down fist — stormcall released';
+          const ev = this.emit(
+            'thumbs_down',
+            'stormcall_release',
+            1,
+            this.lastReason,
+            true,
+            tip
+          );
+          ev.triggerLightning = true;
+          return ev;
         }
-        return {
-          gesture: 'thumbs_down',
-          activeSpellMode: this.mode,
-          confidence: clamp01(this.thumbDownHoldMs / 120),
-          reason: 'Confirming stormcall release...',
-          triggerLightning: false,
-          startFireballCharge: false,
-          releaseFireball: false,
-          cancelFireball: false,
-          shieldActive: false,
-          startRuneDraw: false,
-          runeDrawPoint: null,
-          commitRuneDraw: false,
-          cancelRuneDraw: false,
-          indexTip: tip,
-          handDetected: true,
-        };
+        return this.emit(
+          'thumbs_down',
+          this.mode,
+          clamp01(this.thumbDownHoldMs / THUMBS_DOWN_CONFIRM_MS),
+          'Confirming stormcall release...',
+          true,
+          tip
+        );
       }
 
       this.thumbDownHoldMs = Math.max(0, this.thumbDownHoldMs - dtMs * 1.5);
+
+      if (openPalm || extendedFingers >= 4) {
+        this.stormOpenCancelHoldMs += dtMs;
+        if (this.stormOpenCancelHoldMs >= STORMCALL_OPEN_CANCEL_MS) {
+          this.mode = 'cooldown';
+          this.cooldownUntilMs = timestampMs + 260;
+          this.requireReleaseKind = 'thumb_neutral';
+          this.stormOpenCancelHoldMs = 0;
+          this.thumbNeutralHoldMs = 0;
+          this.lastReason = 'Open hand — stormcall cancelled';
+          const ev = this.emit('open_palm', 'cooldown', 0.9, this.lastReason, true, tip);
+          ev.cancelLightning = true;
+          return ev;
+        }
+      } else {
+        this.stormOpenCancelHoldMs = Math.max(0, this.stormOpenCancelHoldMs - dtMs * 1.5);
+      }
+
       if (!thumbsUp) {
         this.thumbNeutralHoldMs += dtMs;
-        if (this.thumbNeutralHoldMs >= 180) {
+        if (this.thumbNeutralHoldMs >= STORMCALL_ROTATION_GRACE_MS) {
           this.mode = 'cooldown';
           this.cooldownUntilMs = timestampMs + 260;
           this.requireReleaseKind = 'none';
           this.thumbNeutralHoldMs = 0;
+          this.stormOpenCancelHoldMs = 0;
           this.lastReason = 'Neutral pose — stormcall cancelled';
-          return {
-            gesture: 'none',
-            activeSpellMode: 'cooldown',
-            confidence: 0.8,
-            reason: this.lastReason,
-            triggerLightning: false,
-            cancelLightning: true,
-            startFireballCharge: false,
-            releaseFireball: false,
-            cancelFireball: false,
-            shieldActive: false,
-            startRuneDraw: false,
-            runeDrawPoint: null,
-            commitRuneDraw: false,
-            cancelRuneDraw: false,
-            indexTip: tip,
-            handDetected: true,
-          };
+          const ev = this.emit('none', 'cooldown', 0.8, this.lastReason, true, tip);
+          ev.cancelLightning = true;
+          return ev;
         }
       } else {
         this.thumbNeutralHoldMs = 0;
       }
 
-      return {
-        gesture: 'thumbs_up',
-        activeSpellMode: this.mode,
-        confidence: 0.98,
-        reason: 'Thumbs up — stormcall charging',
-        triggerLightning: false,
-        startFireballCharge: false,
-        releaseFireball: false,
-        cancelFireball: false,
-        shieldActive: false,
-        startRuneDraw: false,
-        runeDrawPoint: null,
-        commitRuneDraw: false,
-        cancelRuneDraw: false,
-        indexTip: tip,
-        handDetected: true,
-      };
+      return this.emit(
+        thumbsUp ? 'thumbs_up' : closedFist ? 'closed_fist' : 'none',
+        this.mode,
+        thumbsUp ? 0.98 : 0.78,
+        'Thumbs up — charging Stormcall (thumbs down fist to strike)',
+        true,
+        tip
+      );
     }
 
     // -------------------------------------------------------------------------
     // MODE B: RUNE DRAWING (Only index tip draws; Fist commits; Open hand cancels)
-    // Suppresses Fireball pinch and swipe/slash completely.
+    // Suppresses Fireball pinch and Stormcall completely.
     // -------------------------------------------------------------------------
     if (this.mode === 'rune_drawing') {
       this.pinchHoldMs = 0;
+      this.thumbUpHoldMs = 0;
+      this.thumbDownHoldMs = 0;
 
       if (closedFist) {
         this.fistPoseHoldMs += dtMs;
@@ -595,47 +677,23 @@ export class PlayerGestureRecognizer {
           this.openCancelHoldMs = 0;
           this.lostGraceMs = 0;
           this.lastReason = 'Closed fist — rune committed';
-          return {
-            gesture: 'closed_fist',
-            activeSpellMode: this.mode,
-            confidence: 1,
-            reason: this.lastReason,
-            triggerLightning: false,
-            startFireballCharge: false,
-            releaseFireball: false,
-            cancelFireball: false,
-            shieldActive: false,
-            startRuneDraw: false,
-            runeDrawPoint: null,
-            commitRuneDraw: true,
-            cancelRuneDraw: false,
-            indexTip: tip,
-            handDetected: true,
-          };
+          const ev = this.emit('closed_fist', this.mode, 1, this.lastReason, true, tip);
+          ev.commitRuneDraw = true;
+          return ev;
         }
 
-        return {
-          gesture: 'closed_fist',
-          activeSpellMode: this.mode,
-          confidence: 0.55 + 0.45 * progress,
-          reason: 'Confirming closed fist...',
-          triggerLightning: false,
-          startFireballCharge: false,
-          releaseFireball: false,
-          cancelFireball: false,
-          shieldActive: false,
-          startRuneDraw: false,
-          runeDrawPoint: null,
-          commitRuneDraw: false,
-          cancelRuneDraw: false,
-          indexTip: tip,
-          handDetected: true,
-        };
+        return this.emit(
+          'closed_fist',
+          this.mode,
+          0.55 + 0.45 * progress,
+          'Confirming closed fist...',
+          true,
+          tip
+        );
       }
 
       this.fistPoseHoldMs = Math.max(0, this.fistPoseHoldMs - dtMs * 1.6);
 
-      // Keep drawing across rotated/downward strokes when index remains extended/leading
       const indexStillExtended = isFingerExtended(landmarks, 8, 6, 5, palmScale);
       const indexLeadingCurled =
         extendedFingers <= 2 && dist2d(landmarks[8], landmarks[5]) > palmScale * 0.42;
@@ -644,26 +702,18 @@ export class PlayerGestureRecognizer {
         this.lostGraceMs = 0;
         this.openCancelHoldMs = Math.max(0, this.openCancelHoldMs - dtMs * 2);
         this.lastReason = 'Drawing rune with index finger';
-        return {
-          gesture: 'index_point',
-          activeSpellMode: this.mode,
-          confidence: indexPoint ? 0.95 : 0.82,
-          reason: this.lastReason,
-          triggerLightning: false,
-          startFireballCharge: false,
-          releaseFireball: false,
-          cancelFireball: false,
-          shieldActive: false,
-          startRuneDraw: false,
-          runeDrawPoint: tip,
-          commitRuneDraw: false,
-          cancelRuneDraw: false,
-          indexTip: tip,
-          handDetected: true,
-        };
+        const ev = this.emit(
+          'index_point',
+          this.mode,
+          indexPoint ? 0.95 : 0.82,
+          this.lastReason,
+          true,
+          tip
+        );
+        ev.runeDrawPoint = { x: tip.x, y: tip.y };
+        return ev;
       }
 
-      // Open hand or transitional non-pointing pose: NEVER accidentally commit; cancel safely
       if (openPalm || extendedFingers >= 3) {
         this.openCancelHoldMs += dtMs;
       } else {
@@ -685,109 +735,76 @@ export class PlayerGestureRecognizer {
         this.lastReason = isOpen
           ? 'Open hand — rune cancelled'
           : 'Point pose lost — rune cancelled';
-        return {
-          gesture: isOpen ? 'open_palm' : 'none',
-          activeSpellMode: this.mode,
-          confidence: isOpen ? 0.9 : 0.35,
-          reason: this.lastReason,
-          triggerLightning: false,
-          startFireballCharge: false,
-          releaseFireball: false,
-          cancelFireball: false,
-          shieldActive: false,
-          startRuneDraw: false,
-          runeDrawPoint: null,
-          commitRuneDraw: false,
-          cancelRuneDraw: true,
-          indexTip: tip,
-          handDetected: true,
-        };
+        const ev = this.emit(
+          isOpen ? 'open_palm' : 'none',
+          this.mode,
+          isOpen ? 0.9 : 0.35,
+          this.lastReason,
+          true,
+          tip
+        );
+        ev.cancelRuneDraw = true;
+        return ev;
       }
 
-      return {
-        gesture: openPalm || extendedFingers >= 3 ? 'open_palm' : 'none',
-        activeSpellMode: this.mode,
-        confidence: 0.45,
-        reason: openPalm || extendedFingers >= 3 ? 'Open hand cancelling...' : 'Holding grace...',
-        triggerLightning: false,
-        startFireballCharge: false,
-        releaseFireball: false,
-        cancelFireball: false,
-        shieldActive: false,
-        startRuneDraw: false,
-        runeDrawPoint: null,
-        commitRuneDraw: false,
-        cancelRuneDraw: false,
-        indexTip: tip,
-        handDetected: true,
-      };
+      return this.emit(
+        openPalm || extendedFingers >= 3 ? 'open_palm' : 'none',
+        this.mode,
+        0.45,
+        openPalm || extendedFingers >= 3 ? 'Open hand cancelling...' : 'Holding grace...',
+        true,
+        tip
+      );
     }
 
     // -------------------------------------------------------------------------
     // MODE C: FIREBALL CHARGING (Deliberate Pinch -> Release launches Fireball)
-    // Rune drawing and swipe are suppressed completely.
+    // Rune drawing and Stormcall are suppressed completely.
     // -------------------------------------------------------------------------
     if (this.mode === 'fireball_charging') {
       this.indexPoseHoldMs = 0;
       this.fistPoseHoldMs = 0;
       this.openCancelHoldMs = 0;
       this.lostGraceMs = 0;
+      this.thumbUpHoldMs = 0;
+      this.thumbDownHoldMs = 0;
 
       if (pinchRatio >= exitThreshold) {
         this.mode = 'cooldown';
-        this.cooldownUntilMs = timestampMs + 320;
+        this.cooldownUntilMs = timestampMs + GAME_CONFIG.spells.fireball.cooldownMs * 0.76;
         this.requireReleaseKind = 'pinch_or_point';
         this.pinchHoldMs = 0;
         this.lastReason = 'Pinch released — fireball launched';
-        return {
-          gesture: openPalm ? 'open_palm' : 'none',
-          activeSpellMode: this.mode,
-          confidence: 0.92,
-          reason: this.lastReason,
-          triggerLightning: false,
-          startFireballCharge: false,
-          releaseFireball: true,
-          cancelFireball: false,
-          shieldActive: false,
-          startRuneDraw: false,
-          runeDrawPoint: null,
-          commitRuneDraw: false,
-          cancelRuneDraw: false,
-          indexTip: tip,
-          handDetected: true,
-        };
+        const ev = this.emit(
+          openPalm ? 'open_palm' : 'none',
+          this.mode,
+          0.92,
+          this.lastReason,
+          true,
+          tip
+        );
+        ev.releaseFireball = true;
+        return ev;
       }
 
       const pinchStrength = clamp01(1 - pinchRatio / exitThreshold, 0.55, 0.99);
       this.lastReason = 'Charging fireball (release pinch to fire)';
-      return {
-        gesture: 'pinch',
-        activeSpellMode: this.mode,
-        confidence: pinchStrength,
-        reason: this.lastReason,
-        triggerLightning: false,
-        startFireballCharge: false,
-        releaseFireball: false,
-        cancelFireball: false,
-        shieldActive: false,
-        startRuneDraw: false,
-        runeDrawPoint: null,
-        commitRuneDraw: false,
-        cancelRuneDraw: false,
-        indexTip: tip,
-        handDetected: true,
-      };
+      return this.emit('pinch', this.mode, pinchStrength, this.lastReason, true, tip);
     }
 
     // -------------------------------------------------------------------------
     // MODE D: POST-CAST COOLDOWN / NEUTRAL RELEASE GATE
-    // Prevents one physical gesture from firing multiple spells or chaining into pinch/rune.
+    // Prevents one physical gesture from firing multiple spells or chaining spells.
     // -------------------------------------------------------------------------
     if (this.mode === 'cooldown') {
       this.indexPoseHoldMs = 0;
       this.pinchHoldMs = 0;
       this.fistPoseHoldMs = 0;
       this.openCancelHoldMs = 0;
+      this.thumbUpHoldMs = 0;
+      this.thumbDownHoldMs = 0;
+      this.thumbNeutralHoldMs = 0;
+      this.stormOpenCancelHoldMs = 0;
 
       let released = true;
       if (this.requireReleaseKind === 'fist_or_point') {
@@ -796,113 +813,85 @@ export class PlayerGestureRecognizer {
         released = !indexPoint;
       } else if (this.requireReleaseKind === 'pinch_or_point') {
         released = pinchRatio >= exitThreshold && !indexPoint;
+      } else if (this.requireReleaseKind === 'thumb_neutral') {
+        released =
+          !thumbsUp &&
+          !thumbsDown &&
+          !closedFist &&
+          !indexPoint &&
+          pinchRatio >= exitThreshold;
       }
 
       if (released) {
         this.requireReleaseKind = 'none';
       }
 
-      const detectedGesture: GestureType = closedFist
-        ? 'closed_fist'
-        : thumbsUp
-          ? 'thumbs_up'
+      const detectedGesture: GestureType = thumbsUp
+        ? 'thumbs_up'
         : thumbsDown
           ? 'thumbs_down'
-        : indexPoint
-          ? 'index_point'
-          : deliberatePinch
-            ? 'pinch'
-            : openPalm
-              ? 'open_palm'
-              : 'none';
+          : closedFist
+            ? 'closed_fist'
+            : indexPoint
+              ? 'index_point'
+              : deliberatePinch
+                ? 'pinch'
+                : openPalm
+                  ? 'open_palm'
+                  : 'none';
 
       if (this.requireReleaseKind === 'none' && timestampMs >= this.cooldownUntilMs) {
         this.mode = 'idle';
-        this.lastReason = 'Ready: show one finger or pinch';
+        this.lastReason = 'Ready: show one finger, pinch, or thumbs up';
       } else {
         this.lastReason =
           this.requireReleaseKind !== 'none'
             ? 'Relax hand to neutral before next cast'
             : 'Spell cooldown...';
-        return {
-          gesture: detectedGesture,
-          activeSpellMode: 'cooldown',
-          confidence: 0.75,
-          reason: this.lastReason,
-          triggerLightning: false,
-          startFireballCharge: false,
-          releaseFireball: false,
-          cancelFireball: false,
-          shieldActive: false,
-          startRuneDraw: false,
-          runeDrawPoint: null,
-          commitRuneDraw: false,
-          cancelRuneDraw: false,
-          indexTip: tip,
-          handDetected: true,
-        };
+        return this.emit(detectedGesture, 'cooldown', 0.75, this.lastReason, true, tip);
       }
     }
 
     // -------------------------------------------------------------------------
-    // MODE A: IDLE (Mutually exclusive Index-Point -> Rune vs Pinch -> Fireball)
-    // Swipe/slash attack recognition suppressed so straight movements never fire attacks.
+    // MODE A: IDLE (Mutually exclusive ThumbsUp -> Stormcall vs Index -> Rune vs Pinch -> Fireball)
+    // Closed fist and Thumbs Down do nothing in idle.
     // -------------------------------------------------------------------------
     if (
       thumbsUp &&
       !indexPoint &&
       !deliberatePinch &&
+      !openPalm &&
       this.indexPoseHoldMs <= 20 &&
       this.pinchHoldMs <= 20
     ) {
       this.indexPoseHoldMs = 0;
       this.pinchHoldMs = 0;
       this.thumbUpHoldMs += dtMs;
-      const progress = clamp01(this.thumbUpHoldMs / 180);
-      if (this.thumbUpHoldMs >= 180) {
+      const progress = clamp01(this.thumbUpHoldMs / THUMBS_UP_HOLD_MS);
+      if (this.thumbUpHoldMs >= THUMBS_UP_HOLD_MS) {
         this.mode = 'stormcall_charging';
         this.thumbUpHoldMs = 0;
+        this.thumbDownHoldMs = 0;
+        this.thumbNeutralHoldMs = 0;
+        this.stormOpenCancelHoldMs = 0;
         this.lastReason = 'Thumbs up — stormcall charging';
-        return {
-          gesture: 'thumbs_up',
-          activeSpellMode: this.mode,
-          confidence: 1,
-          reason: this.lastReason,
-          triggerLightning: true,
-          startFireballCharge: false,
-          releaseFireball: false,
-          cancelFireball: false,
-          shieldActive: false,
-          startRuneDraw: false,
-          runeDrawPoint: null,
-          commitRuneDraw: false,
-          cancelRuneDraw: false,
-          indexTip: tip,
-          handDetected: true,
-        };
+        const ev = this.emit('thumbs_up', this.mode, 1, this.lastReason, true, tip);
+        ev.triggerLightning = true;
+        return ev;
       }
-      return {
-        gesture: 'thumbs_up',
-        activeSpellMode: 'idle',
-        confidence: 0.45 + 0.55 * progress,
-        reason: 'Stabilizing thumbs up...',
-        triggerLightning: false,
-        startFireballCharge: false,
-        releaseFireball: false,
-        cancelFireball: false,
-        shieldActive: false,
-        startRuneDraw: false,
-        runeDrawPoint: null,
-        commitRuneDraw: false,
-        cancelRuneDraw: false,
-        indexTip: tip,
-        handDetected: true,
-      };
+      return this.emit(
+        'thumbs_up',
+        'idle',
+        0.45 + 0.55 * progress,
+        'Stabilizing thumbs up...',
+        true,
+        tip
+      );
     }
 
     this.thumbUpHoldMs = Math.max(0, this.thumbUpHoldMs - dtMs * 2);
 
-    if (indexPoint && !deliberatePinch && !closedFist && this.pinchHoldMs <= 20) {
+    if (indexPoint && !deliberatePinch && !closedFist && !thumbsUp && this.pinchHoldMs <= 20) {
       this.pinchHoldMs = 0;
       this.indexPoseHoldMs += dtMs;
       const progress = clamp01(this.indexPoseHoldMs / GAME_CONFIG.spells.arcaneRune.poseHoldMs);
@@ -914,46 +903,17 @@ export class PlayerGestureRecognizer {
         this.openCancelHoldMs = 0;
         this.lostGraceMs = 0;
         this.lastReason = 'Index point held — drawing rune';
-        return {
-          gesture: 'index_point',
-          activeSpellMode: this.mode,
-          confidence: 0.96,
-          reason: this.lastReason,
-          triggerLightning: false,
-          startFireballCharge: false,
-          releaseFireball: false,
-          cancelFireball: false,
-          shieldActive: false,
-          startRuneDraw: true,
-          runeDrawPoint: tip,
-          commitRuneDraw: false,
-          cancelRuneDraw: false,
-          indexTip: tip,
-          handDetected: true,
-        };
+        const ev = this.emit('index_point', this.mode, 0.96, this.lastReason, true, tip);
+        ev.startRuneDraw = true;
+        ev.runeDrawPoint = { x: tip.x, y: tip.y };
+        return ev;
       }
 
       this.lastReason = 'Stabilizing index point...';
-      return {
-        gesture: 'index_point',
-        activeSpellMode: 'idle',
-        confidence: 0.45 + 0.5 * progress,
-        reason: this.lastReason,
-        triggerLightning: false,
-        startFireballCharge: false,
-        releaseFireball: false,
-        cancelFireball: false,
-        shieldActive: false,
-        startRuneDraw: false,
-        runeDrawPoint: null,
-        commitRuneDraw: false,
-        cancelRuneDraw: false,
-        indexTip: tip,
-        handDetected: true,
-      };
+      return this.emit('index_point', 'idle', 0.45 + 0.5 * progress, this.lastReason, true, tip);
     }
 
-    if (deliberatePinch && !indexPoint && !closedFist && this.indexPoseHoldMs <= 20) {
+    if (deliberatePinch && !indexPoint && !closedFist && !thumbsUp && this.indexPoseHoldMs <= 20) {
       this.indexPoseHoldMs = 0;
       this.pinchHoldMs += dtMs;
       const progress = clamp01(this.pinchHoldMs / GAME_CONFIG.gestures.pinchConfirmMs);
@@ -963,85 +923,48 @@ export class PlayerGestureRecognizer {
         this.pinchHoldMs = 0;
         this.lostGraceMs = 0;
         this.lastReason = 'Pinch held — charging fireball';
-        return {
-          gesture: 'pinch',
-          activeSpellMode: this.mode,
-          confidence: 0.94,
-          reason: this.lastReason,
-          triggerLightning: false,
-          startFireballCharge: true,
-          releaseFireball: false,
-          cancelFireball: false,
-          shieldActive: false,
-          startRuneDraw: false,
-          runeDrawPoint: null,
-          commitRuneDraw: false,
-          cancelRuneDraw: false,
-          indexTip: tip,
-          handDetected: true,
-        };
+        const ev = this.emit('pinch', this.mode, 0.94, this.lastReason, true, tip);
+        ev.startFireballCharge = true;
+        return ev;
       }
 
       this.lastReason = 'Stabilizing pinch...';
-      return {
-        gesture: 'pinch',
-        activeSpellMode: 'idle',
-        confidence: 0.45 + 0.45 * progress,
-        reason: this.lastReason,
-        triggerLightning: false,
-        startFireballCharge: false,
-        releaseFireball: false,
-        cancelFireball: false,
-        shieldActive: false,
-        startRuneDraw: false,
-        runeDrawPoint: null,
-        commitRuneDraw: false,
-        cancelRuneDraw: false,
-        indexTip: tip,
-        handDetected: true,
-      };
+      return this.emit('pinch', 'idle', 0.45 + 0.45 * progress, this.lastReason, true, tip);
     }
 
     this.indexPoseHoldMs = Math.max(0, this.indexPoseHoldMs - dtMs * 2.5);
     this.pinchHoldMs = Math.max(0, this.pinchHoldMs - dtMs * 2.5);
 
-    const idleGesture: GestureType = closedFist
-      ? 'closed_fist'
-      : thumbsUp
-        ? 'thumbs_up'
+    const idleGesture: GestureType = thumbsUp
+      ? 'thumbs_up'
       : thumbsDown
         ? 'thumbs_down'
-      : openPalm
-        ? 'open_palm'
-        : indexPoint
-          ? 'index_point'
-          : deliberatePinch
-            ? 'pinch'
-            : 'none';
+        : closedFist
+          ? 'closed_fist'
+          : openPalm
+            ? 'open_palm'
+            : indexPoint
+              ? 'index_point'
+              : deliberatePinch
+                ? 'pinch'
+                : 'none';
 
     this.lastReason =
       idleGesture === 'closed_fist'
         ? 'Closed fist idle (ignored until drawing)'
-        : idleGesture === 'open_palm'
-          ? 'Open hand idle'
-          : 'Ready: show one finger or pinch';
+        : idleGesture === 'thumbs_down'
+          ? 'Thumbs down idle (charge with thumbs up first)'
+          : idleGesture === 'open_palm'
+            ? 'Open hand idle'
+            : 'Ready: show one finger, pinch, or thumbs up';
 
-    return {
-      gesture: idleGesture,
-      activeSpellMode: 'idle',
-      confidence: idleGesture === 'none' ? 0.5 : 0.85,
-      reason: this.lastReason,
-      triggerLightning: false,
-      startFireballCharge: false,
-      releaseFireball: false,
-      cancelFireball: false,
-      shieldActive: false,
-      startRuneDraw: false,
-      runeDrawPoint: null,
-      commitRuneDraw: false,
-      cancelRuneDraw: false,
-      indexTip: tip,
-      handDetected: true,
-    };
+    return this.emit(
+      idleGesture,
+      'idle',
+      idleGesture === 'none' ? 0.5 : 0.85,
+      this.lastReason,
+      true,
+      tip
+    );
   }
 }

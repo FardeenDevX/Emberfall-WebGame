@@ -69,7 +69,7 @@ export const GAME_CONFIG = {
     lightning: {
       damage: 34,
       manaCost: 28,
-      cooldownMs: 1800,
+      cooldownMs: 420,
       chargeDurationMs: 520,
       maxRange: 60,
       visualLifetimeSec: 0.28,
@@ -143,6 +143,7 @@ export interface RuneTrackingCalibration {
   anchorY: number;
   rangeX: number;
   rangeY: number;
+  mirrored?: boolean;
 }
 
 export const DEFAULT_SETTINGS: EmberfallSettings = {
