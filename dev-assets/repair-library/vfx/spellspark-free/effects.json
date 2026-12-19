@@ -1,0 +1,74 @@
+{
+ "hit_spark": {
+  "file": "strips/hit_spark_strip8.png",
+  "frame_w": 32,
+  "frame_h": 32,
+  "frames": 8
+ },
+ "hit_star": {
+  "file": "strips/hit_star_strip8.png",
+  "frame_w": 32,
+  "frame_h": 32,
+  "frames": 8
+ },
+ "slash_arc": {
+  "file": "strips/slash_arc_strip8.png",
+  "frame_w": 48,
+  "frame_h": 48,
+  "frames": 8
+ },
+ "explosion_small": {
+  "file": "strips/explosion_small_strip10.png",
+  "frame_w": 48,
+  "frame_h": 48,
+  "frames": 10
+ },
+ "poof": {
+  "file": "strips/poof_strip10.png",
+  "frame_w": 48,
+  "frame_h": 48,
+  "frames": 10
+ },
+ "fireball": {
+  "file": "strips/fireball_strip6.png",
+  "frame_w": 48,
+  "frame_h": 32,
+  "frames": 6
+ },
+ "lightning_bolt": {
+  "file": "strips/lightning_bolt_strip8.png",
+  "frame_w": 32,
+  "frame_h": 64,
+  "frames": 8
+ },
+ "sparkle": {
+  "file": "strips/sparkle_strip8.png",
+  "frame_w": 24,
+  "frame_h": 24,
+  "frames": 8
+ },
+ "pickup_burst": {
+  "file": "strips/pickup_burst_strip8.png",
+  "frame_w": 32,
+  "frame_h": 32,
+  "frames": 8
+ },
+ "heal_plus": {
+  "file": "strips/heal_plus_strip12.png",
+  "frame_w": 32,
+  "frame_h": 48,
+  "frames": 12
+ },
+ "smoke_rise": {
+  "file": "strips/smoke_rise_strip12.png",
+  "frame_w": 32,
+  "frame_h": 48,
+  "frames": 12
+ },
+ "magic_circle": {
+  "file": "strips/magic_circle_strip12.png",
+  "frame_w": 64,
+  "frame_h": 64,
+  "frames": 12
+ }
+}
