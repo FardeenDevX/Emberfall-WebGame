@@ -15,6 +15,7 @@ export interface ParticleTextureAssets {
   spellsparkExplosionStrip: THREE.Texture | null;
   spellsparkHitSparkStrip: THREE.Texture | null;
   spellsparkMagicCircleStrip: THREE.Texture | null;
+  fireballBurstStrip: THREE.Texture | null;
 }
 
 const KENNEY_URLS = {
@@ -36,6 +37,10 @@ const SPELLSPARK_URLS = {
   spellsparkMagicCircleStrip: '/assets/vfx/spellspark/magic_circle_strip12.png',
 } as const;
 
+const FIREBALL_BURST_URLS = {
+  fireballBurstStrip: '/assets/vfx/fireball-burst/fireball_burst_strip_8x1.png',
+} as const;
+
 /**
  * Lazy CC0 VFX texture loader for Kenney Particle Pack and Spellspark overlays.
  * Safe in headless/Node test environments where DOM Image loading is unavailable.
@@ -55,6 +60,7 @@ export class ParticleTextureLibrary {
     spellsparkExplosionStrip: null,
     spellsparkHitSparkStrip: null,
     spellsparkMagicCircleStrip: null,
+    fireballBurstStrip: null,
   };
 
   private loadedList: THREE.Texture[] = [];
@@ -111,6 +117,9 @@ export class ParticleTextureLibrary {
     });
     (Object.keys(SPELLSPARK_URLS) as Array<keyof typeof SPELLSPARK_URLS>).forEach((k) => {
       loadKey(k, SPELLSPARK_URLS[k], true);
+    });
+    (Object.keys(FIREBALL_BURST_URLS) as Array<keyof typeof FIREBALL_BURST_URLS>).forEach((k) => {
+      loadKey(k, FIREBALL_BURST_URLS[k], true);
     });
 
     this.startPromise = Promise.all(tasks).then(() => undefined);

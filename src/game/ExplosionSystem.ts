@@ -67,6 +67,7 @@ interface FlipbookOverlaySlot {
   mat: THREE.SpriteMaterial;
   tex: THREE.Texture;
   frameCount: number;
+  baseOpacity: number;
   age: number;
   duration: number;
 }
@@ -193,26 +194,34 @@ export class ExplosionSystem {
     return estimateObstructionFactor(Boolean(hit), hit?.distance, dist - 0.55);
   }
 
-  private spawnFlipbookOverlay(origin: THREE.Vector3, powerScale: number): void {
-    const baseTex = this.particleTextures?.textures.spellsparkExplosionStrip;
-    if (!baseTex) return;
+  private spawnStripFlipbook(
+    baseTex: THREE.Texture,
+    origin: THREE.Vector3,
+    powerScale: number,
+    frameCount: number,
+    duration: number,
+    baseOpacity: number,
+    yOffsetScale: number,
+    baseSpriteScale: number
+  ): void {
     // Clone texture handle per active burst so UV offset animates independently
     const tex = baseTex.clone();
-    tex.needsUpdate = true;
-    const frameCount = 10;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.repeat.set(1 / frameCount, 1);
     tex.offset.set(0, 0);
+    tex.needsUpdate = true;
 
     const mat = new THREE.SpriteMaterial({
       map: tex,
       transparent: true,
-      opacity: 0.72,
+      opacity: baseOpacity,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const sprite = new THREE.Sprite(mat);
-    sprite.position.set(origin.x, origin.y + 0.55 * powerScale, origin.z);
-    const scale = 2.6 * powerScale;
+    sprite.position.set(origin.x, origin.y + yOffsetScale * powerScale, origin.z);
+    const scale = baseSpriteScale * powerScale;
     sprite.scale.set(scale, scale, 1);
     this.scene.add(sprite);
 
@@ -221,9 +230,23 @@ export class ExplosionSystem {
       mat,
       tex,
       frameCount,
+      baseOpacity,
       age: 0,
-      duration: 0.42,
+      duration,
     });
+  }
+
+  private spawnFlipbookOverlay(origin: THREE.Vector3, powerScale: number): void {
+    const baseTex = this.particleTextures?.textures.spellsparkExplosionStrip;
+    if (!baseTex) return;
+    this.spawnStripFlipbook(baseTex, origin, powerScale, 10, 0.42, 0.72, 0.55, 2.6);
+  }
+
+  private spawnFireballBurstOverlay(origin: THREE.Vector3, powerScale: number): boolean {
+    const baseTex = this.particleTextures?.textures.fireballBurstStrip;
+    if (!baseTex) return false;
+    this.spawnStripFlipbook(baseTex, origin, powerScale, 8, 8 / 13, 0.76, 0.25, 2.6);
+    return true;
   }
 
   private spawnProceduralRubbleChunks(
@@ -280,7 +303,7 @@ export class ExplosionSystem {
     const losCheck = spec.losCheck ?? true;
     const chainDepth = spec.chainDepth ?? 0;
 
-    // 1. Visual burst + optional Spellspark flipbook overlay + camera shake
+    // 1. Visual burst + dedicated Fireball Burst or Spellspark flipbook overlay + camera shake
     this.debris.spawnImpactFX(
       origin,
       normal,
@@ -288,8 +311,14 @@ export class ExplosionSystem {
       powerScale,
       spec.allowScorch ?? true
     );
-    if (powerScale >= 1.15) {
-      this.spawnFlipbookOverlay(origin, Math.min(1.8, powerScale * 0.92));
+    const overlayScale = Math.min(1.8, powerScale * 0.92);
+    if (spec.source === 'fireball') {
+      const spawnedFireballBurst = this.spawnFireballBurstOverlay(origin, overlayScale);
+      if (!spawnedFireballBurst && powerScale >= 1.15) {
+        this.spawnFlipbookOverlay(origin, overlayScale);
+      }
+    } else if (powerScale >= 1.15) {
+      this.spawnFlipbookOverlay(origin, overlayScale);
     }
 
     const playerDistance = ctx.playerPosition
@@ -498,7 +527,7 @@ export class ExplosionSystem {
       }
       const frame = Math.min(fb.frameCount - 1, Math.floor(t * fb.frameCount));
       fb.tex.offset.set(frame / fb.frameCount, 0);
-      fb.mat.opacity = 0.72 * Math.pow(1 - t, 0.85);
+      fb.mat.opacity = fb.baseOpacity * Math.pow(1 - t, 0.85);
     }
   }
 
