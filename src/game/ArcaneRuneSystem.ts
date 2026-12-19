@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { DebrisManager } from './DebrisManager';
-import { GAME_CONFIG } from './GameConfig';
+import { GAME_CONFIG, logSpellDiagnostic } from './GameConfig';
 import { ImpactAudioManager, SurfaceMaterial } from './ImpactAudio';
 import { PhysicsWorld } from './PhysicsWorld';
 import { buildRuneGeometry, BuiltRuneGeometry, RunePoint2D } from './RuneGeometry';
-import { applyRuneGlyphBlast, DestructibleTag, RuneBlastOutcome } from './VillageBuildings';
+import { applyRuneGlyphBlast, DestructibleTag, resolveDestructibleTag, RuneBlastOutcome } from './VillageBuildings';
 import { getGroundSurfaceMaterial, VillageWorldHandles } from './VillageWorld';
 
 interface BurstPerimeterParticle {
@@ -397,6 +397,9 @@ export class ArcaneRuneSystem {
     _camRight.set(1, 0, 0).applyQuaternion(camera.quaternion).normalize();
     _camUp.set(0, 1, 0).applyQuaternion(camera.quaternion).normalize();
 
+    this.aimRaycaster.far =
+      GAME_CONFIG.spells.arcaneRune.maxRange +
+      (this.firstPersonMode ? 0.5 : GAME_CONFIG.camera.followDistance + 0.5);
     this.aimRaycaster.setFromCamera(_centerNDC, camera);
     const hits = this.aimRaycaster.intersectObjects(world.collidableTargets, true);
     const minAimDist = this.firstPersonMode ? 0.35 : 4.2;
@@ -561,7 +564,7 @@ export class ArcaneRuneSystem {
     group.add(light);
 
     const directHitTag = chosenHit
-      ? ((chosenHit.object.userData.destructible as DestructibleTag | undefined) ?? {
+      ? (resolveDestructibleTag(chosenHit.object) ?? {
           kind: 'ground',
           surfaceMaterial: 'ground',
         })
@@ -659,6 +662,24 @@ export class ArcaneRuneSystem {
     } else if (stageChangedAny || outcome.floorboardsBroken.length > 0) {
       this.debris.addCameraShake(0.32);
     }
+
+    const firstBuildingHit = outcome.buildingsHit[0];
+    logSpellDiagnostic({
+      spell: 'arcane_rune',
+      buildingId: firstBuildingHit?.buildingId ?? b.directHitTag?.buildingId,
+      sectionKey: b.directHitTag?.sectionKey ?? b.directHitTag?.plankId,
+      kind: b.directHitTag?.kind,
+      distance: Number(b.hitPoint.distanceTo(camera.position).toFixed(2)),
+      impactPoint: [
+        Number(b.hitPoint.x.toFixed(2)),
+        Number(b.hitPoint.y.toFixed(2)),
+        Number(b.hitPoint.z.toFixed(2)),
+      ],
+      destructible: outcome.hitAny,
+      damageApplied: outcome.hitAny ? outcome.damageApplied : 0,
+      prevStage: firstBuildingHit?.previousStage,
+      nextStage: firstBuildingHit?.newStage,
+    });
 
     this.onBurstImpact?.(outcome);
   }

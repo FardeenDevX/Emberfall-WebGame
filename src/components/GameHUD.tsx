@@ -276,6 +276,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <span className="text-right font-mono-num text-violet-200">Hold R · Trace</span>
                 <span className="text-amber-200">Aetherstep</span>
                 <span className="text-right font-mono-num text-amber-100">Q</span>
+                <span className="text-amber-200">Doors / Gates</span>
+                <span className="text-right font-mono-num text-amber-100">E</span>
                 <span className="text-amber-200">Grimoire</span>
                 <span className="text-right font-mono-num text-amber-100">B</span>
               </div>
@@ -375,6 +377,27 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <MousePointerClick className="mr-1.5 h-3.5 w-3.5 text-[#d5b75f]" />
               Click World to Lock Camera
             </button>
+          )}
+
+        {telemetry.guardAlert && (
+          <div
+            id="guard-alert-banner"
+            className="rpg-panel-inset border border-red-400/50 px-3 py-1 font-display text-[11px] text-amber-100 shadow-lg"
+          >
+            {telemetry.guardAlert}
+          </div>
+        )}
+
+        {telemetry.nearbyInteractablePrompt &&
+          !telemetry.runeDrawing &&
+          !telemetry.fireballCharging &&
+          !telemetry.lightningCharging && (
+            <div
+              id="interactable-prompt"
+              className="rpg-panel-inset border border-[#d7bd70]/55 px-3 py-1 font-display text-[11px] text-[#f4e2a6] shadow-lg"
+            >
+              {telemetry.nearbyInteractablePrompt}
+            </div>
           )}
 
         {telemetry.runeDrawing ? (

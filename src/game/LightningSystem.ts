@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { EffectsManager } from './Effects';
 import { DebrisManager } from './DebrisManager';
-import { GAME_CONFIG } from './GameConfig';
+import { GAME_CONFIG, logSpellDiagnostic } from './GameConfig';
 import { ImpactAudioManager } from './ImpactAudio';
 import { PhysicsWorld } from './PhysicsWorld';
 import {
@@ -9,6 +9,7 @@ import {
   applyFloorboardImpact,
   BuildingDamageResult,
   DestructibleTag,
+  resolveDestructibleTag,
 } from './VillageBuildings';
 import { VillageWorldHandles } from './VillageWorld';
 import { PlayableWizardRig } from './Wizard';
@@ -242,6 +243,12 @@ export class LightningSystem {
     let damaged = false;
     let buildingResult: BuildingDamageResult | undefined;
     const tag = result.targetTag;
+    let prevStage: number | undefined;
+    let nextStage: number | undefined;
+    if (tag?.buildingId) {
+      prevStage = world.buildings.find((b) => b.id === tag.buildingId)?.damageStage;
+    }
+
     if (tag?.kind === 'floorboard' && tag.plankId) {
       const plank = world.buildings
         .flatMap((building) => building.floorboards)
@@ -272,6 +279,30 @@ export class LightningSystem {
       if (buildingResult.collapsedNow) this.audio.playBuildingCollapse();
     }
 
+    if (tag?.buildingId) {
+      nextStage = world.buildings.find((b) => b.id === tag.buildingId)?.damageStage;
+    }
+
+    logSpellDiagnostic({
+      spell: 'stormcall',
+      hitObjectName: result.hitObjectName,
+      parentChain: result.parentChain,
+      buildingId: tag?.buildingId,
+      sectionKey: tag?.sectionKey ?? tag?.plankId,
+      kind: tag?.kind,
+      distance: Number(_origin.distanceTo(_endpoint).toFixed(2)),
+      impactPoint: [
+        Number(_endpoint.x.toFixed(2)),
+        Number(_endpoint.y.toFixed(2)),
+        Number(_endpoint.z.toFixed(2)),
+      ],
+      destructible: Boolean(tag?.buildingId || tag?.kind === 'floorboard'),
+      damageApplied: damaged ? GAME_CONFIG.spells.lightning.damage : 0,
+      prevStage,
+      nextStage,
+      note: result.note,
+    });
+
     return {
       origin: _origin.clone(),
       endpoint: _endpoint.clone(),
@@ -284,12 +315,20 @@ export class LightningSystem {
   private resolveBeamTarget(
     camera: THREE.PerspectiveCamera,
     world: VillageWorldHandles
-  ): { targetTag?: DestructibleTag } {
+  ): {
+    targetTag?: DestructibleTag;
+    hitObjectName?: string;
+    parentChain?: string;
+    note?: string;
+  } {
     const config = GAME_CONFIG.spells.lightning;
+    const minAimDist = this.firstPersonMode ? 0.35 : 4.2;
     this.aimRaycaster.far = config.maxRange + camera.position.distanceTo(_origin);
     this.aimRaycaster.setFromCamera(_centerNdc, camera);
     const crosshairHits = this.aimRaycaster.intersectObjects(world.collidableTargets, true);
-    const crosshairHit = crosshairHits.find((hit) => isEffectivelyVisible(hit.object));
+    const crosshairHit = crosshairHits.find(
+      (hit) => hit.distance >= minAimDist && isEffectivelyVisible(hit.object)
+    );
     const crosshairHitInRange =
       crosshairHit !== undefined && _origin.distanceTo(crosshairHit.point) <= config.maxRange;
 
@@ -307,18 +346,20 @@ export class LightningSystem {
     }
     const boundedBeamDistance = Math.min(config.maxRange, _beamDirection.length());
     _beamDirection.normalize();
-    this.beamRaycaster.far = boundedBeamDistance;
+    this.beamRaycaster.far = boundedBeamDistance + IMPACT_EPSILON * 2;
     this.beamRaycaster.set(_origin, _beamDirection);
 
     const beamHits = this.beamRaycaster.intersectObjects(world.collidableTargets, true);
     const beamHit = beamHits.find((hit) => isEffectivelyVisible(hit.object));
-    let targetTag = crosshairHitInRange && crosshairHit
-      ? (crosshairHit.object.userData.destructible as DestructibleTag | undefined)
-      : undefined;
+    let targetTag =
+      crosshairHitInRange && crosshairHit ? resolveDestructibleTag(crosshairHit.object) : undefined;
+    let hitObject = crosshairHitInRange ? crosshairHit?.object : undefined;
+    let note: string | undefined;
 
-    if (beamHit && beamHit.distance <= boundedBeamDistance + IMPACT_EPSILON) {
+    if (beamHit && beamHit.distance <= boundedBeamDistance + IMPACT_EPSILON * 2) {
       _endpoint.copy(beamHit.point);
-      targetTag = beamHit.object.userData.destructible as DestructibleTag | undefined;
+      targetTag = resolveDestructibleTag(beamHit.object);
+      hitObject = beamHit.object;
       getHitNormal(beamHit, _beamDirection, _surfaceNormal);
     } else {
       _surfaceNormal.copy(_beamDirection).negate();
@@ -333,16 +374,50 @@ export class LightningSystem {
       physicsHit &&
       (!beamHit || physicsHit.distance < beamHit.distance - PHYSICS_BLOCKER_MARGIN)
     ) {
-      _endpoint.set(physicsHit.point.x, physicsHit.point.y, physicsHit.point.z);
-      targetTag = undefined;
-      _surfaceNormal.set(
-        physicsHit.normal.x,
-        physicsHit.normal.y,
-        physicsHit.normal.z
-      );
+      const physTag = this.physics.getColliderTag(physicsHit.colliderHandle);
+      // If the physics blocker belongs to the SAME building already targeted by the visual mesh,
+      // preserve the visual hit and building tag rather than discarding damage!
+      if (
+        physTag?.buildingId &&
+        targetTag?.buildingId &&
+        physTag.buildingId === targetTag.buildingId
+      ) {
+        note = 'same_building_collider_ignored';
+      } else {
+        _endpoint.set(physicsHit.point.x, physicsHit.point.y, physicsHit.point.z);
+        _surfaceNormal.set(
+          physicsHit.normal.x,
+          physicsHit.normal.y,
+          physicsHit.normal.z
+        );
+        if (physTag?.buildingId) {
+          targetTag = {
+            kind: physTag.kind === 'floorboard' ? 'floorboard' : 'building',
+            buildingId: physTag.buildingId,
+            sectionKey: physTag.sectionKey,
+            plankId: physTag.plankId,
+            surfaceMaterial: physTag.kind === 'floorboard' ? 'wood' : 'stone',
+          };
+          note = 'resolved_via_physics_tag';
+        } else {
+          targetTag = undefined;
+          note = 'blocked_by_static_physics';
+        }
+      }
     }
 
-    return { targetTag };
+    let parentChain: string | undefined;
+    if (hitObject) {
+      const names: string[] = [];
+      let cur: THREE.Object3D | null = hitObject;
+      for (let i = 0; i < 4 && cur; i++) {
+        names.push(cur.name || cur.type);
+        cur = cur.parent;
+      }
+      parentChain = names.join(' <- ');
+    }
+
+    return { targetTag, hitObjectName: hitObject?.name, parentChain, note };
   }
 
   public update(

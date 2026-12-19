@@ -4,6 +4,16 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { PhysicsWorld } from './PhysicsWorld';
 import { createVillageTextures } from './VillageTextures';
 import { buildMedievalHouses, BuildingStructure, DestructibleTag } from './VillageBuildings';
+import {
+  applyMedievalModelToBuilding,
+  createInstancedPropMeshes,
+  disposeObjectResources,
+  loadMedievalAssetBatch,
+  medievalBuildingUrl,
+  medievalPropUrl,
+  trackObjectResources,
+  type PropPlacement,
+} from './VillageAssets';
 
 export type { BuildingStructure, DestructibleTag };
 
@@ -185,7 +195,7 @@ export function createVillageWorld(
   // 3. Six Visually Distinct Modular Destructible Medieval Houses
   const buildings = buildMedievalHouses(group, textures, physics, isSoftwareGl, track);
   buildings.forEach((b) => {
-    addContactShadow(b.center.x, b.center.z, 8.6);
+    addContactShadow(b.center.x, b.center.z, 11.5);
     collidableTargets.push(b.group);
   });
 
@@ -275,7 +285,7 @@ export function createVillageWorld(
   group.add(wellGroup);
   physics.addStaticCylinderCollider(0, 1.0, 2, 1.0, 1.5);
 
-  // 6. Detailed Market Stalls with Goods (Apples, Loaves, Potion Jars, Cloth Banners)
+  // 6. Detailed Market Stalls with Goods
   const clothRedMat = track(new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.86 }));
   const clothGoldMat = track(new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.84 }));
   const appleMat = track(new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.5 }));
@@ -300,7 +310,9 @@ export function createVillageWorld(
     [-7.2, -2.5, 0.35, false],
     [7.2, -2.5, -0.35, true],
     [-6.5, 7.6, -0.45, true],
+    [6.5, 7.6, 0.45, false],
   ];
+  const proceduralStalls: THREE.Group[] = [];
 
   stallLocations.forEach(([sx, sz, sRot, goldCloth]) => {
     const stall = new THREE.Group();
@@ -331,7 +343,6 @@ export function createVillageWorld(
     awning.castShadow = !isSoftwareGl;
     stall.add(awning);
 
-    // Market goods on tabletop
     const tray = new THREE.Mesh(track(new THREE.BoxGeometry(0.75, 0.16, 0.55)), darkWoodMat);
     tray.position.set(-0.65, 0.96, 0);
     stall.add(tray);
@@ -351,20 +362,24 @@ export function createVillageWorld(
 
     tagObj(stall, { kind: 'prop', propName: 'Market Stall', surfaceMaterial: 'wood' }, collidableTargets);
     group.add(stall);
-    physics.addStaticBoxCollider(sx, 0.9, sz, 1.4, 0.9, 0.65, sRot);
+    proceduralStalls.push(stall);
+    physics.addStaticBoxCollider(sx, 0.72, sz, 1.35, 0.72, 0.65, sRot);
   });
 
-  // 7. Detailed Wooden Fences (posts + dual rails)
+  // 7. Wooden Fences (framing yards & perimeter, clear of scaled house & landmark footprints)
   const fencePostGeo = track(new THREE.BoxGeometry(0.18, 1.15, 0.18));
   const fenceRailGeo = track(new THREE.BoxGeometry(3.2, 0.12, 0.12));
   const fenceConfigs: Array<[number, number, number]> = [
-    [-5.5, 16, 0],
-    [5.5, 16, 0],
-    [-19.5, 4.5, Math.PI / 2],
-    [19.5, 4.5, Math.PI / 2],
-    [-8.5, -17.5, 0.15],
-    [8.5, -17.5, -0.15],
+    [-5.2, 16.5, 0],
+    [5.2, 16.5, 0],
+    [-20.5, 4.5, Math.PI / 2],
+    [20.5, 4.5, Math.PI / 2],
+    [-16.0, -20.5, 0.12],
+    [16.0, -20.5, -0.12],
+    [24.5, 21.5, 0.22],
+    [39.5, 14.5, Math.PI / 2],
   ];
+  const proceduralFences: THREE.Group[] = [];
   fenceConfigs.forEach(([fx, fz, fRot]) => {
     const fGroup = new THREE.Group();
     fGroup.position.set(fx, 0, fz);
@@ -384,22 +399,28 @@ export function createVillageWorld(
 
     tagObj(fGroup, { kind: 'prop', propName: 'Wooden Fence', surfaceMaterial: 'wood' }, collidableTargets);
     group.add(fGroup);
-    physics.addStaticBoxCollider(fx, 0.55, fz, 1.62, 0.55, 0.16, fRot);
+    proceduralFences.push(fGroup);
+    physics.addStaticBoxCollider(fx, 0.58, fz, 1.4, 0.58, 0.16, fRot);
   });
 
-  // 8. Barrels with Iron Hoops & Crates
+  // 8. Barrels & Crates (kept clear of scaled building wall footprints)
   const propCoords: Array<[number, number, boolean]> = [
-    [-9.5, -5.8, true],
-    [-10.3, -5.2, false],
-    [9.4, -5.6, false],
-    [10.2, -6.1, true],
+    [-6.8, -6.2, true],
+    [-7.4, -5.3, false],
+    [6.0, -5.8, false],
+    [6.4, -6.7, true],
     [-3.2, 4.2, true],
     [3.8, 4.8, false],
-    [-11.2, 8.2, true],
-    [11.4, 8.5, false],
+    [-9.2, 6.2, true],
+    [9.4, 6.5, false],
+    [-19.6, -1.6, true],
+    [-20.2, -0.8, false],
+    [19.4, -1.8, true],
+    [22.0, 6.4, false],
   ];
+  const proceduralBarrelsAndCrates: THREE.Object3D[] = [];
   propCoords.forEach(([px, pz, isBarrel]) => {
-    addContactShadow(px, pz, 1.15);
+    addContactShadow(px, pz, 1.25);
     if (isBarrel) {
       const bGroup = new THREE.Group();
       bGroup.position.set(px, 0.44, pz);
@@ -414,6 +435,7 @@ export function createVillageWorld(
       h1.userData.destructible = { kind: 'prop', propName: 'Iron Hoop', surfaceMaterial: 'metal' } satisfies DestructibleTag;
       h2.userData.destructible = { kind: 'prop', propName: 'Iron Hoop', surfaceMaterial: 'metal' } satisfies DestructibleTag;
       group.add(bGroup);
+      proceduralBarrelsAndCrates.push(bGroup);
     } else {
       const c = new THREE.Mesh(crateGeo, timberMat);
       c.position.set(px, 0.325, pz);
@@ -422,8 +444,9 @@ export function createVillageWorld(
       c.receiveShadow = !isSoftwareGl;
       tagObj(c, { kind: 'prop', propName: 'Wooden Crate', surfaceMaterial: 'wood' }, collidableTargets);
       group.add(c);
+      proceduralBarrelsAndCrates.push(c);
     }
-    physics.addStaticBoxCollider(px, 0.44, pz, 0.42, 0.44, 0.42, 0);
+    physics.addStaticBoxCollider(px, 0.46, pz, 0.4, 0.46, 0.4, 0);
   });
 
   // 9. Ornate Lantern Posts + Warm Lantern Illumination + Local Amber Embers
@@ -441,6 +464,7 @@ export function createVillageWorld(
     [1.8, -16.5, Math.PI],
   ];
 
+  const lanternLights: THREE.PointLight[] = [];
   lanternPositions.forEach(([lx, lz, rot], idx) => {
     const lGroup = new THREE.Group();
     lGroup.position.set(lx, 0, lz);
@@ -466,6 +490,7 @@ export function createVillageWorld(
       const pLight = new THREE.PointLight(0xffa947, 2.1, 12, 1.8);
       pLight.position.set(lx, 3.0, lz);
       group.add(pLight);
+      lanternLights.push(pLight);
     }
   });
 
@@ -473,10 +498,26 @@ export function createVillageWorld(
   const pineCoords: Array<[number, number, number]> = [];
   const oakCoords: Array<[number, number, number]> = [];
 
+  const isTreePositionClear = (tx: number, tz: number): boolean => {
+    if (Math.abs(tx) < 3.8 && tz > -34) return false; // Keep forest path open
+    if (Math.hypot(tx + 8.5, tz + 24.5) < 6.8) return false; // Bell_Tower
+    if (Math.hypot(tx - 9.0, tz + 24.5) < 7.2) return false; // Mill
+    if (Math.hypot(tx + 31.5, tz - 13.5) < 8.5) return false; // Sawmill
+    if (Math.hypot(tx - 31.5, tz - 13.5) < 9.0) return false; // Stable
+    if (Math.hypot(tx + 27.5, tz + 6.5) < 8.5) return false; // house-5 (Inn)
+    if (Math.hypot(tx - 26.5, tz + 5.5) < 6.8) return false; // house-6 (House_4)
+    if (Math.hypot(tx + 13.5, tz + 10.5) < 7.2) return false; // house-1 (House_1)
+    if (Math.hypot(tx - 13.5, tz + 10.5) < 7.2) return false; // house-2 (Blacksmith)
+    if (Math.hypot(tx + 15.5, tz - 12.5) < 7.6) return false; // house-3 (House_2)
+    if (Math.hypot(tx - 15.5, tz - 12.5) < 6.5) return false; // house-4 (House_3)
+    if (Math.hypot(tx + 9.5, tz - 22.0) < 4.5) return false; // Gazebo
+    return true;
+  };
+
   for (let i = 0; i < 44; i++) {
     const tx = -44 + ((i * 19) % 88) + Math.sin(i * 2.1) * 2.4;
     const tz = -22 - Math.floor(i / 8) * 5.2 - (i % 3) * 1.4;
-    if (Math.abs(tx) < 3.6 && tz > -32) continue; // Keep forest path open
+    if (!isTreePositionClear(tx, tz)) continue;
     if (i % 3 === 0) oakCoords.push([tx, tz, 0.95 + (i % 3) * 0.16]);
     else pineCoords.push([tx, tz, 0.9 + (i % 4) * 0.15]);
   }
@@ -486,6 +527,7 @@ export function createVillageWorld(
     const r = 34 + (i % 3) * 5.5;
     const tx = Math.cos(a) * r;
     const tz = Math.sin(a) * r;
+    if (!isTreePositionClear(tx, tz)) continue;
     if (i % 2 === 0) oakCoords.push([tx, tz, 0.92 + (i % 3) * 0.15]);
     else pineCoords.push([tx, tz, 0.9 + (i % 4) * 0.14]);
   }
@@ -810,20 +852,38 @@ export function createVillageWorld(
     console.error('Failed to load selected bush assets; keeping procedural foliage.', error);
   });
 
-  // Mossy Boulders
+  // Mossy Boulders (procedural fallback, upgraded to authored Rock_1..3 GLBs on load)
   const rockGeo = track(new THREE.DodecahedronGeometry(0.7, 0));
-  const rockCount = 26;
-  const rockInst = new THREE.InstancedMesh(rockGeo, stoneMat, rockCount);
-  for (let i = 0; i < rockCount; i++) {
-    const a = (i / rockCount) * Math.PI * 2;
+  const rockPlacements: Array<{ x: number; z: number; rotY: number; scale: number; variant: 0 | 1 | 2 }> = [];
+  const rockInst = new THREE.InstancedMesh(rockGeo, stoneMat, 26);
+  for (let i = 0; i < 26; i++) {
+    const a = (i / 26) * Math.PI * 2;
     const r = 20 + ((i * 11) % 22);
     const rx = Math.cos(a) * r;
     const rz = Math.sin(a) * r;
-    if (Math.abs(rx) < 3.8) {
+    const tooClose =
+      Math.abs(rx) < 4.0 ||
+      Math.hypot(rx + 8.5, rz + 24.5) < 6.5 ||
+      Math.hypot(rx - 9.0, rz + 24.5) < 6.8 ||
+      Math.hypot(rx + 31.5, rz - 13.5) < 8.2 ||
+      Math.hypot(rx - 31.5, rz - 13.5) < 8.8 ||
+      Math.hypot(rx + 27.5, rz + 6.5) < 8.2 ||
+      Math.hypot(rx - 26.5, rz + 5.5) < 6.4 ||
+      Math.hypot(rx + 15.5, rz - 12.5) < 7.2 ||
+      Math.hypot(rx - 15.5, rz - 12.5) < 6.0 ||
+      Math.hypot(rx + 9.5, rz - 22.0) < 4.2;
+    if (tooClose) {
       dummy.scale.setScalar(0.001);
     } else {
       const s = 0.65 + (i % 4) * 0.32;
       dummy.scale.set(s * 1.25, s * 0.72, s);
+      rockPlacements.push({
+        x: rx,
+        z: rz,
+        rotY: i * 1.2,
+        scale: 0.7 + (i % 4) * 0.2,
+        variant: (i % 3) as 0 | 1 | 2,
+      });
     }
     dummy.position.set(rx, 0.26, rz);
     dummy.rotation.set(i * 0.3, i * 1.2, i * 0.2);
@@ -834,6 +894,458 @@ export function createVillageWorld(
   rockInst.computeBoundingSphere();
   tagObj(rockInst, { kind: 'prop', propName: 'Boulder', surfaceMaterial: 'stone' }, collidableTargets);
   group.add(rockInst);
+
+  // Static colliders for Village Landmarks & Additional Curated Story Props
+  let millBlades: THREE.Object3D | null = null;
+  let bonfireLight: THREE.PointLight | null = null;
+  let plazaBonfireLight: THREE.PointLight | null = null;
+  const bonfireFlames: Array<{ mesh: THREE.Mesh; phase: number; baseY: number; baseScale: number }> = [];
+
+  // Helper to place oriented static box colliders relative to a rotated landmark or gazebo
+  const addLocalStaticBox = (
+    originX: number,
+    originZ: number,
+    rotY: number,
+    localX: number,
+    localY: number,
+    localZ: number,
+    hx: number,
+    hy: number,
+    hz: number
+  ) => {
+    const c = Math.cos(rotY);
+    const s = Math.sin(rotY);
+    const wx = originX + localX * c + localZ * s;
+    const wz = originZ - localX * s + localZ * c;
+    physics.addStaticBoxCollider(wx, localY, wz, hx, hy, hz, rotY);
+  };
+
+  // Landmark colliders calibrated to scaled GLB footprints, keeping open bays/archways walkable
+  // Bell_Tower at (-8.5, -24.5, 0.28): ground wall ring is ~5.94 x 7.12m offset +0.38 in Z
+  addLocalStaticBox(-8.5, -24.5, 0.28, 0, 8.6, 0.38, 2.9, 8.6, 3.45);
+  // Mill at (9.0, -24.5, -0.32): ground wall ring is ~10.32 x 5.54m
+  addLocalStaticBox(9.0, -24.5, -0.32, 0, 6.8, 0, 5.0, 6.8, 2.7);
+  // Sawmill at (-31.5, 13.5, Math.PI * 0.42): enclosed right workshop + back/left bay walls (open bay center walkable!)
+  addLocalStaticBox(-31.5, 13.5, Math.PI * 0.42, 3.0, 3.2, 0.2, 2.75, 3.2, 2.95);
+  addLocalStaticBox(-31.5, 13.5, Math.PI * 0.42, -2.4, 2.8, -2.65, 2.8, 2.8, 0.35);
+  addLocalStaticBox(-31.5, 13.5, Math.PI * 0.42, -5.1, 2.8, -0.6, 0.35, 2.8, 2.1);
+  // Stable at (31.5, 13.5, -Math.PI * 0.42): perimeter & divider walls + paddock low rail (covered stall bays walkable!)
+  addLocalStaticBox(31.5, 13.5, -Math.PI * 0.42, -0.1, 3.0, -3.7, 6.7, 3.0, 0.35);
+  addLocalStaticBox(31.5, 13.5, -Math.PI * 0.42, 6.45, 3.0, 0.1, 0.35, 3.0, 4.0);
+  addLocalStaticBox(31.5, 13.5, -Math.PI * 0.42, -6.95, 3.0, -0.7, 0.35, 3.0, 3.0);
+  addLocalStaticBox(31.5, 13.5, -Math.PI * 0.42, -0.3, 2.6, -0.2, 0.32, 2.6, 3.4);
+  addLocalStaticBox(31.5, 13.5, -Math.PI * 0.42, -3.2, 0.65, 2.8, 2.5, 0.65, 0.22);
+  // Gazebo at (-9.5, 22.0, 0.5): 4 corner posts only so center walkway (~2.7 x 3.6m) is completely open
+  for (const [gx, gz] of [
+    [-1.44, -1.9],
+    [1.44, -1.9],
+    [-1.44, 1.9],
+    [1.44, 1.9],
+  ]) {
+    addLocalStaticBox(-9.5, 22.0, 0.5, gx, 1.4, gz, 0.12, 1.4, 0.12);
+  }
+  physics.addStaticCylinderCollider(-18.2, 0.55, -2.0, 0.55, 0.62); // Bonfire hearth (tavern yard)
+  physics.addStaticCylinderCollider(4.6, 0.55, 3.4, 0.55, 0.55); // Bonfire hearth (plaza east)
+  physics.addStaticCylinderCollider(19.8, 0.45, -3.5, 0.45, 0.55); // Herbalist Cauldron
+  physics.addStaticCylinderCollider(-19.2, 0.45, -3.2, 0.45, 0.52); // Tavern Cauldron
+  physics.addStaticBoxCollider(4.5, 0.95, 16.5, 0.66, 0.95, 1.3, -0.45); // Plaza South Cart
+  physics.addStaticBoxCollider(22.0, 0.95, 21.5, 0.66, 0.95, 1.3, 0.35); // Stable Cart
+  physics.addStaticBoxCollider(-24.5, 0.75, 23.0, 0.95, 0.75, 2.3, 0.25); // Sawmill_saw
+
+  const benchCoords: Array<[number, number, number, 'Bench_1' | 'Bench_2']> = [
+    [-4.2, 11.4, 0, 'Bench_1'],
+    [4.2, 11.4, Math.PI, 'Bench_2'],
+    [-6.2, 18.6, Math.PI * 0.5, 'Bench_1'],
+    [-3.6, -15.2, -0.35, 'Bench_2'],
+  ];
+  benchCoords.forEach(([bx, bz, bRot]) => {
+    physics.addStaticBoxCollider(bx, 0.45, bz, 0.9, 0.45, 0.33, bRot);
+  });
+
+  // Load authored Medieval Village GLB assets (6 houses, 4 landmarks, 21 curated props)
+  const medievalAssetEntries = [
+    ['House_1', medievalBuildingUrl('House_1')],
+    ['Blacksmith', medievalBuildingUrl('Blacksmith')],
+    ['House_2', medievalBuildingUrl('House_2')],
+    ['House_3', medievalBuildingUrl('House_3')],
+    ['Inn', medievalBuildingUrl('Inn')],
+    ['House_4', medievalBuildingUrl('House_4')],
+    ['Bell_Tower', medievalBuildingUrl('Bell_Tower')],
+    ['Mill', medievalBuildingUrl('Mill')],
+    ['Sawmill', medievalBuildingUrl('Sawmill')],
+    ['Stable', medievalBuildingUrl('Stable')],
+    ['Well', medievalPropUrl('Well')],
+    ['Gazebo', medievalPropUrl('Gazebo')],
+    ['MarketStand_1', medievalPropUrl('MarketStand_1')],
+    ['MarketStand_2', medievalPropUrl('MarketStand_2')],
+    ['Cart', medievalPropUrl('Cart')],
+    ['Bench_1', medievalPropUrl('Bench_1')],
+    ['Bench_2', medievalPropUrl('Bench_2')],
+    ['Bonfire_Lit', medievalPropUrl('Bonfire_Lit')],
+    ['Cauldron', medievalPropUrl('Cauldron')],
+    ['Barrel', medievalPropUrl('Barrel')],
+    ['Crate', medievalPropUrl('Crate')],
+    ['Fence', medievalPropUrl('Fence')],
+    ['Bag', medievalPropUrl('Bag')],
+    ['Bags', medievalPropUrl('Bags')],
+    ['Hay', medievalPropUrl('Hay')],
+    ['Package_1', medievalPropUrl('Package_1')],
+    ['Package_2', medievalPropUrl('Package_2')],
+    ['Sawmill_saw', medievalPropUrl('Sawmill_saw')],
+    ['Rock_1', medievalPropUrl('Rock_1')],
+    ['Rock_2', medievalPropUrl('Rock_2')],
+    ['Rock_3', medievalPropUrl('Rock_3')],
+  ] as const;
+
+  const medievalReady = loadMedievalAssetBatch(loader, medievalAssetEntries)
+    .then((assets) => {
+      if (disposed) {
+        assets.forEach((gltf) => disposeObjectResources(gltf.scene));
+        return;
+      }
+
+      // A. Upgrade the 6 destructible buildings cleanly while keeping calibrated floorboard/collider/section parity
+      for (const building of buildings) {
+        if (!building.modelName) continue;
+        const gltf = assets.get(building.modelName as (typeof medievalAssetEntries)[number][0]);
+        if (!gltf) continue;
+        applyMedievalModelToBuilding(building, gltf.scene, isSoftwareGl, track, physics);
+      }
+
+      const placePropModel = (
+        key: (typeof medievalAssetEntries)[number][0],
+        x: number,
+        z: number,
+        rotY: number,
+        scale: number,
+        tag: DestructibleTag,
+        shadowScale?: number
+      ): THREE.Object3D | null => {
+        const gltf = assets.get(key);
+        if (!gltf) return null;
+        const inst = gltf.scene.clone(true);
+        inst.position.set(x, 0, z);
+        inst.rotation.y = rotY;
+        inst.scale.setScalar(scale);
+        inst.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.castShadow = !isSoftwareGl;
+            obj.receiveShadow = !isSoftwareGl;
+          }
+        });
+        trackObjectResources(inst, track, maxAniso);
+        tagObj(inst, tag, collidableTargets);
+        group.add(inst);
+        if (shadowScale) addContactShadow(x, z, shadowScale);
+        return inst;
+      };
+
+      // B. Place the 4 Monumental Landmarks
+      placePropModel('Bell_Tower', -8.5, -24.5, 0.28, 1.0, {
+        kind: 'building',
+        propName: 'Bell Tower',
+        surfaceMaterial: 'stone',
+      }, 9.5);
+
+      const millModel = placePropModel('Mill', 9.0, -24.5, -0.32, 1.0, {
+        kind: 'building',
+        propName: 'Windmill',
+        surfaceMaterial: 'wood',
+      }, 10.5);
+      if (millModel) {
+        millBlades = millModel.getObjectByName('Mill_Blades') ?? null;
+      }
+
+      placePropModel('Sawmill', -31.5, 13.5, Math.PI * 0.42, 1.0, {
+        kind: 'building',
+        propName: 'Sawmill',
+        surfaceMaterial: 'wood',
+      }, 12.5);
+
+      placePropModel('Stable', 31.5, 13.5, -Math.PI * 0.42, 1.0, {
+        kind: 'building',
+        propName: 'Village Stable',
+        surfaceMaterial: 'wood',
+      }, 13.5);
+
+      const detachReplacedProp = (obj: THREE.Object3D) => {
+        obj.removeFromParent();
+        const idx = collidableTargets.indexOf(obj);
+        if (idx !== -1) collidableTargets.splice(idx, 1);
+      };
+
+      // C. Upgrade Village Well
+      const wellGltf = assets.get('Well');
+      if (wellGltf) {
+        detachReplacedProp(wellGroup);
+        placePropModel('Well', 0, 2, 0.2, 1.0, {
+          kind: 'prop',
+          propName: 'Village Well',
+          surfaceMaterial: 'stone',
+        });
+      }
+
+      // D. Upgrade Market Stalls with MarketStand_1 / MarketStand_2
+      if (assets.has('MarketStand_1') && assets.has('MarketStand_2')) {
+        proceduralStalls.forEach(detachReplacedProp);
+        stallLocations.forEach(([sx, sz, sRot, goldCloth]) => {
+          placePropModel(goldCloth ? 'MarketStand_2' : 'MarketStand_1', sx, sz, sRot, 1.0, {
+            kind: 'prop',
+            propName: 'Market Stall',
+            surfaceMaterial: 'wood',
+          });
+        });
+      }
+
+      // E. Place Gazebo, Bonfires (+ warm PointLight), Cauldrons, Carts, Benches & Sawmill Saw
+      placePropModel('Gazebo', -9.5, 22.0, 0.5, 1.0, {
+        kind: 'prop',
+        propName: 'Village Gazebo',
+        surfaceMaterial: 'wood',
+      }, 6.2);
+
+      const flameGeo = track(new THREE.ConeGeometry(0.22, 0.72, 6));
+      const flameMat = track(
+        new THREE.MeshBasicMaterial({
+          color: 0xff9b38,
+          transparent: true,
+          opacity: 0.78,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      const tavernBonfire = placePropModel('Bonfire_Lit', -18.2, -2.0, 0.3, 1.0, {
+        kind: 'prop',
+        propName: 'Hearth Bonfire',
+        surfaceMaterial: 'wood',
+      }, 2.4);
+      if (tavernBonfire) {
+        bonfireLight = new THREE.PointLight(0xff842b, 2.4, 11, 1.7);
+        bonfireLight.position.set(-18.2, 1.35, -2.0);
+        group.add(bonfireLight);
+        const flameA = new THREE.Mesh(flameGeo, flameMat);
+        flameA.position.set(-18.2, 0.88, -2.0);
+        group.add(flameA);
+        bonfireFlames.push({ mesh: flameA, phase: 0.3, baseY: 0.88, baseScale: 1.0 });
+      }
+      const plazaBonfire = placePropModel('Bonfire_Lit', 4.6, 3.4, 0.9, 0.85, {
+        kind: 'prop',
+        propName: 'Plaza Bonfire',
+        surfaceMaterial: 'wood',
+      }, 2.0);
+      if (plazaBonfire) {
+        plazaBonfireLight = new THREE.PointLight(0xff8c32, 1.85, 9.5, 1.8);
+        plazaBonfireLight.position.set(4.6, 1.25, 3.4);
+        group.add(plazaBonfireLight);
+        const flameB = new THREE.Mesh(flameGeo, flameMat);
+        flameB.position.set(4.6, 0.76, 3.4);
+        group.add(flameB);
+        bonfireFlames.push({ mesh: flameB, phase: 2.1, baseY: 0.76, baseScale: 0.84 });
+      }
+
+      placePropModel('Cauldron', 19.8, -3.5, 0.4, 1.0, {
+        kind: 'prop',
+        propName: 'Herbalist Cauldron',
+        surfaceMaterial: 'metal',
+      }, 1.8);
+      placePropModel('Cauldron', -19.2, -3.2, -0.6, 0.92, {
+        kind: 'prop',
+        propName: 'Tavern Cauldron',
+        surfaceMaterial: 'metal',
+      }, 1.7);
+
+      placePropModel('Cart', 4.5, 16.5, -0.45, 1.0, {
+        kind: 'prop',
+        propName: 'Merchant Cart',
+        surfaceMaterial: 'wood',
+      }, 3.2);
+      placePropModel('Cart', 22.0, 21.5, 0.35, 1.0, {
+        kind: 'prop',
+        propName: 'Stable Cart',
+        surfaceMaterial: 'wood',
+      }, 3.2);
+
+      benchCoords.forEach(([bx, bz, bRot, key]) => {
+        placePropModel(key, bx, bz, bRot, 1.0, {
+          kind: 'prop',
+          propName: 'Wooden Bench',
+          surfaceMaterial: 'wood',
+        }, 1.8);
+      });
+
+      placePropModel('Sawmill_saw', -24.5, 23.0, 0.25, 1.0, {
+        kind: 'prop',
+        propName: 'Lumber Sawhorse',
+        surfaceMaterial: 'wood',
+      }, 3.2);
+
+      // F. Instanced Repeated Props (Fences, Barrels, Crates, Boulders, Sacks, Packages, Hay)
+      const fenceGltf = assets.get('Fence');
+      if (fenceGltf) {
+        proceduralFences.forEach(detachReplacedProp);
+        const fencePlacements: PropPlacement[] = fenceConfigs.map(([fx, fz, fRot]) => ({
+          x: fx,
+          z: fz,
+          rotY: fRot,
+        }));
+        group.add(
+          createInstancedPropMeshes(
+            fenceGltf.scene,
+            fencePlacements,
+            isSoftwareGl,
+            track,
+            { kind: 'prop', propName: 'Wooden Fence', surfaceMaterial: 'wood' },
+            collidableTargets
+          )
+        );
+      }
+
+      const barrelGltf = assets.get('Barrel');
+      const crateGltf = assets.get('Crate');
+      if (barrelGltf && crateGltf) {
+        proceduralBarrelsAndCrates.forEach(detachReplacedProp);
+        const barrelSpots: PropPlacement[] = propCoords
+          .filter(([, , b]) => b)
+          .map(([x, z], i) => ({ x, z, rotY: i * 1.1 }));
+        const crateSpots: PropPlacement[] = propCoords
+          .filter(([, , b]) => !b)
+          .map(([x, z]) => ({ x, z, rotY: x * 0.4 }));
+        group.add(
+          createInstancedPropMeshes(
+            barrelGltf.scene,
+            barrelSpots,
+            isSoftwareGl,
+            track,
+            { kind: 'prop', propName: 'Oak Barrel', surfaceMaterial: 'wood' },
+            collidableTargets
+          ),
+          createInstancedPropMeshes(
+            crateGltf.scene,
+            crateSpots,
+            isSoftwareGl,
+            track,
+            { kind: 'prop', propName: 'Wooden Crate', surfaceMaterial: 'wood' },
+            collidableTargets
+          )
+        );
+      }
+
+      const rock1 = assets.get('Rock_1');
+      const rock2 = assets.get('Rock_2');
+      const rock3 = assets.get('Rock_3');
+      if (rock1 && rock2 && rock3 && rockPlacements.length > 0) {
+        detachReplacedProp(rockInst);
+        const rockGroups = [rock1.scene, rock2.scene, rock3.scene];
+        ([0, 1, 2] as const).forEach((variant) => {
+          const subset = rockPlacements.filter((r) => r.variant === variant);
+          if (subset.length === 0) return;
+          group.add(
+            createInstancedPropMeshes(
+              rockGroups[variant],
+              subset,
+              isSoftwareGl,
+              track,
+              { kind: 'prop', propName: 'Boulder', surfaceMaterial: 'stone' },
+              collidableTargets
+            )
+          );
+        });
+      }
+
+      const bagGltf = assets.get('Bag');
+      if (bagGltf) {
+        group.add(
+          createInstancedPropMeshes(
+            bagGltf.scene,
+            [
+              { x: -8.1, z: -1.8, rotY: 0.4 },
+              { x: 5.8, z: -18.5, rotY: 1.2 },
+              { x: -18.8, z: -3.8, rotY: -0.5 },
+            ],
+            isSoftwareGl,
+            track,
+            { kind: 'prop', propName: 'Grain Sack', surfaceMaterial: 'foliage' },
+            collidableTargets
+          )
+        );
+      }
+
+      const bagsGltf = assets.get('Bags');
+      if (bagsGltf) {
+        group.add(
+          createInstancedPropMeshes(
+            bagsGltf.scene,
+            [
+              { x: 7.2, z: -18.0, rotY: -0.2 },
+              { x: -5.5, z: 7.2, rotY: 0.7 },
+              { x: 5.5, z: 7.0, rotY: 2.1 },
+            ],
+            isSoftwareGl,
+            track,
+            { kind: 'prop', propName: 'Flour Sacks', surfaceMaterial: 'foliage' },
+            collidableTargets
+          )
+        );
+      }
+
+      const hayGltf = assets.get('Hay');
+      if (hayGltf) {
+        group.add(
+          createInstancedPropMeshes(
+            hayGltf.scene,
+            [
+              { x: 22.8, z: 10.6, rotY: 0.2 },
+              { x: 23.2, z: 18.8, rotY: 1.4 },
+              { x: 27.6, z: 22.6, rotY: -0.7 },
+              { x: 5.8, z: 17.8, rotY: 0.5 },
+            ],
+            isSoftwareGl,
+            track,
+            { kind: 'prop', propName: 'Hay Bale', surfaceMaterial: 'foliage' },
+            collidableTargets
+          )
+        );
+      }
+
+      const pkg1Gltf = assets.get('Package_1');
+      if (pkg1Gltf) {
+        group.add(
+          createInstancedPropMeshes(
+            pkg1Gltf.scene,
+            [
+              { x: -6.1, z: -3.2, rotY: 0.5 },
+              { x: 6.2, z: -3.1, rotY: -0.4 },
+              { x: -24.2, z: 10.8, rotY: 0.9 },
+            ],
+            isSoftwareGl,
+            track,
+            { kind: 'prop', propName: 'Supply Bundle', surfaceMaterial: 'wood' },
+            collidableTargets
+          )
+        );
+      }
+
+      const pkg2Gltf = assets.get('Package_2');
+      if (pkg2Gltf) {
+        group.add(
+          createInstancedPropMeshes(
+            pkg2Gltf.scene,
+            [
+              { x: 7.4, z: 7.0, rotY: -0.6 },
+              { x: -7.5, z: 8.2, rotY: 0.3 },
+              { x: -23.5, z: 15.8, rotY: 1.4 },
+            ],
+            isSoftwareGl,
+            track,
+            { kind: 'prop', propName: 'Merchant Parcel', surfaceMaterial: 'wood' },
+            collidableTargets
+          )
+        );
+      }
+    })
+    .catch((error: unknown) => {
+      console.error('Failed to load medieval village GLB pack; keeping procedural baseline.', error);
+    });
 
   // Wildflower Clusters & Grass Tufts
   const tuftGeo = track(new THREE.ConeGeometry(0.14, 0.42, 4));
@@ -917,6 +1429,54 @@ export function createVillageWorld(
   const motes = new THREE.Points(moteGeo, moteMat);
   group.add(motes);
 
+  // Gentle chimney smoke plumes rising from intact (damageStage === 0) houses (zero-GC pooled meshes)
+  const wispGeo = track(new THREE.DodecahedronGeometry(0.32, 1));
+  const chimneyOffsets: Array<{ modelName: string; lx: number; ly: number; lz: number }> = [
+    { modelName: 'House_1', lx: 2.1, ly: 12.2, lz: -1.4 },
+    { modelName: 'Blacksmith', lx: -2.2, ly: 8.8, lz: -1.2 },
+    { modelName: 'House_2', lx: 1.8, ly: 11.4, lz: -0.9 },
+    { modelName: 'House_3', lx: -1.5, ly: 8.6, lz: -1.0 },
+    { modelName: 'Inn', lx: 2.6, ly: 11.8, lz: -1.5 },
+    { modelName: 'House_4', lx: 1.5, ly: 6.8, lz: -0.8 },
+  ];
+  const chimneyWisps: Array<{
+    buildingIndex: number;
+    mesh: THREE.Mesh;
+    mat: THREE.MeshBasicMaterial;
+    baseX: number;
+    baseY: number;
+    baseZ: number;
+    phase: number;
+  }> = [];
+  const _chimneyPos = new THREE.Vector3();
+  buildings.forEach((b, bIdx) => {
+    const spec = chimneyOffsets.find((c) => c.modelName === b.modelName);
+    if (!spec) return;
+    _chimneyPos.set(spec.lx, spec.ly, spec.lz).applyQuaternion(b.group.quaternion).add(b.center);
+    for (let w = 0; w < 3; w++) {
+      const mat = track(
+        new THREE.MeshBasicMaterial({
+          color: 0xcbd5e1,
+          transparent: true,
+          opacity: 0.24,
+          depthWrite: false,
+        })
+      );
+      const mesh = new THREE.Mesh(wispGeo, mat);
+      mesh.position.copy(_chimneyPos);
+      group.add(mesh);
+      chimneyWisps.push({
+        buildingIndex: bIdx,
+        mesh,
+        mat,
+        baseX: _chimneyPos.x,
+        baseY: _chimneyPos.y,
+        baseZ: _chimneyPos.z,
+        phase: bIdx * 0.41 + w * 0.333,
+      });
+    }
+  });
+
   // 14. Golden-Hour Dusk Three-Point Lighting Rig
   const hemiLight = new THREE.HemisphereLight(0x7e94c8, 0x352216, 0.56);
   group.add(hemiLight);
@@ -959,7 +1519,7 @@ export function createVillageWorld(
   };
 
   const getZoneName = (x: number, z: number): string => {
-    if (z < -17) return 'Ashen Woods';
+    if (z < -23) return 'Ashen Woods';
     if (Math.hypot(x, z - 2) < 12) return 'Village Square';
     return 'Ashen Village Streets';
   };
@@ -967,6 +1527,41 @@ export function createVillageWorld(
   const update = (elapsed: number, delta: number) => {
     motes.rotation.y += delta * 0.022;
     lanternGlowMat.emissiveIntensity = 1.28 + Math.sin(elapsed * 3.1) * 0.14;
+    for (let i = 0; i < lanternLights.length; i++) {
+      lanternLights[i].intensity =
+        2.08 + Math.sin(elapsed * 4.3 + i * 1.9) * 0.16 + Math.sin(elapsed * 7.1 + i * 0.7) * 0.08;
+    }
+    if (millBlades) {
+      millBlades.rotation.z += delta * 0.45;
+    }
+    if (bonfireLight) {
+      bonfireLight.intensity = 2.25 + Math.sin(elapsed * 8.5) * 0.28 + Math.sin(elapsed * 13.7) * 0.14;
+    }
+    if (plazaBonfireLight) {
+      plazaBonfireLight.intensity = 1.78 + Math.sin(elapsed * 7.8 + 1.4) * 0.22 + Math.sin(elapsed * 12.1) * 0.1;
+    }
+    for (let i = 0; i < bonfireFlames.length; i++) {
+      const f = bonfireFlames[i];
+      const pulse = 0.88 + Math.sin(elapsed * 9.5 + f.phase) * 0.14 + Math.cos(elapsed * 14.2 + f.phase) * 0.08;
+      f.mesh.scale.set(f.baseScale * (0.94 + Math.sin(elapsed * 6.5 + f.phase) * 0.08), f.baseScale * pulse, f.baseScale * 0.94);
+      f.mesh.position.y = f.baseY + (pulse - 0.9) * 0.18;
+      f.mesh.rotation.y = elapsed * 1.6 + f.phase;
+    }
+    for (let i = 0; i < chimneyWisps.length; i++) {
+      const w = chimneyWisps[i];
+      const intact = buildings[w.buildingIndex]?.damageStage === 0;
+      w.mesh.visible = intact;
+      if (!intact) continue;
+      const t = (elapsed * 0.22 + w.phase) % 1;
+      w.mesh.position.set(
+        w.baseX + Math.sin(elapsed * 0.8 + w.phase * 6) * (0.2 + t * 0.7) + t * 0.95,
+        w.baseY + t * 4.4,
+        w.baseZ + Math.cos(elapsed * 0.65 + w.phase * 5) * (0.18 + t * 0.5)
+      );
+      const s = 0.65 + t * 2.1;
+      w.mesh.scale.setScalar(s);
+      w.mat.opacity = Math.sin(t * Math.PI) * 0.24;
+    }
     natureSwayNodes.forEach(({ object, phase }) => {
       object.rotation.x = Math.sin(elapsed * 0.24 + phase) * 0.003;
       object.rotation.z = Math.cos(elapsed * 0.19 + phase) * 0.004;
@@ -983,7 +1578,7 @@ export function createVillageWorld(
     group,
     buildings,
     collidableTargets,
-    ready: Promise.all([treeModelsReady, bushModelsReady]).then(() => undefined),
+    ready: Promise.all([treeModelsReady, bushModelsReady, medievalReady]).then(() => undefined),
     getZoneName,
     setQuality,
     update,

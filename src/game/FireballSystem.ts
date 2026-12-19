@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { GAME_CONFIG } from './GameConfig';
+import { GAME_CONFIG, logSpellDiagnostic } from './GameConfig';
 import { DebrisManager } from './DebrisManager';
 import { ImpactAudioManager, SurfaceMaterial } from './ImpactAudio';
 import { PhysicsWorld } from './PhysicsWorld';
@@ -8,6 +8,7 @@ import {
   applyFloorboardImpact,
   BuildingDamageResult,
   DestructibleTag,
+  resolveDestructibleTag,
 } from './VillageBuildings';
 import {
   getGroundSurfaceMaterial,
@@ -419,7 +420,7 @@ export class FireballSystem {
           } else {
             _hitNormal.copy(_moveDir).negate();
           }
-          const tag = (chosenHit.object.userData.destructible as DestructibleTag | undefined) ?? {
+          const tag = resolveDestructibleTag(chosenHit.object) ?? {
             kind: 'ground',
             surfaceMaterial: 'ground' as SurfaceMaterial,
           };
@@ -432,16 +433,23 @@ export class FireballSystem {
         if (rapierHit) {
           const hitPt = new THREE.Vector3(rapierHit.point.x, rapierHit.point.y, rapierHit.point.z);
           const hitN = new THREE.Vector3(rapierHit.normal.x, rapierHit.normal.y, rapierHit.normal.z);
+          const physTag = this.physics.getColliderTag(rapierHit.colliderHandle);
           const mat: SurfaceMaterial =
-            hitPt.y < 0.15 ? getGroundSurfaceMaterial(hitPt.x, hitPt.z) : 'stone';
-          this.handleImpact(
-            fb,
-            hitPt,
-            hitN,
-            { kind: hitPt.y < 0.15 ? 'ground' : 'prop', surfaceMaterial: mat },
-            wizard,
-            world
-          );
+            physTag?.kind === 'floorboard'
+              ? 'wood'
+              : hitPt.y < 0.15
+                ? getGroundSurfaceMaterial(hitPt.x, hitPt.z)
+                : 'stone';
+          const tag: DestructibleTag = physTag?.buildingId
+            ? {
+                kind: physTag.kind === 'floorboard' ? 'floorboard' : 'building',
+                buildingId: physTag.buildingId,
+                sectionKey: physTag.sectionKey,
+                plankId: physTag.plankId,
+                surfaceMaterial: mat,
+              }
+            : { kind: hitPt.y < 0.15 ? 'ground' : 'prop', surfaceMaterial: mat };
+          this.handleImpact(fb, hitPt, hitN, tag, wizard, world, 'physics_failsafe');
           continue;
         }
       }
@@ -498,7 +506,8 @@ export class FireballSystem {
     normal: THREE.Vector3,
     tag: DestructibleTag,
     wizard: PlayableWizardRig,
-    world: VillageWorldHandles
+    world: VillageWorldHandles,
+    note?: string
   ): void {
     if (!fb.active) return;
     fb.active = false;
@@ -522,6 +531,9 @@ export class FireballSystem {
     this.audio.playImpact(surfaceMaterial, distToPlayer);
 
     // 2. Apply Destruction Damage
+    const prevStage = tag.buildingId
+      ? world.buildings.find((b) => b.id === tag.buildingId)?.damageStage
+      : undefined;
     let buildingResult: BuildingDamageResult | undefined;
     if (tag.kind === 'floorboard' && tag.plankId) {
       const broken = applyFloorboardImpact(
@@ -551,6 +563,28 @@ export class FireballSystem {
         this.debris.addCameraShake(0.36);
       }
     }
+
+    const nextStage = tag.buildingId
+      ? world.buildings.find((b) => b.id === tag.buildingId)?.damageStage
+      : undefined;
+
+    logSpellDiagnostic({
+      spell: 'fireball',
+      buildingId: tag.buildingId,
+      sectionKey: tag.sectionKey ?? tag.plankId ?? tag.propName,
+      kind: tag.kind,
+      distance: Number(distToPlayer.toFixed(2)),
+      impactPoint: [
+        Number(point.x.toFixed(2)),
+        Number(point.y.toFixed(2)),
+        Number(point.z.toFixed(2)),
+      ],
+      destructible: Boolean(tag.buildingId || tag.kind === 'floorboard'),
+      damageApplied: tag.buildingId || tag.kind === 'floorboard' ? fb.damage : 0,
+      prevStage,
+      nextStage,
+      note,
+    });
 
     this.onHit?.({ point: point.clone(), surfaceMaterial, buildingResult });
   }

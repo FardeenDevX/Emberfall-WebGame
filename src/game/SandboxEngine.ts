@@ -10,7 +10,16 @@ import { LightningSystem } from './LightningSystem';
 import { PhysicsWorld } from './PhysicsWorld';
 import { SpellInputController, SpellInputSource, SpellSlotId } from './SpellInput';
 import { updateDamagedBuildingsSmoke } from './VillageBuildings';
-import { createVillageWorld, getGroundSurfaceMaterial, VillageWorldHandles } from './VillageWorld';
+import {
+  createVillageWorld,
+  getGroundSurfaceMaterial,
+  groundHeightAt,
+  VillageWorldHandles,
+} from './VillageWorld';
+import { VillageGatesAndDoors } from './VillageGatesAndDoors';
+import { VillagerSystem } from './VillagerSystem';
+import { GuardSystem } from './GuardSystem';
+import { InteractivePropsSystem } from './InteractiveProps';
 import { PlayableWizardRig } from './Wizard';
 import { createImportedPlayableWizard } from './WizardModelAdapter';
 import { HandTracker, HandTrackerStatus } from '../vision/HandTracker';
@@ -55,6 +64,8 @@ export interface SandboxTelemetry {
   webcamCalibrationFeedback: string | null;
   aetherstepState: AetherstepPhase;
   aetherstepCooldownRatio: number;
+  nearbyInteractablePrompt: string | null;
+  guardAlert: string | null;
   position: { x: number; y: number; z: number };
 }
 
@@ -102,6 +113,12 @@ export class SandboxEngine {
   private fireballs: FireballSystem | null = null;
   private lightning: LightningSystem | null = null;
   private arcaneRune: ArcaneRuneSystem | null = null;
+  private gatesAndDoors: VillageGatesAndDoors | null = null;
+  private villagers: VillagerSystem | null = null;
+  private guards: GuardSystem | null = null;
+  private interactiveProps: InteractivePropsSystem | null = null;
+  private nearbyInteractablePrompt: string | null = null;
+  private guardAlert: string | null = null;
   private spellInput: SpellInputController;
   private aetherstep = new AetherstepController();
   private handTracker = new HandTracker();
@@ -294,6 +311,14 @@ export class SandboxEngine {
         );
         if (cast) {
           this.wizard.triggerCastRecoil?.('lightning');
+          this.handleSpellWorldReaction(
+            cast.endpoint,
+            Boolean(cast.buildingResult?.hitBuilding),
+            cast.buildingResult?.newStage ?? 0,
+            1.15,
+            7.2,
+            9.5
+          );
           this.gestureRecognizer.syncExternalStormcallEnd(
             GAME_CONFIG.spells.lightning.cooldownMs,
             source === 'webcam'
@@ -570,6 +595,57 @@ export class SandboxEngine {
     this.fireballs = new FireballSystem(this.scene, this.physics, this.debris, this.audio);
     this.lightning = new LightningSystem(this.scene, this.physics, this.debris, this.audio);
     this.arcaneRune = new ArcaneRuneSystem(this.scene, this.physics, this.debris, this.audio);
+
+    this.gatesAndDoors = new VillageGatesAndDoors(
+      this.physics,
+      this.world.buildings,
+      this.isSoftwareGl
+    );
+    this.scene.add(this.gatesAndDoors.group);
+
+    this.villagers = new VillagerSystem(
+      this.world.buildings,
+      this.gatesAndDoors,
+      groundHeightAt,
+      this.isSoftwareGl
+    );
+    this.scene.add(this.villagers.group);
+
+    this.guards = new GuardSystem(
+      this.world.buildings,
+      this.gatesAndDoors,
+      groundHeightAt,
+      this.isSoftwareGl
+    );
+    this.scene.add(this.guards.group);
+
+    this.interactiveProps = new InteractivePropsSystem(this.physics, this.isSoftwareGl);
+    this.scene.add(this.interactiveProps.group);
+
+    this.fireballs.onHit = (ev) => {
+      this.handleSpellWorldReaction(
+        ev.point,
+        Boolean(ev.buildingResult?.hitBuilding),
+        ev.buildingResult?.newStage ?? 0,
+        1.0,
+        6.5,
+        8.8
+      );
+    };
+    this.arcaneRune.onBurstImpact = (outcome) => {
+      const maxStage = outcome.buildingsHit.reduce(
+        (max, h) => Math.max(max, h.newStage),
+        0
+      );
+      this.handleSpellWorldReaction(
+        outcome.impactPoint,
+        outcome.hitBuilding,
+        maxStage,
+        1.25,
+        7.8,
+        10.5
+      );
+    };
     this.applyCameraModeVisuals();
 
     if (!this.isSoftwareGl) {
@@ -637,6 +713,12 @@ export class SandboxEngine {
         webcamActiveSpellMode: this.webcamActiveSpellMode,
         webcamConfidence: Number(this.webcamConfidence.toFixed(2)),
         webcamReason: this.webcamReason,
+        nearbyInteractablePrompt: this.nearbyInteractablePrompt,
+        guardAlert: this.guardAlert,
+        gatesAndDoors: this.gatesAndDoors?.getSnapshots() ?? [],
+        villagers: this.villagers?.getSnapshots() ?? [],
+        guards: this.guards?.getSnapshots() ?? [],
+        dynamicPropsCount: this.interactiveProps?.count ?? 0,
       });
 
     this.emitTelemetry();
@@ -1101,6 +1183,16 @@ export class SandboxEngine {
       return;
     }
 
+    if (code === 'KeyE' && !e.repeat && this.wizard && this.gatesAndDoors) {
+      const toggled = this.gatesAndDoors.interactNearest(this.wizard.root.position, this.audio);
+      if (toggled) {
+        const nearest = this.gatesAndDoors.getNearestInteractable(this.wizard.root.position);
+        this.nearbyInteractablePrompt = nearest?.prompt ?? null;
+        this.emitTelemetry();
+      }
+      return;
+    }
+
     if (code === 'Space' && !e.repeat) {
       if (this.physics && (this.physics.isGrounded() || this.coyoteTimer > 0)) {
         this.verticalVelocity = GAME_CONFIG.player.jumpVelocity;
@@ -1396,12 +1488,29 @@ export class SandboxEngine {
         this.camera.updateMatrixWorld(true);
         this.wizard.update(elapsed, delta);
 
-        // Update spells, debris & smoke using synced camera and wand transforms
+        // Update spells, debris, smoke & K3 village life using synced camera and wand transforms
         this.fireballs?.update(delta, elapsed, this.wizard, this.world);
         this.lightning?.update(delta, elapsed, this.wizard);
         this.arcaneRune?.update(delta, elapsed, this.camera);
         this.debris?.update(delta);
         updateDamagedBuildingsSmoke(this.world.buildings, delta, this.debris!);
+
+        this.gatesAndDoors?.update(delta);
+        this.villagers?.update(delta, elapsed);
+        if (this.guards) {
+          const guardRes = this.guards.update(delta, elapsed, this.wizard.root.position);
+          this.guardAlert = guardRes.alertMessage;
+          if (guardRes.pushbackImpulse && this.physics) {
+            this.physics.movePlayer(
+              guardRes.pushbackImpulse.x,
+              0,
+              guardRes.pushbackImpulse.z
+            );
+          }
+        }
+        this.interactiveProps?.update(delta, this.wizard.root.position, speedRatio);
+        this.nearbyInteractablePrompt =
+          this.gatesAndDoors?.getNearestInteractable(this.wizard.root.position)?.prompt ?? null;
       } else {
         // Title screen gentle scenic orbit over the golden-hour village
         this.wizard.setMovementState(0, false);
@@ -1500,8 +1609,30 @@ export class SandboxEngine {
       webcamCalibrationFeedback: this.webcamCalibrationFeedback,
       aetherstepState: this.aetherstep.phase,
       aetherstepCooldownRatio: cooldownRatios.aetherstep,
+      nearbyInteractablePrompt: this.nearbyInteractablePrompt,
+      guardAlert: this.guardAlert,
       position: { x: pos.x, y: pos.y, z: pos.z },
     });
+  }
+
+  private handleSpellWorldReaction(
+    point: { x: number; y: number; z: number },
+    damagedBuilding: boolean,
+    buildingStage: number,
+    severity: number,
+    propRadius: number,
+    propForce: number
+  ): void {
+    this.villagers?.notifyHazard(point, severity);
+    if (this.wizard) {
+      this.guards?.notifySpellImpact(
+        point,
+        this.wizard.root.position,
+        damagedBuilding,
+        buildingStage
+      );
+    }
+    this.interactiveProps?.applySpellBlastImpulse(point, propRadius, propForce);
   }
 
   private afterDraw(cb: () => void): void {
@@ -1544,6 +1675,10 @@ export class SandboxEngine {
     this.arcaneRune?.dispose();
     this.lightning?.dispose();
     this.fireballs?.dispose();
+    this.interactiveProps?.dispose();
+    this.guards?.dispose();
+    this.villagers?.dispose();
+    this.gatesAndDoors?.dispose();
     this.debris?.dispose();
     this.audio.dispose();
     this.wizard?.dispose();

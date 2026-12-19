@@ -38,9 +38,16 @@ interface FloorboardPlank {
   broken: boolean;
 }
 
+export interface BuildingDamageMaterialEntry {
+  mat: THREE.MeshStandardMaterial;
+  baseColor: THREE.Color;
+  isWindow: boolean;
+}
+
 export interface BuildingStructure {
   id: string;
   name: string;
+  modelName?: string;
   center: THREE.Vector3;
   group: THREE.Group;
   colliderHandles: number[];
@@ -53,12 +60,14 @@ export interface BuildingStructure {
   woodMat: THREE.MeshStandardMaterial;
   roofMat: THREE.MeshStandardMaterial;
   windowGlowMat: THREE.MeshStandardMaterial;
+  damageMaterials?: BuildingDamageMaterialEntry[];
   smokeTimer: number;
 }
 
 export interface HouseBlueprint {
   id: string;
   name: string;
+  modelName: string;
   style: 'cottage_porch' | 'two_story_manor' | 'workshop_leanto';
   x: number;
   z: number;
@@ -92,6 +101,16 @@ function tagRecursive(obj: THREE.Object3D, tag: DestructibleTag): void {
   obj.traverse((child) => {
     child.userData.destructible = tag;
   });
+}
+
+export function resolveDestructibleTag(obj: THREE.Object3D | null): DestructibleTag | undefined {
+  let cur: THREE.Object3D | null = obj;
+  while (cur) {
+    const tag = cur.userData?.destructible as DestructibleTag | undefined;
+    if (tag) return tag;
+    cur = cur.parent;
+  }
+  return undefined;
 }
 
 export interface BuildingDamageResult {
@@ -275,12 +294,12 @@ export function buildMedievalHouses(
   const foliageDotGeo = track(new THREE.DodecahedronGeometry(0.14, 0));
 
   const blueprints: HouseBlueprint[] = [
-    { id: 'house-1', name: 'Bakery Cottage', style: 'cottage_porch', x: -13, z: -10, rotY: 0.15 },
-    { id: 'house-2', name: 'Blacksmith Forge', style: 'workshop_leanto', x: 13, z: -10, rotY: -0.2, slateRoof: true, hasForge: true },
-    { id: 'house-3', name: 'Alderman Manor', style: 'two_story_manor', x: -15, z: 12, rotY: Math.PI * 0.45, slateRoof: true },
-    { id: 'house-4', name: 'Weaver House', style: 'cottage_porch', x: 15, z: 12, rotY: -Math.PI * 0.45 },
-    { id: 'house-5', name: 'Tavern Hall', style: 'two_story_manor', x: -24, z: -2, rotY: Math.PI * 0.5 },
-    { id: 'house-6', name: 'Herbalist Hut', style: 'workshop_leanto', x: 24, z: -1, rotY: -Math.PI * 0.5, slateRoof: true, hasForge: false },
+    { id: 'house-1', name: 'Bakery Cottage', modelName: 'House_1', style: 'cottage_porch', x: -13.5, z: -10.5, rotY: 0.15 },
+    { id: 'house-2', name: 'Blacksmith Forge', modelName: 'Blacksmith', style: 'workshop_leanto', x: 13.5, z: -10.5, rotY: -0.2, slateRoof: true, hasForge: true },
+    { id: 'house-3', name: 'Alderman Manor', modelName: 'House_2', style: 'two_story_manor', x: -15.5, z: 12.5, rotY: Math.PI * 0.45, slateRoof: true },
+    { id: 'house-4', name: 'Weaver House', modelName: 'House_3', style: 'cottage_porch', x: 15.5, z: 12.5, rotY: -Math.PI * 0.45 },
+    { id: 'house-5', name: 'Tavern Hall', modelName: 'Inn', style: 'two_story_manor', x: -27.5, z: -6.5, rotY: Math.PI * 0.5 },
+    { id: 'house-6', name: 'Herbalist Hut', modelName: 'House_4', style: 'workshop_leanto', x: 26.5, z: -5.5, rotY: -Math.PI * 0.5, slateRoof: true, hasForge: false },
   ];
 
   const structures: BuildingStructure[] = [];
@@ -792,23 +811,23 @@ export function buildMedievalHouses(
             track(new THREE.BoxGeometry(1.15, 0.9, 1.15)),
             stoneMat
           );
-          forgeBase.position.set(3.75, 0.45, -0.75);
+          forgeBase.position.set(4.55, 0.45, -0.75);
           tagRecursive(forgeBase, { kind: 'prop', propName: 'Forge Hearth', surfaceMaterial: 'stone' });
           const coals = new THREE.Mesh(
             track(new THREE.DodecahedronGeometry(0.36, 0)),
             forgeEmberMat
           );
-          coals.position.set(3.75, 0.92, -0.75);
+          coals.position.set(4.55, 0.92, -0.75);
           tagRecursive(coals, { kind: 'prop', propName: 'Forge Coals', surfaceMaterial: 'stone' });
           const anvil = new THREE.Mesh(
             track(new THREE.BoxGeometry(0.62, 0.48, 0.34)),
             ironMat
           );
-          anvil.position.set(3.85, 0.48, 0.85);
+          anvil.position.set(4.65, 0.48, 0.85);
           tagRecursive(anvil, { kind: 'prop', propName: 'Iron Anvil', surfaceMaterial: 'metal' });
           hGroup.add(forgeBase, coals, anvil);
-          addWorldColliderForBox(new THREE.Vector3(3.75, 0.5, -0.75), 0.6, 0.5, 0.6);
-          addWorldColliderForBox(new THREE.Vector3(3.85, 0.48, 0.85), 0.36, 0.4, 0.25);
+          addWorldColliderForBox(new THREE.Vector3(4.55, 0.5, -0.75), 0.6, 0.5, 0.6);
+          addWorldColliderForBox(new THREE.Vector3(4.65, 0.48, 0.85), 0.36, 0.4, 0.25);
         }
       }
 
@@ -829,6 +848,7 @@ export function buildMedievalHouses(
     structures.push({
       id: bp.id,
       name: bp.name,
+      modelName: bp.modelName,
       center: new THREE.Vector3(bp.x, 0, bp.z),
       group: hGroup,
       colliderHandles: allColliders,
@@ -962,11 +982,22 @@ export function applyBuildingImpact(
   const stageChanged = nextStage !== prevStage;
   let collapsedNow = false;
 
-  // Progressive charring on building materials
+  // Progressive charring on building materials (both procedural baseline & cloned GLB materials)
+  const applyMaterialCharring = (factor: number, windowEmissive: number) => {
+    if (!b.damageMaterials?.length) return;
+    for (const entry of b.damageMaterials) {
+      entry.mat.color.copy(entry.baseColor).multiplyScalar(factor);
+      if (entry.isWindow) {
+        entry.mat.emissiveIntensity = windowEmissive;
+      }
+    }
+  };
+
   if (nextStage === 1) {
     b.plasterMat.color.setHex(0xb8a391);
     b.woodMat.color.setHex(0x694630);
     b.roofMat.color.setHex(0xb89a8c);
+    applyMaterialCharring(0.6, 0.95);
 
     if (stageChanged) {
       // Pop loose roof tile clusters / minor trim nearest the blast in Stage 1
@@ -982,9 +1013,11 @@ export function applyBuildingImpact(
     b.woodMat.color.setHex(0x472f20);
     b.roofMat.color.setHex(0x7d655a);
     b.windowGlowMat.emissiveIntensity = 0.7;
+    applyMaterialCharring(0.38, 0.5);
 
     if (stageChanged) {
-      // Detach the nearest wall panel + nearest roof section (keeping back/other walls for Stage 3)
+      // Detach the nearest wall panel + nearest roof section (and 1 upper wall on 2-story buildings),
+      // keeping back/remaining walls and opposite roof slope for Stage 3 collapse.
       const intactWalls = b.sections
         .filter((s) => !s.detached && s.key.startsWith('wall_'))
         .map((s) => ({ s, dist: getBoxDistanceToPoint(s.mesh, impactPoint) }))
@@ -998,16 +1031,23 @@ export function applyBuildingImpact(
         .filter(
           (s) =>
             !s.detached &&
-            (s.key.startsWith('roof_front') ||
-              s.key.startsWith('roof_back') ||
-              s.key.startsWith('upper_'))
+            (s.key.startsWith('roof_front') || s.key.startsWith('roof_back'))
         )
         .map((s) => ({ s, dist: getBoxDistanceToPoint(s.mesh, impactPoint) }))
         .sort((a, b2) => a.dist - b2.dist);
 
-      intactRoofs.slice(0, 2).forEach(({ s }) => {
-        detachSection(s, impactPoint, physics, debris, false, normalPush);
-      });
+      if (intactRoofs[0]) {
+        detachSection(intactRoofs[0].s, impactPoint, physics, debris, false, normalPush);
+      }
+
+      const intactUppers = b.sections
+        .filter((s) => !s.detached && s.key.startsWith('upper_'))
+        .map((s) => ({ s, dist: getBoxDistanceToPoint(s.mesh, impactPoint) }))
+        .sort((a, b2) => a.dist - b2.dist);
+
+      if (intactUppers[0]) {
+        detachSection(intactUppers[0].s, impactPoint, physics, debris, false, normalPush);
+      }
 
       // Snap 2 nearest timber beams / porch / chimney
       b.sections
@@ -1022,6 +1062,7 @@ export function applyBuildingImpact(
     b.woodMat.color.setHex(0x2a1d15);
     b.roofMat.color.setHex(0x42352f);
     b.windowGlowMat.emissiveIntensity = 0;
+    applyMaterialCharring(0.2, 0);
 
     if (stageChanged) {
       collapsedNow = true;
@@ -1211,7 +1252,8 @@ export function applyRuneGlyphBlast(
   }
 
   // 2. Shape-aware building damage (strictly capped to at most one damage call per building)
-  // If the cast directly targeted floorboards and hit planks, keep damage focused on those planks
+  // If the cast directly targeted floorboards on an intact building, focus on planks; once Stage >= 1,
+  // allow interior blast waves to progress remaining walls/roof to Stage 3 collapse.
   const buildingCandidates: Array<{
     building: BuildingStructure;
     dist: number;
@@ -1219,46 +1261,42 @@ export function applyRuneGlyphBlast(
     hitPoint: THREE.Vector3;
   }> = [];
 
-  if (!(floorboardFocused && matchedPlanks.length > 0)) {
-    for (const b of buildings) {
-      if (b.damageStage === 3) continue;
+  for (const b of buildings) {
+    if (b.damageStage === 3) continue;
+    if (floorboardFocused && matchedPlanks.length > 0) {
+      continue;
+    }
 
-      // Quick coarse range guard before testing individual section boxes
-      if (b.center.distanceTo(input.hitPoint) > 9.5 + maxRadius) continue;
+    // Quick coarse range guard before testing individual section boxes (calibrated for larger GLB footprints)
+    if (b.center.distanceTo(input.hitPoint) > 18.0 + maxRadius) continue;
 
-      let bestDist = Infinity;
-      let bestMat: SurfaceMaterial = 'stone';
-      let bestPt: THREE.Vector3 | null = null;
+    let bestDist = Infinity;
+    let bestMat: SurfaceMaterial = 'stone';
+    let bestPt: THREE.Vector3 | null = null;
 
-      if (
-        !floorboardFocused &&
-        input.directHitTag?.kind === 'building' &&
-        input.directHitTag.buildingId === b.id &&
-        input.directHitTag.sectionKey !== 'plinth'
-      ) {
-        bestDist = 0;
-        bestMat = input.directHitTag.surfaceMaterial;
-        bestPt = input.hitPoint.clone();
+    if (input.directHitTag?.kind === 'building' && input.directHitTag.buildingId === b.id) {
+      bestDist = 0;
+      bestMat = input.directHitTag.surfaceMaterial;
+      bestPt = input.hitPoint.clone();
+    }
+
+    for (const s of b.sections) {
+      if (s.detached) continue;
+      const overlap = measureGlyphBoxOverlap(s.mesh, input, worldSamples, sectionReach, maxRadius);
+      if (overlap.hit && overlap.dist < bestDist) {
+        bestDist = overlap.dist;
+        bestMat = s.material;
+        bestPt = overlap.closestPoint;
       }
+    }
 
-      for (const s of b.sections) {
-        if (s.detached) continue;
-        const overlap = measureGlyphBoxOverlap(s.mesh, input, worldSamples, sectionReach, maxRadius);
-        if (overlap.hit && overlap.dist < bestDist) {
-          bestDist = overlap.dist;
-          bestMat = s.material;
-          bestPt = overlap.closestPoint;
-        }
-      }
-
-      if (bestPt !== null) {
-        buildingCandidates.push({
-          building: b,
-          dist: bestDist,
-          sectionMaterial: bestMat,
-          hitPoint: bestPt,
-        });
-      }
+    if (bestPt !== null) {
+      buildingCandidates.push({
+        building: b,
+        dist: bestDist,
+        sectionMaterial: bestMat,
+        hitPoint: bestPt,
+      });
     }
   }
 
@@ -1314,9 +1352,9 @@ export function updateDamagedBuildingsSmoke(
     if (b.smokeTimer >= interval) {
       b.smokeTimer = 0;
       _smokePos.set(
-        b.center.x + (Math.random() - 0.5) * 3.2,
-        b.damageStage === 3 ? 0.9 : 2.8 + Math.random() * 1.4,
-        b.center.z + (Math.random() - 0.5) * 2.6
+        b.center.x + (Math.random() - 0.5) * 4.4,
+        b.damageStage === 3 ? 0.9 : 3.4 + Math.random() * 1.8,
+        b.center.z + (Math.random() - 0.5) * 3.8
       );
       debris.spawnSmokePuff(_smokePos);
     }

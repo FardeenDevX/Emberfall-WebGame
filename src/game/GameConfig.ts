@@ -118,7 +118,41 @@ export const GAME_CONFIG = {
     minHandPresenceConfidence: 0.55,
     minTrackingConfidence: 0.55,
   },
+  debug: {
+    spellDiagnostics: false,
+  },
 } as const;
+
+export interface SpellImpactDiagnostic {
+  spell: 'fireball' | 'stormcall' | 'arcane_rune';
+  hitObjectName?: string;
+  parentChain?: string;
+  buildingId?: string;
+  sectionKey?: string;
+  kind?: string;
+  distance: number;
+  impactPoint: [number, number, number];
+  destructible: boolean;
+  damageApplied: number;
+  prevStage?: number;
+  nextStage?: number;
+  note?: string;
+}
+
+export function isSpellDiagnosticsEnabled(): boolean {
+  if (GAME_CONFIG.debug.spellDiagnostics) return true;
+  const g = globalThis as { __EMBERFALL_SPELL_DEBUG__?: boolean; location?: { search?: string } };
+  if (g.__EMBERFALL_SPELL_DEBUG__) return true;
+  if (typeof g.location?.search === 'string' && g.location.search.includes('spellDebug=1')) {
+    return true;
+  }
+  return false;
+}
+
+export function logSpellDiagnostic(entry: SpellImpactDiagnostic): void {
+  if (!isSpellDiagnosticsEnabled()) return;
+  console.info('[SpellDiag]', entry);
+}
 
 export type RenderQuality = 'low' | 'medium' | 'high';
 

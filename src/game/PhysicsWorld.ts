@@ -6,6 +6,14 @@ const GROUP_STATIC_WORLD = (0x0001 << 16) | 0xffff;
 const GROUP_DEBRIS = (0x0002 << 16) | (0x0001 | 0x0002);
 const PLAYER_FILTER_GROUPS = (0x0004 << 16) | 0x0001;
 
+export interface StaticColliderTag {
+  kind: 'building' | 'floorboard' | 'prop' | 'tree' | 'ground';
+  buildingId?: string;
+  sectionKey?: string;
+  plankId?: string;
+  propName?: string;
+}
+
 export interface DynamicDebrisBody {
   body: RAPIER.RigidBody;
   collider: RAPIER.Collider;
@@ -24,6 +32,7 @@ export class PhysicsWorld {
   private charCollider: RAPIER.Collider;
   private controller: RAPIER.KinematicCharacterController;
   private colliders = new Map<number, RAPIER.Collider>();
+  private colliderTags = new Map<number, StaticColliderTag>();
   private grounded = true;
 
   private constructor(world: RAPIER.World) {
@@ -135,6 +144,14 @@ export class PhysicsWorld {
     return col.handle;
   }
 
+  public setColliderTag(handle: number, tag: StaticColliderTag): void {
+    this.colliderTags.set(handle, tag);
+  }
+
+  public getColliderTag(handle: number): StaticColliderTag | undefined {
+    return this.colliderTags.get(handle);
+  }
+
   public removeCollider(handle: number): void {
     const col = this.colliders.get(handle);
     if (!col) return;
@@ -144,6 +161,7 @@ export class PhysicsWorld {
       this.world.removeRigidBody(parent);
     }
     this.colliders.delete(handle);
+    this.colliderTags.delete(handle);
   }
 
   public createDynamicBoxBody(
@@ -260,6 +278,7 @@ export class PhysicsWorld {
 
   public dispose(): void {
     this.colliders.clear();
+    this.colliderTags.clear();
     this.world.free();
   }
 }

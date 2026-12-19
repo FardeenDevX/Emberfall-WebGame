@@ -56,6 +56,8 @@ const INITIAL_TELEMETRY: SandboxTelemetry = {
   webcamCalibrationFeedback: null,
   aetherstepState: 'ready',
   aetherstepCooldownRatio: 0,
+  nearbyInteractablePrompt: null,
+  guardAlert: null,
   position: { ...GAME_CONFIG.world.spawnPosition },
 };
 

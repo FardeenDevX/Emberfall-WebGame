@@ -77,6 +77,8 @@ export class ImpactAudioManager {
   private windGain: GainNode | null = null;
   private windLfo: OscillatorNode | null = null;
   private windLfoGain: GainNode | null = null;
+  private hearthSource: AudioBufferSourceNode | null = null;
+  private hearthGain: GainNode | null = null;
 
   private muted = false;
   private volume = 0.8;
@@ -282,6 +284,26 @@ export class ImpactAudioManager {
     this.playAsset(SOUND_ASSETS.spellSelect, 0.14, 1.04 + Math.random() * 0.06);
   }
 
+  public playDoorToggle(opening: boolean, isGate = false): void {
+    if (this.muted || this.volume <= 0.01) return;
+    this.playAsset(
+      SOUND_ASSETS.impacts.wood,
+      isGate ? 0.28 : 0.2,
+      opening ? 0.92 : 0.76
+    );
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const vol = (isGate ? 0.14 : 0.1) * this.volume;
+    if (opening) {
+      this.playTonePing(ctx, now, 210, 295, 0.18, 'triangle', vol * 0.45);
+      this.playNoiseBurst(ctx, now + 0.02, isGate ? 520 : 680, 2.1, 0.22, vol * 0.65, true);
+    } else {
+      this.playNoiseBurst(ctx, now, isGate ? 440 : 600, 1.8, 0.16, vol * 0.6, true);
+      this.playTonePing(ctx, now + 0.08, 130, 56, 0.14, 'sine', vol * 0.8);
+    }
+  }
+
   public playWandEquip(): void {
     if (this.muted || this.volume <= 0.01) return;
     const ctx = this.ensureContext();
@@ -349,6 +371,25 @@ export class ImpactAudioManager {
     this.windGain = gain;
     this.windLfo = lfo;
     this.windLfoGain = lfoGain;
+
+    // Gentle distant bonfire / village hearth warmth bed
+    if (this.noiseBuffer) {
+      const hearth = ctx.createBufferSource();
+      const hearthBand = ctx.createBiquadFilter();
+      const hearthGain = ctx.createGain();
+      hearth.buffer = this.noiseBuffer;
+      hearth.loop = true;
+      hearthBand.type = 'bandpass';
+      hearthBand.frequency.value = 1850;
+      hearthBand.Q.value = 2.4;
+      hearthGain.gain.value = 0.0035;
+      hearth.connect(hearthBand);
+      hearthBand.connect(hearthGain);
+      hearthGain.connect(this.environmentBus);
+      hearth.start();
+      this.hearthSource = hearth;
+      this.hearthGain = hearthGain;
+    }
   }
 
   public stopEnvironment(): void {
@@ -356,6 +397,7 @@ export class ImpactAudioManager {
     try {
       this.windSource?.stop();
       this.windLfo?.stop();
+      this.hearthSource?.stop();
     } catch {
       // already stopped
     }
@@ -363,10 +405,14 @@ export class ImpactAudioManager {
     this.windGain?.disconnect();
     this.windLfo?.disconnect();
     this.windLfoGain?.disconnect();
+    this.hearthSource?.disconnect();
+    this.hearthGain?.disconnect();
     this.windSource = null;
     this.windGain = null;
     this.windLfo = null;
     this.windLfoGain = null;
+    this.hearthSource = null;
+    this.hearthGain = null;
   }
 
   public startChargeHum(): void {
