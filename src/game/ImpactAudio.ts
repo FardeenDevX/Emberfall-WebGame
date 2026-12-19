@@ -727,6 +727,30 @@ export class ImpactAudioManager {
     this.playTonePing(ctx, now, 88, 30, 0.62, 'triangle', vol * 0.36);
   }
 
+  public playExplosionBlast(power = 1.0, distance = 10): void {
+    if (this.muted || this.volume <= 0.01) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+
+    const now = ctx.currentTime;
+    const atten = Math.max(0.18, Math.min(1.0, 22 / Math.max(5, distance)));
+    const p = Math.max(0.75, Math.min(1.85, power));
+    const vol = 0.36 * p * this.volume * atten;
+
+    // 1. Sub-bass shockwave boom
+    this.playTonePing(ctx, now, 118, 24, 0.54, 'sine', Math.min(0.65, vol * 1.15));
+    // 2. Concussive roar sweeping down through low-mid frequencies
+    this.playLowpassNoiseSweep(ctx, now, 860, 92, 0.72, Math.min(0.6, vol * 0.92), true);
+    // 3. Secondary debris crackle tail
+    this.playNoiseBurst(ctx, now + 0.08, 1950, 1.8, 0.24, vol * 0.32);
+    this.playNoiseBurst(ctx, now + 0.22, 1180, 1.4, 0.32, vol * 0.24, true);
+  }
+
+  public playChainBlast(distance = 10): void {
+    this.playExplosionBlast(1.55, distance);
+    this.playAsset(SOUND_ASSETS.impacts.wood, 0.28, 0.72);
+  }
+
   public playRuneDrawStart(): void {
     if (this.muted || this.volume <= 0.01) return;
     const ctx = this.ensureContext();

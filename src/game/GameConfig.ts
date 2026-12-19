@@ -10,11 +10,19 @@ export type GestureType =
 
 export const GAME_CONFIG = {
   world: {
-    size: 130,
-    villageRadius: 34,
-    forestStartZ: -20,
-    spawnPosition: { x: 0, y: 0.95, z: 12 },
+    size: 220,
+    villageRadius: 56,
+    forestStartZ: -46,
+    playableHalfBound: 92,
+    spawnPosition: { x: 0, y: 0.95, z: 18.5 },
     gravity: -22.0,
+  },
+  npc: {
+    /**
+     * K3.5 milestone switch: disable villager/guard spawning by default while
+     * preserving VillagerSystem and GuardSystem intact for future reactivation.
+     */
+    spawnEnabled: false,
   },
   player: {
     maxHealth: 100,
@@ -101,13 +109,30 @@ export const GAME_CONFIG = {
     },
   },
   destruction: {
-    buildingMaxHealth: 100,
-    stage1Threshold: 0.78,
-    stage2Threshold: 0.48,
-    stage3Threshold: 0,
+    buildingMaxHealth: 200,
+    stage1Threshold: 0.85,
+    stage2Threshold: 0.65,
+    stage3Threshold: 0.45,
+    stage4Threshold: 0.25,
+    stage5Threshold: 0,
     floorboardMaxHealth: 40,
     maxActiveDebris: 32,
-    debrisLifetimeSec: 16,
+    debrisLifetimeSec: 14,
+  },
+  explosion: {
+    baseFireballRadius: 4.4,
+    chargedFireballRadius: 7.4,
+    baseFireballDamage: 34,
+    chargedFireballDamage: 62,
+    kegBlastRadius: 6.8,
+    kegBlastDamage: 56,
+    defaultImpulse: 11.5,
+    chargedImpulse: 18.5,
+    torqueScale: 0.28,
+    maxChunksPerBlast: 7,
+    maxChainDepth: 2,
+    debrisLifetimeSec: 14,
+    playerCloseWarningRadius: 6.5,
   },
   mediapipe: {
     wasmUrl: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm',

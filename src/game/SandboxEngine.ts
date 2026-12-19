@@ -3,12 +3,15 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { AetherstepController, AetherstepPhase } from './Aetherstep';
 import { ArcaneRuneSystem } from './ArcaneRuneSystem';
 import { DebrisManager } from './DebrisManager';
+import { ExplosionContext, ExplosionSystem } from './ExplosionSystem';
 import { FireballSystem } from './FireballSystem';
 import { EmberfallSettings, GAME_CONFIG, GestureType } from './GameConfig';
 import { ImpactAudioManager } from './ImpactAudio';
 import { LightningSystem } from './LightningSystem';
+import { ParticleTextureLibrary } from './ParticleTextureLibrary';
 import { PhysicsWorld } from './PhysicsWorld';
 import { SpellInputController, SpellInputSource, SpellSlotId } from './SpellInput';
+import { buildDestructionRegistrySnapshot } from './BuildingDestructionRegistry';
 import { updateDamagedBuildingsSmoke } from './VillageBuildings';
 import {
   createVillageWorld,
@@ -109,6 +112,8 @@ export class SandboxEngine {
   private world: VillageWorldHandles | null = null;
   private wizard: PlayableWizardRig | null = null;
   private debris: DebrisManager | null = null;
+  private particleTextures: ParticleTextureLibrary | null = null;
+  private explosions: ExplosionSystem | null = null;
   private audio = new ImpactAudioManager();
   private fireballs: FireballSystem | null = null;
   private lightning: LightningSystem | null = null;
@@ -183,12 +188,14 @@ export class SandboxEngine {
   private readonly baseCameraFov = 58;
   private camYaw = 0; // 0 looks toward -Z (into village square from south spawn)
   private camPitch = 0.24;
-  private camCurrentPos = new THREE.Vector3(0, 3.8, 17.5);
+  private camCurrentPos = new THREE.Vector3(0, 3.8, 24.0);
   private dashCamImpulse = new THREE.Vector3();
   private aetherstepTrailTimer = 0;
   private verticalVelocity = 0;
+  private prevGrounded = true;
   private coyoteTimer = 0;
   private wizardYaw = Math.PI; // Facing -Z (since local +Z is forward on wizard mesh)
+  private prevWizardYaw = Math.PI;
   private health: number = GAME_CONFIG.player.maxHealth;
   private mana: number = GAME_CONFIG.player.maxMana;
   private lastHudPush = 0;
@@ -224,7 +231,7 @@ export class SandboxEngine {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(this.baseCameraFov, width / height, 0.1, 180);
+    this.camera = new THREE.PerspectiveCamera(this.baseCameraFov, width / height, 0.1, 280);
     this.camera.rotation.order = 'YXZ';
     this.camera.position.copy(this.camCurrentPos);
     this.scene.add(this.camera);
@@ -592,7 +599,21 @@ export class SandboxEngine {
     this.wizard.setFirstPersonViewport?.(initWidth, initHeight, this.camera.fov);
 
     this.debris = new DebrisManager(this.scene, this.physics);
+    this.particleTextures = new ParticleTextureLibrary();
+    void this.particleTextures.loadAll().then(() => {
+      if (!this.disposed && this.particleTextures && this.debris) {
+        this.debris.attachParticleTextures(this.particleTextures);
+      }
+    });
+    this.explosions = new ExplosionSystem(
+      this.scene,
+      this.physics,
+      this.debris,
+      this.audio,
+      this.particleTextures
+    );
     this.fireballs = new FireballSystem(this.scene, this.physics, this.debris, this.audio);
+    this.fireballs.setExplosionSystem(this.explosions, () => this.buildExplosionContext());
     this.lightning = new LightningSystem(this.scene, this.physics, this.debris, this.audio);
     this.arcaneRune = new ArcaneRuneSystem(this.scene, this.physics, this.debris, this.audio);
 
@@ -603,21 +624,28 @@ export class SandboxEngine {
     );
     this.scene.add(this.gatesAndDoors.group);
 
-    this.villagers = new VillagerSystem(
-      this.world.buildings,
-      this.gatesAndDoors,
-      groundHeightAt,
-      this.isSoftwareGl
-    );
-    this.scene.add(this.villagers.group);
+    // K3.5 rule: preserve NPC systems & code intact, disabled by default via config switch
+    if (GAME_CONFIG.npc.spawnEnabled) {
+      this.villagers = new VillagerSystem(
+        this.world.buildings,
+        this.gatesAndDoors,
+        groundHeightAt,
+        this.isSoftwareGl
+      );
+      this.scene.add(this.villagers.group);
 
-    this.guards = new GuardSystem(
-      this.world.buildings,
-      this.gatesAndDoors,
-      groundHeightAt,
-      this.isSoftwareGl
-    );
-    this.scene.add(this.guards.group);
+      this.guards = new GuardSystem(
+        this.world.buildings,
+        this.gatesAndDoors,
+        groundHeightAt,
+        this.isSoftwareGl
+      );
+      this.scene.add(this.guards.group);
+    } else {
+      this.villagers = null;
+      this.guards = null;
+      this.guardAlert = null;
+    }
 
     this.interactiveProps = new InteractivePropsSystem(this.physics, this.isSoftwareGl);
     this.scene.add(this.interactiveProps.group);
@@ -629,7 +657,8 @@ export class SandboxEngine {
         ev.buildingResult?.newStage ?? 0,
         1.0,
         6.5,
-        8.8
+        8.8,
+        false
       );
     };
     this.arcaneRune.onBurstImpact = (outcome) => {
@@ -703,9 +732,13 @@ export class SandboxEngine {
             name: b.name,
             stage: b.damageStage,
             health: Math.round(b.health),
+            maxHealth: Math.round(b.maxHealth),
             detachedSections: b.sections.filter((s) => s.detached).length,
             brokenPlanks: b.floorboards.filter((p) => p.broken).length,
           })) ?? [],
+        destructionRegistry: this.world
+          ? buildDestructionRegistrySnapshot(this.world.buildings)
+          : [],
         webcamEnabled: this.webcamEnabled,
         webcamStatus: this.webcamStatus,
         webcamHandDetected: this.webcamHandDetected,
@@ -716,6 +749,8 @@ export class SandboxEngine {
         nearbyInteractablePrompt: this.nearbyInteractablePrompt,
         guardAlert: this.guardAlert,
         gatesAndDoors: this.gatesAndDoors?.getSnapshots() ?? [],
+        npcSpawningEnabled: GAME_CONFIG.npc.spawnEnabled,
+        pendingChainExplosions: this.explosions?.pendingChainCount ?? 0,
         villagers: this.villagers?.getSnapshots() ?? [],
         guards: this.guards?.getSnapshots() ?? [],
         dynamicPropsCount: this.interactiveProps?.count ?? 0,
@@ -1335,10 +1370,18 @@ export class SandboxEngine {
           this.verticalVelocity * delta,
           stepDz
         );
+        const prevVerticalVel = this.verticalVelocity;
         grounded = result.grounded;
+        const justLanded = grounded && !this.prevGrounded;
+        this.prevGrounded = grounded;
         if (grounded && this.verticalVelocity < 0) {
           this.verticalVelocity = -2.0;
         }
+        const turnRate =
+          delta > 0.0001
+            ? shortestAngleDiff(this.prevWizardYaw, this.wizardYaw) / delta
+            : 0;
+        this.prevWizardYaw = this.wizardYaw;
 
         this.wizard.root.position.set(result.x, result.y, result.z);
         if (grounded && Math.hypot(stepDx, stepDz) > 0.04 && !dashStep.active) {
@@ -1358,6 +1401,11 @@ export class SandboxEngine {
           this.footstepTimer = 0;
         }
         this.wizard.setMovementState(speedRatio, !grounded);
+        this.wizard.setMotionDetails?.(
+          justLanded ? prevVerticalVel : this.verticalVelocity,
+          justLanded,
+          turnRate
+        );
         this.wizard.setDashState?.(
           dashStep.active,
           dashStep.progress,
@@ -1492,6 +1540,7 @@ export class SandboxEngine {
         this.fireballs?.update(delta, elapsed, this.wizard, this.world);
         this.lightning?.update(delta, elapsed, this.wizard);
         this.arcaneRune?.update(delta, elapsed, this.camera);
+        this.explosions?.update(delta, this.buildExplosionContext());
         this.debris?.update(delta);
         updateDamagedBuildingsSmoke(this.world.buildings, delta, this.debris!);
 
@@ -1512,16 +1561,16 @@ export class SandboxEngine {
         this.nearbyInteractablePrompt =
           this.gatesAndDoors?.getNearestInteractable(this.wizard.root.position)?.prompt ?? null;
       } else {
-        // Title screen gentle scenic orbit over the golden-hour village
+        // Title screen gentle scenic orbit over the expanded golden-hour village
         this.wizard.setMovementState(0, false);
         this.wizard.setUpperBodyAimYawOffset(0, 0);
-        const orbitAngle = elapsed * 0.08;
+        const orbitAngle = elapsed * 0.065;
         this.camera.position.set(
-          Math.sin(orbitAngle) * 24,
-          10.5 + Math.sin(elapsed * 0.25) * 0.8,
-          Math.cos(orbitAngle) * 24
+          Math.sin(orbitAngle) * 34,
+          14.5 + Math.sin(elapsed * 0.22) * 1.1,
+          Math.cos(orbitAngle) * 34
         );
-        this.camera.lookAt(0, 2.0, 0);
+        this.camera.lookAt(0, 2.5, -4);
         this.wizard.update(elapsed, delta);
       }
 
@@ -1615,13 +1664,29 @@ export class SandboxEngine {
     });
   }
 
+  private buildExplosionContext(): ExplosionContext {
+    return {
+      buildings: this.world?.buildings ?? [],
+      interactiveProps: this.interactiveProps,
+      playerPosition: this.wizard?.root.position,
+      onPlayerBlastImpulse: (strength, directionFromBlast) => {
+        this.wizard?.triggerHitReaction?.(strength);
+        const kick = 0.24 * strength;
+        this.dashCamImpulse.x += directionFromBlast.x * kick;
+        this.dashCamImpulse.y += 0.08 * strength;
+        this.dashCamImpulse.z += directionFromBlast.z * kick;
+      },
+    };
+  }
+
   private handleSpellWorldReaction(
     point: { x: number; y: number; z: number },
     damagedBuilding: boolean,
     buildingStage: number,
     severity: number,
     propRadius: number,
-    propForce: number
+    propForce: number,
+    applyPropImpulse = true
   ): void {
     this.villagers?.notifyHazard(point, severity);
     if (this.wizard) {
@@ -1632,7 +1697,9 @@ export class SandboxEngine {
         buildingStage
       );
     }
-    this.interactiveProps?.applySpellBlastImpulse(point, propRadius, propForce);
+    if (applyPropImpulse) {
+      this.interactiveProps?.applySpellBlastImpulse(point, propRadius, propForce);
+    }
   }
 
   private afterDraw(cb: () => void): void {
@@ -1679,6 +1746,8 @@ export class SandboxEngine {
     this.guards?.dispose();
     this.villagers?.dispose();
     this.gatesAndDoors?.dispose();
+    this.explosions?.dispose();
+    this.particleTextures?.dispose();
     this.debris?.dispose();
     this.audio.dispose();
     this.wizard?.dispose();

@@ -4,8 +4,13 @@ import { SurfaceMaterial } from './ImpactAudio';
 import { PhysicsWorld } from './PhysicsWorld';
 import { VillageTextureSet } from './VillageTextures';
 import { DebrisManager } from './DebrisManager';
+import { HOUSE_BLUEPRINTS } from './VillageLayout';
+import {
+  computeBuildingStageFromRatio,
+  getBuildingDestructionSpec,
+} from './BuildingDestructionRegistry';
 
-export type BuildingDamageStage = 0 | 1 | 2 | 3;
+export type BuildingDamageStage = 0 | 1 | 2 | 3 | 4 | 5;
 
 export interface DestructibleTag {
   kind: 'building' | 'floorboard' | 'prop' | 'tree' | 'ground';
@@ -25,6 +30,8 @@ interface BuildingSection {
   detached: boolean;
   priority: number; // 1 = primary wall/roof, 2 = chimney/beam/gable, 3 = minor trim
   upwardBoost: number;
+  health: number;
+  maxHealth: number;
 }
 
 interface FloorboardPlank {
@@ -293,14 +300,7 @@ export function buildMedievalHouses(
   const flowerBoxGeo = track(new THREE.BoxGeometry(0.95, 0.22, 0.28));
   const foliageDotGeo = track(new THREE.DodecahedronGeometry(0.14, 0));
 
-  const blueprints: HouseBlueprint[] = [
-    { id: 'house-1', name: 'Bakery Cottage', modelName: 'House_1', style: 'cottage_porch', x: -13.5, z: -10.5, rotY: 0.15 },
-    { id: 'house-2', name: 'Blacksmith Forge', modelName: 'Blacksmith', style: 'workshop_leanto', x: 13.5, z: -10.5, rotY: -0.2, slateRoof: true, hasForge: true },
-    { id: 'house-3', name: 'Alderman Manor', modelName: 'House_2', style: 'two_story_manor', x: -15.5, z: 12.5, rotY: Math.PI * 0.45, slateRoof: true },
-    { id: 'house-4', name: 'Weaver House', modelName: 'House_3', style: 'cottage_porch', x: 15.5, z: 12.5, rotY: -Math.PI * 0.45 },
-    { id: 'house-5', name: 'Tavern Hall', modelName: 'Inn', style: 'two_story_manor', x: -27.5, z: -6.5, rotY: Math.PI * 0.5 },
-    { id: 'house-6', name: 'Herbalist Hut', modelName: 'House_4', style: 'workshop_leanto', x: 26.5, z: -5.5, rotY: -Math.PI * 0.5, slateRoof: true, hasForge: false },
-  ];
+  const blueprints: ReadonlyArray<HouseBlueprint> = HOUSE_BLUEPRINTS;
 
   const structures: BuildingStructure[] = [];
 
@@ -360,6 +360,10 @@ export function buildMedievalHouses(
         sectionKey: key,
         surfaceMaterial: material,
       });
+      const spec = getBuildingDestructionSpec(bp.id, bp.modelName);
+      const sectionMaxHp = Math.round(
+        spec.maxHealth * (priority === 1 ? 0.55 : priority === 2 ? 0.38 : 0.22)
+      );
       sections.push({
         key,
         mesh,
@@ -369,6 +373,8 @@ export function buildMedievalHouses(
         detached: false,
         priority,
         upwardBoost,
+        health: sectionMaxHp,
+        maxHealth: sectionMaxHp,
       });
     };
 
@@ -845,6 +851,7 @@ export function buildMedievalHouses(
 
     parent.add(hGroup);
 
+    const destructionSpec = getBuildingDestructionSpec(bp.id, bp.modelName);
     structures.push({
       id: bp.id,
       name: bp.name,
@@ -852,8 +859,8 @@ export function buildMedievalHouses(
       center: new THREE.Vector3(bp.x, 0, bp.z),
       group: hGroup,
       colliderHandles: allColliders,
-      health: GAME_CONFIG.destruction.buildingMaxHealth,
-      maxHealth: GAME_CONFIG.destruction.buildingMaxHealth,
+      health: destructionSpec.maxHealth,
+      maxHealth: destructionSpec.maxHealth,
       damageStage: 0,
       sections,
       floorboards,
@@ -954,11 +961,11 @@ export function applyBuildingImpact(
     return { hitBuilding: false, stageChanged: false, collapsedNow: false, floorboardBroken: false };
   }
 
-  if (b.damageStage === 3) {
+  if (b.damageStage === 5) {
     return {
       hitBuilding: true,
       buildingName: b.name,
-      newStage: 3,
+      newStage: 5,
       stageChanged: false,
       collapsedNow: false,
       floorboardBroken: false,
@@ -967,17 +974,20 @@ export function applyBuildingImpact(
 
   const prevStage = b.damageStage;
   b.health = Math.max(0, b.health - damage);
-  const ratio = b.health / b.maxHealth;
+  const ratio = b.health / Math.max(1, b.maxHealth);
+  const spec = getBuildingDestructionSpec(b.id, b.modelName);
 
-  let nextStage: BuildingDamageStage = prevStage;
-  if (ratio <= GAME_CONFIG.destruction.stage3Threshold) {
-    nextStage = 3;
-  } else if (ratio <= GAME_CONFIG.destruction.stage2Threshold) {
-    nextStage = Math.max(prevStage, 2) as BuildingDamageStage;
-  } else if (ratio <= GAME_CONFIG.destruction.stage1Threshold) {
-    nextStage = Math.max(prevStage, 1) as BuildingDamageStage;
+  // Also apply localized health wear to nearest intact structural sections
+  for (const s of b.sections) {
+    if (s.detached) continue;
+    const dist = getBoxDistanceToPoint(s.mesh, impactPoint);
+    if (dist <= 4.5) {
+      const localFactor = 1 - Math.min(1, dist / 4.5) * 0.6;
+      s.health = Math.max(0, s.health - damage * localFactor);
+    }
   }
 
+  const nextStage = computeBuildingStageFromRatio(ratio, prevStage, spec.thresholds);
   b.damageStage = nextStage;
   const stageChanged = nextStage !== prevStage;
   let collapsedNow = false;
@@ -993,37 +1003,63 @@ export function applyBuildingImpact(
     }
   };
 
+  // Visual progression across all 6 stages (0 = intact, 1..4 = progressive damage, 5 = collapsed)
   if (nextStage === 1) {
+    b.plasterMat.color.setHex(0xd2c3b4);
+    b.woodMat.color.setHex(0x7c553b);
+    b.roofMat.color.setHex(0xcab0a1);
+    b.windowGlowMat.emissiveIntensity = 1.05;
+    applyMaterialCharring(0.82, 1.05);
+  } else if (nextStage === 2) {
     b.plasterMat.color.setHex(0xb8a391);
     b.woodMat.color.setHex(0x694630);
     b.roofMat.color.setHex(0xb89a8c);
-    applyMaterialCharring(0.6, 0.95);
+    b.windowGlowMat.emissiveIntensity = 0.68;
+    applyMaterialCharring(0.66, 0.68);
+  } else if (nextStage === 3) {
+    b.plasterMat.color.setHex(0x8e7a6b);
+    b.woodMat.color.setHex(0x523625);
+    b.roofMat.color.setHex(0x8f7366);
+    b.windowGlowMat.emissiveIntensity = 0.42;
+    applyMaterialCharring(0.48, 0.42);
+  } else if (nextStage === 4) {
+    b.plasterMat.color.setHex(0x68574c);
+    b.woodMat.color.setHex(0x3a261a);
+    b.roofMat.color.setHex(0x655046);
+    b.windowGlowMat.emissiveIntensity = 0.18;
+    applyMaterialCharring(0.32, 0.18);
+  } else if (nextStage === 5) {
+    b.plasterMat.color.setHex(0x453b35);
+    b.woodMat.color.setHex(0x2a1d15);
+    b.roofMat.color.setHex(0x42352f);
+    b.windowGlowMat.emissiveIntensity = 0;
+    applyMaterialCharring(0.2, 0);
+  }
 
-    if (stageChanged) {
-      // Pop loose roof tile clusters / minor trim nearest the blast in Stage 1
+  // Execute section detachments for every stage crossed so heavy blasts never skip structural states
+  if (stageChanged) {
+    if (prevStage < 2 && nextStage >= 2) {
+      // Stage 2: Loose roof tile clusters / minor trim nearest the blast detach
       b.sections
         .filter((s) => !s.detached && s.priority === 3)
         .map((s) => ({ s, dist: getBoxDistanceToPoint(s.mesh, impactPoint) }))
         .sort((a, b2) => a.dist - b2.dist)
         .slice(0, 2)
-        .forEach(({ s }) => detachSection(s, impactPoint, physics, debris, false, normalPush));
+        .forEach(({ s }) => {
+          s.health = 0;
+          detachSection(s, impactPoint, physics, debris, false, normalPush);
+        });
     }
-  } else if (nextStage === 2) {
-    b.plasterMat.color.setHex(0x7c6a5d);
-    b.woodMat.color.setHex(0x472f20);
-    b.roofMat.color.setHex(0x7d655a);
-    b.windowGlowMat.emissiveIntensity = 0.7;
-    applyMaterialCharring(0.38, 0.5);
 
-    if (stageChanged) {
-      // Detach the nearest wall panel + nearest roof section (and 1 upper wall on 2-story buildings),
-      // keeping back/remaining walls and opposite roof slope for Stage 3 collapse.
+    if (prevStage < 3 && nextStage >= 3) {
+      // Stage 3: Major structural breach — nearest wall panel (opens collider!) + nearest roof slope
       const intactWalls = b.sections
         .filter((s) => !s.detached && s.key.startsWith('wall_'))
         .map((s) => ({ s, dist: getBoxDistanceToPoint(s.mesh, impactPoint) }))
         .sort((a, b2) => a.dist - b2.dist);
 
       if (intactWalls[0]) {
+        intactWalls[0].s.health = 0;
         detachSection(intactWalls[0].s, impactPoint, physics, debris, false, normalPush);
       }
 
@@ -1037,41 +1073,57 @@ export function applyBuildingImpact(
         .sort((a, b2) => a.dist - b2.dist);
 
       if (intactRoofs[0]) {
+        intactRoofs[0].s.health = 0;
         detachSection(intactRoofs[0].s, impactPoint, physics, debris, false, normalPush);
       }
+    }
 
+    if (prevStage < 4 && nextStage >= 4) {
+      // Stage 4: Partial collapse — nearest upper story wall + opposite roof slope + 2 beams/chimney
       const intactUppers = b.sections
         .filter((s) => !s.detached && s.key.startsWith('upper_'))
         .map((s) => ({ s, dist: getBoxDistanceToPoint(s.mesh, impactPoint) }))
         .sort((a, b2) => a.dist - b2.dist);
 
       if (intactUppers[0]) {
+        intactUppers[0].s.health = 0;
         detachSection(intactUppers[0].s, impactPoint, physics, debris, false, normalPush);
       }
 
-      // Snap 2 nearest timber beams / porch / chimney
+      const intactOppositeRoof = b.sections
+        .filter(
+          (s) =>
+            !s.detached &&
+            (s.key.startsWith('roof_front') || s.key.startsWith('roof_back'))
+        )
+        .map((s) => ({ s, dist: getBoxDistanceToPoint(s.mesh, impactPoint) }))
+        .sort((a, b2) => a.dist - b2.dist);
+
+      if (intactOppositeRoof[0]) {
+        intactOppositeRoof[0].s.health = 0;
+        detachSection(intactOppositeRoof[0].s, impactPoint, physics, debris, false, normalPush);
+      }
+
       b.sections
         .filter((s) => !s.detached && s.priority === 2)
         .map((s) => ({ s, dist: getBoxDistanceToPoint(s.mesh, impactPoint) }))
         .sort((a, b2) => a.dist - b2.dist)
         .slice(0, 2)
-        .forEach(({ s }) => detachSection(s, impactPoint, physics, debris, false, normalPush));
+        .forEach(({ s }) => {
+          s.health = 0;
+          detachSection(s, impactPoint, physics, debris, false, normalPush);
+        });
     }
-  } else if (nextStage === 3) {
-    b.plasterMat.color.setHex(0x453b35);
-    b.woodMat.color.setHex(0x2a1d15);
-    b.roofMat.color.setHex(0x42352f);
-    b.windowGlowMat.emissiveIntensity = 0;
-    applyMaterialCharring(0.2, 0);
 
-    if (stageChanged) {
+    if (nextStage === 5) {
       collapsedNow = true;
-      // Detach priority 1 & 2 pieces into Rapier rubble first, clear minor pieces safely
+      // Stage 5: Final collapse — detach priority 1 & 2 pieces into bounded rubble, cull excess minor trim
       const remaining = b.sections
         .filter((s) => !s.detached)
         .sort((a, b2) => a.priority - b2.priority);
 
       for (const s of remaining) {
+        s.health = 0;
         detachSection(s, impactPoint, physics, debris, s.priority >= 2, normalPush);
       }
 
@@ -1262,7 +1314,7 @@ export function applyRuneGlyphBlast(
   }> = [];
 
   for (const b of buildings) {
-    if (b.damageStage === 3) continue;
+    if (b.damageStage === 5) continue;
     if (floorboardFocused && matchedPlanks.length > 0) {
       continue;
     }
@@ -1348,12 +1400,21 @@ export function updateDamagedBuildingsSmoke(
   for (const b of buildings) {
     if (b.damageStage === 0) continue;
     b.smokeTimer += delta;
-    const interval = b.damageStage === 1 ? 0.55 : b.damageStage === 2 ? 0.28 : 0.45;
+    const interval =
+      b.damageStage === 1
+        ? 0.65
+        : b.damageStage === 2
+          ? 0.45
+          : b.damageStage === 3
+            ? 0.32
+            : b.damageStage === 4
+              ? 0.24
+              : 0.42;
     if (b.smokeTimer >= interval) {
       b.smokeTimer = 0;
       _smokePos.set(
         b.center.x + (Math.random() - 0.5) * 4.4,
-        b.damageStage === 3 ? 0.9 : 3.4 + Math.random() * 1.8,
+        b.damageStage === 5 ? 0.9 : 3.4 + Math.random() * 1.8,
         b.center.z + (Math.random() - 0.5) * 3.8
       );
       debris.spawnSmokePuff(_smokePos);

@@ -11,28 +11,34 @@ export interface DynamicPropSpec {
   z: number;
   rotY: number;
   scale?: number;
+  explosive?: boolean;
 }
 
 export const MAX_DYNAMIC_PROPS = 24;
 
-// Curated foreground loose props (16 bodies, strictly <= 24 cap) placed near plaza stalls, yards, and gates.
+// Curated foreground loose props (19 bodies, strictly <= 24 cap) placed across expanded districts.
+// Includes 3 crimson-banded explosive powder kegs for K4 TNT-style chain reactions.
 const CURATED_DYNAMIC_PROPS: DynamicPropSpec[] = [
-  { id: 'dyn-barrel-1', label: 'Loose Barrel', kind: 'barrel', x: -3.8, z: 3.1, rotY: 0.4 },
-  { id: 'dyn-crate-1', label: 'Supply Crate', kind: 'crate', x: 3.6, z: 3.9, rotY: 0.25 },
-  { id: 'dyn-barrel-2', label: 'Ale Cask', kind: 'barrel', x: -5.4, z: -0.9, rotY: 1.1 },
-  { id: 'dyn-crate-2', label: 'Merchant Box', kind: 'crate', x: 5.5, z: -0.8, rotY: -0.45 },
-  { id: 'dyn-sack-1', label: 'Grain Sack', kind: 'sack', x: -2.4, z: 5.2, rotY: 0.6 },
-  { id: 'dyn-sack-2', label: 'Flour Sack', kind: 'sack', x: 2.3, z: 5.5, rotY: -0.8 },
-  { id: 'dyn-bundle-1', label: 'Cloth Bundle', kind: 'bundle', x: -6.1, z: 4.5, rotY: 0.3 },
-  { id: 'dyn-bundle-2', label: 'Herb Bundle', kind: 'bundle', x: 6.2, z: 4.7, rotY: -0.2 },
-  { id: 'dyn-barrel-3', label: 'Tavern Barrel', kind: 'barrel', x: -16.8, z: -0.8, rotY: 0.9 },
-  { id: 'dyn-crate-3', label: 'Tavern Crate', kind: 'crate', x: -17.6, z: -0.1, rotY: -0.6 },
-  { id: 'dyn-crate-4', label: 'Smithy Crate', kind: 'crate', x: 8.6, z: -5.6, rotY: 0.5 },
-  { id: 'dyn-barrel-4', label: 'Quench Barrel', kind: 'barrel', x: 9.8, z: -6.2, rotY: 1.5 },
-  { id: 'dyn-sack-3', label: 'Mill Sack', kind: 'sack', x: 4.8, z: -15.6, rotY: -0.3 },
-  { id: 'dyn-barrel-5', label: 'Gate Barrel', kind: 'barrel', x: -2.6, z: 12.6, rotY: 0.2 },
-  { id: 'dyn-crate-5', label: 'Gate Crate', kind: 'crate', x: 2.7, z: 12.4, rotY: -0.3 },
-  { id: 'dyn-bundle-3', label: 'Hay Bundle', kind: 'bundle', x: 20.4, z: 11.4, rotY: 0.7 },
+  { id: 'dyn-barrel-1', label: 'Loose Barrel', kind: 'barrel', x: -4.2, z: 3.6, rotY: 0.4 },
+  { id: 'dyn-crate-1', label: 'Supply Crate', kind: 'crate', x: 4.0, z: 4.4, rotY: 0.25 },
+  { id: 'dyn-barrel-2', label: 'Ale Cask', kind: 'barrel', x: -6.2, z: -1.4, rotY: 1.1 },
+  { id: 'dyn-crate-2', label: 'Merchant Box', kind: 'crate', x: 6.1, z: -1.2, rotY: -0.45 },
+  { id: 'dyn-sack-1', label: 'Grain Sack', kind: 'sack', x: -3.2, z: 6.2, rotY: 0.6 },
+  { id: 'dyn-sack-2', label: 'Flour Sack', kind: 'sack', x: 3.2, z: 6.4, rotY: -0.8 },
+  { id: 'dyn-bundle-1', label: 'Cloth Bundle', kind: 'bundle', x: -7.2, z: 5.0, rotY: 0.3 },
+  { id: 'dyn-bundle-2', label: 'Herb Bundle', kind: 'bundle', x: 7.2, z: 5.2, rotY: -0.2 },
+  { id: 'dyn-barrel-3', label: 'Tavern Barrel', kind: 'barrel', x: -13.5, z: -1.0, rotY: 0.9 },
+  { id: 'dyn-crate-3', label: 'Tavern Crate', kind: 'crate', x: -14.4, z: -0.2, rotY: -0.6 },
+  { id: 'dyn-crate-4', label: 'Smithy Crate', kind: 'crate', x: 18.2, z: -17.0, rotY: 0.5 },
+  { id: 'dyn-barrel-4', label: 'Quench Barrel', kind: 'barrel', x: 19.6, z: -16.8, rotY: 1.5 },
+  { id: 'dyn-sack-3', label: 'Mill Sack', kind: 'sack', x: 8.4, z: -36.0, rotY: -0.3 },
+  { id: 'dyn-barrel-5', label: 'Gate Barrel', kind: 'barrel', x: -2.8, z: 12.6, rotY: 0.2 },
+  { id: 'dyn-crate-5', label: 'Gate Crate', kind: 'crate', x: 2.9, z: 12.4, rotY: -0.3 },
+  { id: 'dyn-bundle-3', label: 'Hay Bundle', kind: 'bundle', x: 39.0, z: 24.5, rotY: 0.7 },
+  // Explosive Powder Kegs (clearly marked crimson hoops + brass warning cap)
+  { id: 'keg-industrial-1', label: 'Powder Keg', kind: 'barrel', x: 24.2, z: -14.0, rotY: 0.3, explosive: true },
+  { id: 'keg-industrial-2', label: 'Powder Keg', kind: 'barrel', x: 26.8, z: -14.8, rotY: 1.2, explosive: true },
+  { id: 'keg-country-1', label: 'Powder Keg', kind: 'barrel', x: -10.5, z: 29.0, rotY: -0.4, explosive: true },
 ];
 
 interface DynamicPropEntry {
@@ -42,6 +48,7 @@ interface DynamicPropEntry {
   halfExtents: THREE.Vector3;
   bumpCooldown: number;
   baseY: number;
+  detonated: boolean;
 }
 
 export interface InteractivePropSnapshot {
@@ -108,6 +115,25 @@ export class InteractivePropsSystem {
       new THREE.MeshStandardMaterial({ color: 0x8b4534, roughness: 0.88, metalness: 0.02 })
     );
 
+    const crimsonMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0x991b1b,
+        emissive: 0x450a0a,
+        emissiveIntensity: 0.45,
+        roughness: 0.62,
+        metalness: 0.14,
+      })
+    );
+    const hazardBandMat = track(
+      new THREE.MeshStandardMaterial({
+        color: 0xd97706,
+        emissive: 0x78350f,
+        emissiveIntensity: 0.35,
+        roughness: 0.45,
+        metalness: 0.55,
+      })
+    );
+
     // Strictly enforce bounded pool cap <= MAX_DYNAMIC_PROPS (24)
     const boundedSpecs = specs.slice(0, MAX_DYNAMIC_PROPS);
 
@@ -118,18 +144,18 @@ export class InteractivePropsSystem {
       let density = 1.1;
 
       if (spec.kind === 'barrel') {
-        const body = new THREE.Mesh(barrelBodyGeo, oakMat);
+        const body = new THREE.Mesh(barrelBodyGeo, spec.explosive ? crimsonMat : oakMat);
         body.castShadow = !this.isSoftwareGl;
         body.receiveShadow = !this.isSoftwareGl;
-        const lid = new THREE.Mesh(barrelLidGeo, darkWoodMat);
+        const lid = new THREE.Mesh(barrelLidGeo, spec.explosive ? hazardBandMat : darkWoodMat);
         lid.position.y = 0.38;
-        const hTop = new THREE.Mesh(hoopGeo, ironMat);
+        const hTop = new THREE.Mesh(hoopGeo, spec.explosive ? hazardBandMat : ironMat);
         hTop.position.y = 0.22;
-        const hBot = new THREE.Mesh(hoopGeo, ironMat);
+        const hBot = new THREE.Mesh(hoopGeo, spec.explosive ? hazardBandMat : ironMat);
         hBot.position.y = -0.22;
         mesh.add(body, lid, hTop, hBot);
         halfExtents.set(0.32 * s, 0.39 * s, 0.32 * s);
-        density = 1.05;
+        density = spec.explosive ? 0.9 : 1.05;
       } else if (spec.kind === 'crate') {
         const box = new THREE.Mesh(crateBoxGeo, oakMat);
         box.castShadow = !this.isSoftwareGl;
@@ -195,6 +221,7 @@ export class InteractivePropsSystem {
         halfExtents,
         bumpCooldown: 0,
         baseY: startY,
+        detonated: false,
       });
     }
   }
@@ -203,13 +230,44 @@ export class InteractivePropsSystem {
     return this.props.length;
   }
 
+  public findExplosivePropsInRadius(
+    center: { x: number; y: number; z: number },
+    radius: number
+  ): Array<{ id: string; position: THREE.Vector3; distance: number }> {
+    const out: Array<{ id: string; position: THREE.Vector3; distance: number }> = [];
+    for (const p of this.props) {
+      if (!p.spec.explosive || p.detonated) continue;
+      const t = p.body.body.translation();
+      const dist = Math.hypot(t.x - center.x, t.y - center.y, t.z - center.z);
+      if (dist <= radius) {
+        out.push({ id: p.spec.id, position: new THREE.Vector3(t.x, t.y, t.z), distance: dist });
+      }
+    }
+    return out;
+  }
+
+  public detonatePropById(id: string): THREE.Vector3 | null {
+    const entry = this.props.find((p) => p.spec.id === id);
+    if (!entry || entry.detonated) return null;
+    entry.detonated = true;
+    const t = entry.body.body.translation();
+    const pos = new THREE.Vector3(t.x, t.y, t.z);
+    entry.mesh.visible = false;
+    entry.body.body.setTranslation({ x: 0, y: -50, z: 0 }, false);
+    entry.body.body.setLinvel({ x: 0, y: 0, z: 0 }, false);
+    entry.body.body.setAngvel({ x: 0, y: 0, z: 0 }, false);
+    return pos;
+  }
+
   public applySpellBlastImpulse(
     center: { x: number; y: number; z: number },
     radius = 6.5,
-    force = 8.5
+    force = 8.5,
+    torqueScale = 0.24
   ): number {
     let affected = 0;
     for (const p of this.props) {
+      if (p.detonated) continue;
       const t = p.body.body.translation();
       const dx = t.x - center.x;
       const dy = t.y - center.y;
@@ -217,17 +275,17 @@ export class InteractivePropsSystem {
       const dist = Math.hypot(dx, dy, dz);
       if (dist > radius) continue;
 
-      const falloff = Math.max(0.2, 1 - dist / radius);
+      const falloff = Math.max(0.18, Math.pow(1 - dist / radius, 1.15));
       const horiz = Math.hypot(dx, dz) || 1;
       const ix = (dx / horiz) * force * falloff;
       const iz = (dz / horiz) * force * falloff;
-      const iy = (1.6 + falloff * 3.8) * Math.min(1.4, force / 7.5);
+      const iy = (1.8 + falloff * 4.2) * Math.min(1.6, force / 7.5);
       p.body.body.applyImpulse({ x: ix, y: iy, z: iz }, true);
       p.body.body.applyTorqueImpulse(
         {
-          x: (iz * 0.22) * falloff,
-          y: ((dx - dz) * 0.08) * falloff,
-          z: (-ix * 0.22) * falloff,
+          x: iz * torqueScale * falloff,
+          y: (dx - dz) * (torqueScale * 0.35) * falloff,
+          z: -ix * torqueScale * falloff,
         },
         true
       );
@@ -245,6 +303,7 @@ export class InteractivePropsSystem {
     const bumpRadius = 0.92;
 
     for (const p of this.props) {
+      if (p.detonated) continue;
       if (p.bumpCooldown > 0) p.bumpCooldown = Math.max(0, p.bumpCooldown - dt);
 
       const t = p.body.body.translation();
@@ -271,7 +330,7 @@ export class InteractivePropsSystem {
       }
 
       // Soft reset if a prop ever gets launched outside playable bounds
-      if (Math.hypot(t.x, t.z) > 48 || t.y < -4) {
+      if (Math.hypot(t.x, t.z) > 86 || t.y < -4) {
         p.body.body.setTranslation({ x: p.spec.x, y: p.baseY, z: p.spec.z }, true);
         p.body.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
         p.body.body.setAngvel({ x: 0, y: 0, z: 0 }, true);

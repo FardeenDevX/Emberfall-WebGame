@@ -1,0 +1,520 @@
+import * as THREE from 'three';
+import { GAME_CONFIG } from './GameConfig';
+import { DebrisManager } from './DebrisManager';
+import { ImpactAudioManager, SurfaceMaterial } from './ImpactAudio';
+import { InteractivePropsSystem } from './InteractiveProps';
+import { ParticleTextureLibrary } from './ParticleTextureLibrary';
+import { PhysicsWorld } from './PhysicsWorld';
+import {
+  applyBuildingImpact,
+  applyFloorboardImpact,
+  BuildingDamageResult,
+  BuildingStructure,
+  DestructibleTag,
+} from './VillageBuildings';
+
+export interface ExplosionSpec {
+  origin: THREE.Vector3;
+  normal?: THREE.Vector3;
+  radius: number;
+  maxDamage: number;
+  impulseForce?: number;
+  torqueScale?: number;
+  powerScale?: number;
+  material?: SurfaceMaterial;
+  spawnDebrisChunks?: number;
+  losCheck?: boolean;
+  allowChainReaction?: boolean;
+  chainDepth?: number;
+  directTag?: DestructibleTag;
+  allowScorch?: boolean;
+  source?: 'fireball' | 'keg' | 'rune' | 'generic';
+}
+
+export interface ExplosionResult {
+  origin: THREE.Vector3;
+  affectedBuildings: Array<{
+    buildingId: string;
+    result: BuildingDamageResult;
+    damageApplied: number;
+    distance: number;
+    obstruction: number;
+  }>;
+  floorboardsBroken: number;
+  dynamicPropsPushed: number;
+  chunksSpawned: number;
+  chainExplosionsTriggered: number;
+  playerDistance: number;
+  playerHitStrength: number;
+}
+
+export interface ExplosionContext {
+  buildings: BuildingStructure[];
+  interactiveProps?: InteractivePropsSystem | null;
+  playerPosition?: THREE.Vector3;
+  onPlayerBlastImpulse?: (strength: number, directionFromBlast: THREE.Vector3) => void;
+}
+
+interface PendingChainBlast {
+  delaySec: number;
+  origin: THREE.Vector3;
+  chainDepth: number;
+  kegId: string;
+}
+
+interface FlipbookOverlaySlot {
+  sprite: THREE.Sprite;
+  mat: THREE.SpriteMaterial;
+  tex: THREE.Texture;
+  frameCount: number;
+  age: number;
+  duration: number;
+}
+
+const _dir = new THREE.Vector3();
+const _rayDir = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+const _closest = new THREE.Vector3();
+const _box = new THREE.Box3();
+const _chunkHalf = new THREE.Vector3(0.18, 0.14, 0.22);
+
+/**
+ * Pure distance-based explosion damage falloff in [0, 1].
+ * Full damage near epicenter, smooth decay toward radius boundary.
+ */
+export function computeExplosionFalloff(distance: number, radius: number): number {
+  if (radius <= 0.001) return 0;
+  if (distance <= 0) return 1;
+  if (distance >= radius) return 0;
+  const normalized = distance / radius;
+  return THREE.MathUtils.clamp(Math.pow(1 - normalized, 1.35), 0, 1);
+}
+
+/**
+ * Pure radial + upward impulse vector calculator for blast physics.
+ */
+export function computeBlastImpulse(
+  origin: { x: number; y: number; z: number },
+  target: { x: number; y: number; z: number },
+  radius: number,
+  maxForce: number,
+  obstructionFactor = 1.0
+): { x: number; y: number; z: number } {
+  const dx = target.x - origin.x;
+  const dy = target.y - origin.y;
+  const dz = target.z - origin.z;
+  const dist = Math.hypot(dx, dy, dz);
+  const falloff = computeExplosionFalloff(dist, radius) * THREE.MathUtils.clamp(obstructionFactor, 0.15, 1);
+  if (falloff <= 0.001) return { x: 0, y: 0, z: 0 };
+  const horiz = Math.hypot(dx, dz) || 1;
+  return {
+    x: (dx / horiz) * maxForce * falloff,
+    y: (1.6 + falloff * 3.8) * Math.min(1.8, maxForce / 8.5) * obstructionFactor,
+    z: (dz / horiz) * maxForce * falloff,
+  };
+}
+
+/**
+ * Pure LOS obstruction attenuation factor.
+ * Unobstructed blast transmits 100%; intervening solid cover shields 55%.
+ */
+export function estimateObstructionFactor(
+  hasInterveningHit: boolean,
+  hitDistance?: number,
+  targetDistance?: number
+): number {
+  if (!hasInterveningHit) return 1.0;
+  if (
+    hitDistance !== undefined &&
+    targetDistance !== undefined &&
+    hitDistance >= targetDistance - 0.65
+  ) {
+    return 1.0;
+  }
+  return 0.45;
+}
+
+/**
+ * Reusable K4 Minecraft TNT-style explosion system backed by Rapier physics,
+ * existing building damage stages, explosive keg chain reactions, bounded rubble chunks,
+ * Kenney particle textures, optional Spellspark flipbook overlays, and layered audio.
+ */
+export class ExplosionSystem {
+  private scene: THREE.Scene;
+  private physics: PhysicsWorld;
+  private debris: DebrisManager;
+  private audio: ImpactAudioManager;
+  private particleTextures: ParticleTextureLibrary | null;
+
+  private pendingChains: PendingChainBlast[] = [];
+  private flipbooks: FlipbookOverlaySlot[] = [];
+
+  private masonryChunkGeo = new THREE.DodecahedronGeometry(0.22, 0);
+  private timberChunkGeo = new THREE.BoxGeometry(0.46, 0.14, 0.18);
+  private tileChunkGeo = new THREE.BoxGeometry(0.32, 0.07, 0.34);
+
+  private masonryMat = new THREE.MeshStandardMaterial({ color: 0x676a70, roughness: 0.92 });
+  private timberMat = new THREE.MeshStandardMaterial({ color: 0x5c3c24, roughness: 0.86 });
+  private tileMat = new THREE.MeshStandardMaterial({ color: 0x8d3524, roughness: 0.82 });
+
+  constructor(
+    scene: THREE.Scene,
+    physics: PhysicsWorld,
+    debris: DebrisManager,
+    audio: ImpactAudioManager,
+    particleTextures: ParticleTextureLibrary | null = null
+  ) {
+    this.scene = scene;
+    this.physics = physics;
+    this.debris = debris;
+    this.audio = audio;
+    this.particleTextures = particleTextures;
+  }
+
+  public get pendingChainCount(): number {
+    return this.pendingChains.length;
+  }
+
+  private sampleObstruction(
+    origin: THREE.Vector3,
+    target: THREE.Vector3,
+    losCheck: boolean
+  ): number {
+    if (!losCheck) return 1.0;
+    _rayDir.subVectors(target, origin);
+    const dist = _rayDir.length();
+    if (dist < 0.85) return 1.0;
+    _rayDir.divideScalar(dist);
+    const hit = this.physics.castStaticRay(
+      { x: origin.x + _rayDir.x * 0.25, y: Math.max(0.2, origin.y + _rayDir.y * 0.25), z: origin.z + _rayDir.z * 0.25 },
+      { x: _rayDir.x, y: _rayDir.y, z: _rayDir.z },
+      dist - 0.55
+    );
+    return estimateObstructionFactor(Boolean(hit), hit?.distance, dist - 0.55);
+  }
+
+  private spawnFlipbookOverlay(origin: THREE.Vector3, powerScale: number): void {
+    const baseTex = this.particleTextures?.textures.spellsparkExplosionStrip;
+    if (!baseTex) return;
+    // Clone texture handle per active burst so UV offset animates independently
+    const tex = baseTex.clone();
+    tex.needsUpdate = true;
+    const frameCount = 10;
+    tex.repeat.set(1 / frameCount, 1);
+    tex.offset.set(0, 0);
+
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.position.set(origin.x, origin.y + 0.55 * powerScale, origin.z);
+    const scale = 2.6 * powerScale;
+    sprite.scale.set(scale, scale, 1);
+    this.scene.add(sprite);
+
+    this.flipbooks.push({
+      sprite,
+      mat,
+      tex,
+      frameCount,
+      age: 0,
+      duration: 0.42,
+    });
+  }
+
+  private spawnProceduralRubbleChunks(
+    origin: THREE.Vector3,
+    normal: THREE.Vector3,
+    count: number,
+    material: SurfaceMaterial,
+    powerScale: number
+  ): number {
+    const maxChunks = Math.min(count, GAME_CONFIG.explosion.maxChunksPerBlast);
+    let spawned = 0;
+
+    for (let i = 0; i < maxChunks; i++) {
+      if (this.debris.activeDebrisCount >= GAME_CONFIG.destruction.maxActiveDebris - 1) {
+        break;
+      }
+      const isWood = material === 'wood' || (material === 'ground' && i % 3 === 1);
+      const isTile = material === 'roof_tile' || i % 4 === 2;
+      const geo = isTile ? this.tileChunkGeo : isWood ? this.timberChunkGeo : this.masonryChunkGeo;
+      const mat = isTile ? this.tileMat : isWood ? this.timberMat : this.masonryMat;
+      const mesh = new THREE.Mesh(geo, mat);
+      const angle = (i / Math.max(1, maxChunks)) * Math.PI * 2 + Math.random() * 0.6;
+      const rOff = 0.25 + Math.random() * 0.45;
+      mesh.position.set(
+        origin.x + Math.cos(angle) * rOff + normal.x * 0.22,
+        Math.max(0.32, origin.y + 0.25 + Math.random() * 0.35),
+        origin.z + Math.sin(angle) * rOff + normal.z * 0.22
+      );
+      mesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+      const sc = 0.78 + Math.random() * 0.52;
+      mesh.scale.setScalar(sc);
+      this.scene.add(mesh);
+
+      const ok = this.debris.spawnDynamicDebris(
+        mesh,
+        _chunkHalf,
+        origin,
+        4.4 + powerScale * 2.2,
+        isTile ? 'roof_tile' : isWood ? 'wood' : 'stone',
+        normal
+      );
+      if (ok) spawned += 1;
+    }
+    return spawned;
+  }
+
+  public triggerExplosion(spec: ExplosionSpec, ctx: ExplosionContext): ExplosionResult {
+    const origin = spec.origin.clone();
+    const normal = spec.normal ? spec.normal.clone().normalize() : _up.clone();
+    const powerScale = spec.powerScale ?? 1.0;
+    const material: SurfaceMaterial = spec.material ?? 'stone';
+    const impulseForce = spec.impulseForce ?? GAME_CONFIG.explosion.defaultImpulse;
+    const torqueScale = spec.torqueScale ?? GAME_CONFIG.explosion.torqueScale;
+    const losCheck = spec.losCheck ?? true;
+    const chainDepth = spec.chainDepth ?? 0;
+
+    // 1. Visual burst + optional Spellspark flipbook overlay + camera shake
+    this.debris.spawnImpactFX(
+      origin,
+      normal,
+      material,
+      powerScale,
+      spec.allowScorch ?? true
+    );
+    if (powerScale >= 1.15) {
+      this.spawnFlipbookOverlay(origin, Math.min(1.8, powerScale * 0.92));
+    }
+
+    const playerDistance = ctx.playerPosition
+      ? origin.distanceTo(ctx.playerPosition)
+      : 14;
+    const shakeFactor = THREE.MathUtils.clamp(1.2 - playerDistance / 34, 0.12, 1.0);
+    this.debris.addCameraShake((0.28 + powerScale * 0.18) * shakeFactor);
+
+    // 2. Layered explosion audio (sub-bass shockwave + roar + crackle + material impact)
+    if (spec.source === 'keg') {
+      this.audio.playChainBlast(playerDistance);
+    } else if (powerScale >= 1.12 || spec.radius >= 5.0) {
+      this.audio.playExplosionBlast(powerScale, playerDistance);
+    }
+    this.audio.playImpact(material, playerDistance);
+
+    // 3. Direct floorboard damage (isolated per Rune destruction rules: do NOT propagate to building health)
+    let floorboardsBroken = 0;
+    if (spec.directTag?.kind === 'floorboard' && spec.directTag.plankId) {
+      const broke = applyFloorboardImpact(
+        ctx.buildings,
+        spec.directTag.plankId,
+        spec.maxDamage,
+        origin,
+        this.physics,
+        this.debris,
+        normal
+      );
+      if (broke) {
+        floorboardsBroken += 1;
+        this.debris.addCameraShake(0.2);
+      }
+    }
+
+    // 4. Radial damage across destructible buildings with distance falloff + LOS attenuation
+    const affectedBuildings: ExplosionResult['affectedBuildings'] = [];
+    const directBuildingId =
+      spec.directTag?.kind === 'building' ? spec.directTag.buildingId : undefined;
+
+    for (const b of ctx.buildings) {
+      if (b.damageStage === 5) continue;
+      // Preserve floorboard isolation when an explosion explicitly targets a floorboard plank
+      if (spec.directTag?.kind === 'floorboard' && b.id === spec.directTag.buildingId) {
+        continue;
+      }
+
+      _box.setFromObject(b.group);
+      const dist = _box.isEmpty()
+        ? b.center.distanceTo(origin)
+        : _box.distanceToPoint(origin);
+
+      const isDirect = b.id === directBuildingId;
+      if (!isDirect && dist > spec.radius) continue;
+
+      if (!_box.isEmpty()) {
+        _box.clampPoint(origin, _closest);
+      } else {
+        _closest.copy(b.center);
+      }
+
+      const falloff = isDirect ? 1.0 : computeExplosionFalloff(dist, spec.radius);
+      const obstruction = isDirect ? 1.0 : this.sampleObstruction(origin, _closest, losCheck);
+      const damageApplied = Math.round(spec.maxDamage * falloff * obstruction);
+      if (damageApplied <= 0) continue;
+
+      const result = applyBuildingImpact(
+        ctx.buildings,
+        b.id,
+        damageApplied,
+        origin,
+        this.physics,
+        this.debris,
+        normal
+      );
+      affectedBuildings.push({
+        buildingId: b.id,
+        result,
+        damageApplied,
+        distance: Number(dist.toFixed(2)),
+        obstruction,
+      });
+
+      if (result.collapsedNow) {
+        this.audio.playBuildingCollapse();
+        this.debris.addCameraShake(0.55);
+      } else if (result.stageChanged) {
+        this.debris.addCameraShake(0.32);
+      }
+    }
+
+    // 5. Dynamic prop radial + rotational blast impulses
+    let dynamicPropsPushed = 0;
+    let chainExplosionsTriggered = 0;
+    if (ctx.interactiveProps) {
+      dynamicPropsPushed = ctx.interactiveProps.applySpellBlastImpulse(
+        origin,
+        spec.radius * 1.15,
+        impulseForce,
+        torqueScale
+      );
+
+      // 6. Bounded TNT-style chain reactions on explosive powder kegs
+      if (
+        (spec.allowChainReaction ?? true) &&
+        chainDepth < GAME_CONFIG.explosion.maxChainDepth
+      ) {
+        const nearbyKegs = ctx.interactiveProps.findExplosivePropsInRadius(
+          origin,
+          spec.radius * 0.95
+        );
+        for (const keg of nearbyKegs) {
+          const alreadyQueued = this.pendingChains.some((c) => c.kegId === keg.id);
+          if (alreadyQueued) continue;
+          const detonatedPos = ctx.interactiveProps.detonatePropById(keg.id);
+          if (!detonatedPos) continue;
+          const delay = 0.14 + Math.min(0.28, (keg.distance / Math.max(1, spec.radius)) * 0.24);
+          this.pendingChains.push({
+            delaySec: delay,
+            origin: detonatedPos,
+            chainDepth: chainDepth + 1,
+            kegId: keg.id,
+          });
+          chainExplosionsTriggered += 1;
+        }
+      }
+    }
+
+    // 7. Spawn bounded physical masonry/wood/tile rubble chunks
+    const chunksRequested =
+      spec.spawnDebrisChunks ??
+      Math.round(THREE.MathUtils.clamp(powerScale * 4, 2, GAME_CONFIG.explosion.maxChunksPerBlast));
+    const chunksSpawned = this.spawnProceduralRubbleChunks(
+      origin,
+      normal,
+      chunksRequested,
+      material,
+      powerScale
+    );
+
+    // 8. Optional player close-range blast recoil & hit-reaction callback
+    let playerHitStrength = 0;
+    if (ctx.playerPosition && playerDistance < GAME_CONFIG.explosion.playerCloseWarningRadius) {
+      playerHitStrength = computeExplosionFalloff(
+        playerDistance,
+        GAME_CONFIG.explosion.playerCloseWarningRadius
+      );
+      if (playerHitStrength > 0.12 && ctx.onPlayerBlastImpulse) {
+        _dir.subVectors(ctx.playerPosition, origin);
+        if (_dir.lengthSq() < 0.0001) _dir.set(0, 0, 1);
+        _dir.y = 0;
+        _dir.normalize();
+        ctx.onPlayerBlastImpulse(playerHitStrength, _dir.clone());
+      }
+    }
+
+    return {
+      origin,
+      affectedBuildings,
+      floorboardsBroken,
+      dynamicPropsPushed,
+      chunksSpawned,
+      chainExplosionsTriggered,
+      playerDistance,
+      playerHitStrength,
+    };
+  }
+
+  public update(delta: number, ctx: ExplosionContext): void {
+    // Advance pending TNT chain-reaction blasts
+    for (let i = this.pendingChains.length - 1; i >= 0; i--) {
+      const item = this.pendingChains[i];
+      item.delaySec -= delta;
+      if (item.delaySec <= 0) {
+        this.pendingChains.splice(i, 1);
+        this.triggerExplosion(
+          {
+            origin: item.origin,
+            normal: _up,
+            radius: GAME_CONFIG.explosion.kegBlastRadius,
+            maxDamage: GAME_CONFIG.explosion.kegBlastDamage,
+            impulseForce: GAME_CONFIG.explosion.chargedImpulse * 1.15,
+            powerScale: 1.55,
+            material: 'wood',
+            spawnDebrisChunks: 6,
+            losCheck: true,
+            allowChainReaction: true,
+            chainDepth: item.chainDepth,
+            source: 'keg',
+          },
+          ctx
+        );
+      }
+    }
+
+    // Advance Spellspark flipbook overlays
+    for (let i = this.flipbooks.length - 1; i >= 0; i--) {
+      const fb = this.flipbooks[i];
+      fb.age += delta;
+      const t = fb.age / fb.duration;
+      if (t >= 1) {
+        this.scene.remove(fb.sprite);
+        fb.mat.dispose();
+        fb.tex.dispose();
+        this.flipbooks.splice(i, 1);
+        continue;
+      }
+      const frame = Math.min(fb.frameCount - 1, Math.floor(t * fb.frameCount));
+      fb.tex.offset.set(frame / fb.frameCount, 0);
+      fb.mat.opacity = 0.72 * Math.pow(1 - t, 0.85);
+    }
+  }
+
+  public dispose(): void {
+    this.pendingChains = [];
+    for (const fb of this.flipbooks) {
+      this.scene.remove(fb.sprite);
+      fb.mat.dispose();
+      fb.tex.dispose();
+    }
+    this.flipbooks = [];
+    this.masonryChunkGeo.dispose();
+    this.timberChunkGeo.dispose();
+    this.tileChunkGeo.dispose();
+    this.masonryMat.dispose();
+    this.timberMat.dispose();
+    this.tileMat.dispose();
+  }
+}

@@ -14,6 +14,14 @@ import {
   trackObjectResources,
   type PropPlacement,
 } from './VillageAssets';
+import {
+  BANNER_PLACEMENTS,
+  LANDMARK_PLACEMENTS,
+  STALL_LOCATIONS,
+  WORLD_LAYOUT,
+  getWorldZoneName,
+  isPointNearAnyStructure,
+} from './VillageLayout';
 
 export type { BuildingStructure, DestructibleTag };
 
@@ -30,17 +38,17 @@ export interface VillageWorldHandles {
 
 export function groundHeightAt(x: number, z: number): number {
   const dist = Math.hypot(x, z);
-  if (dist <= 40) return 0;
-  const t = Math.min(1, (dist - 40) / 24);
-  return t * t * (2.6 + Math.sin(x * 0.14) * 1.1 + Math.cos(z * 0.12) * 1.1);
+  if (dist <= WORLD_LAYOUT.flatPlateauRadius) return 0;
+  const t = Math.min(1, (dist - WORLD_LAYOUT.flatPlateauRadius) / 36);
+  return t * t * (4.2 + Math.sin(x * 0.085) * 1.6 + Math.cos(z * 0.075) * 1.5);
 }
 
 export function getGroundSurfaceMaterial(x: number, z: number): 'stone' | 'ground' {
-  // Concentric cobblestone plaza around the village well at (0, 2)
-  if (Math.hypot(x, z - 2) < 10.8) return 'stone';
+  // Concentric cobblestone plaza around the village well at (0, 0)
+  if (Math.hypot(x, z) < WORLD_LAYOUT.plazaRadius + 0.2) return 'stone';
   // North-South & East-West cobblestone avenues
-  if (Math.abs(x) < 2.6 && z > -24 && z < 26) return 'stone';
-  if (Math.abs(z - 2) < 2.4 && x > -26 && x < 26) return 'stone';
+  if (Math.abs(x) < 2.6 && z > -30 && z < 34) return 'stone';
+  if (Math.abs(z) < 2.4 && x > -26 && x < 26) return 'stone';
   return 'ground';
 }
 
@@ -88,7 +96,7 @@ export function createVillageWorld(
   const textures = track(createVillageTextures(maxAniso));
 
   // 1. Golden-Hour Sunset Sky Dome & Atmospheric Distance Fog
-  const skyGeo = track(new THREE.SphereGeometry(120, 28, 18));
+  const skyGeo = track(new THREE.SphereGeometry(210, 28, 18));
   const skyMat = track(
     new THREE.MeshBasicMaterial({
       map: textures.skyMap,
@@ -97,11 +105,11 @@ export function createVillageWorld(
     })
   );
   group.add(new THREE.Mesh(skyGeo, skyMat));
-  scene.fog = new THREE.FogExp2(0x4a2d26, 0.0096);
+  scene.fog = new THREE.FogExp2(0x4a2d26, 0.0056);
 
   // 2. Ground Plane with Procedural PBR Cobblestones, Dirt Roads & Meadow Grass
-  // Keep inner 38m flat (y=0) for exact Rapier collision parity; gently sculpt outer edge (>40m)
-  const groundGeo = track(new THREE.PlaneGeometry(130, 130, 48, 48));
+  // Keep inner 58m flat (y=0) for exact Rapier collision parity; sculpt gentle countryside hills outside
+  const groundGeo = track(new THREE.PlaneGeometry(WORLD_LAYOUT.groundSize, WORLD_LAYOUT.groundSize, 64, 64));
   groundGeo.rotateX(-Math.PI / 2);
   const posAttr = groundGeo.attributes.position;
   for (let i = 0; i < posAttr.count; i++) {
@@ -201,18 +209,22 @@ export function createVillageWorld(
 
   // 4. Cobblestone Curbs & Plaza Ring Stones around Village Square
   const curbGeo = track(new THREE.BoxGeometry(1.15, 0.16, 0.36));
-  const curbCount = 32;
+  const curbCount = 40;
   const curbInst = new THREE.InstancedMesh(curbGeo, stoneMat, curbCount);
   const dummy = new THREE.Object3D();
   for (let i = 0; i < curbCount; i++) {
     const a = (i / curbCount) * Math.PI * 2;
-    // Leave gaps at N, S, E, W avenues
-    if (Math.abs(Math.sin(a)) < 0.22 || Math.abs(Math.cos(a)) < 0.22) {
+    // Leave wide gaps at N, S, E, W avenues
+    if (Math.abs(Math.sin(a)) < 0.24 || Math.abs(Math.cos(a)) < 0.24) {
       dummy.scale.setScalar(0.001);
     } else {
       dummy.scale.setScalar(1);
     }
-    dummy.position.set(Math.cos(a) * 10.6, 0.06, 2 + Math.sin(a) * 10.6);
+    dummy.position.set(
+      Math.cos(a) * WORLD_LAYOUT.plazaRadius,
+      0.06,
+      Math.sin(a) * WORLD_LAYOUT.plazaRadius
+    );
     dummy.rotation.set(0, -a + Math.PI / 2, 0);
     dummy.updateMatrix();
     curbInst.setMatrixAt(i, dummy.matrix);
@@ -221,10 +233,10 @@ export function createVillageWorld(
   curbInst.computeBoundingSphere();
   group.add(curbInst);
 
-  // 5. Detailed Stone Village Well at (0, 2)
+  // 5. Detailed Stone Village Well at (0, 0)
   const wellGroup = new THREE.Group();
-  wellGroup.position.set(0, 0, 2);
-  addContactShadow(0, 2, 3.5);
+  wellGroup.position.set(WORLD_LAYOUT.wellPosition.x, 0, WORLD_LAYOUT.wellPosition.z);
+  addContactShadow(WORLD_LAYOUT.wellPosition.x, WORLD_LAYOUT.wellPosition.z, 3.5);
 
   const wellBase = new THREE.Mesh(
     track(new THREE.CylinderGeometry(1.52, 1.65, 0.22, 16)),
@@ -283,7 +295,7 @@ export function createVillageWorld(
   tagObj(wellGroup, { kind: 'prop', propName: 'Village Well', surfaceMaterial: 'stone' }, collidableTargets);
   wellRoof.userData.destructible = { kind: 'prop', propName: 'Well Roof', surfaceMaterial: 'roof_tile' } satisfies DestructibleTag;
   group.add(wellGroup);
-  physics.addStaticCylinderCollider(0, 1.0, 2, 1.0, 1.5);
+  physics.addStaticCylinderCollider(WORLD_LAYOUT.wellPosition.x, 1.0, WORLD_LAYOUT.wellPosition.z, 1.0, 1.5);
 
   // 6. Detailed Market Stalls with Goods
   const clothRedMat = track(new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.86 }));
@@ -306,12 +318,7 @@ export function createVillageWorld(
   const stallTableGeo = track(new THREE.BoxGeometry(2.7, 0.88, 1.15));
   const stallAwningGeo = track(new THREE.BoxGeometry(3.0, 0.12, 1.7));
 
-  const stallLocations: Array<[number, number, number, boolean]> = [
-    [-7.2, -2.5, 0.35, false],
-    [7.2, -2.5, -0.35, true],
-    [-6.5, 7.6, -0.45, true],
-    [6.5, 7.6, 0.45, false],
-  ];
+  const stallLocations: ReadonlyArray<[number, number, number, boolean]> = STALL_LOCATIONS;
   const proceduralStalls: THREE.Group[] = [];
 
   stallLocations.forEach(([sx, sz, sRot, goldCloth]) => {
@@ -370,14 +377,18 @@ export function createVillageWorld(
   const fencePostGeo = track(new THREE.BoxGeometry(0.18, 1.15, 0.18));
   const fenceRailGeo = track(new THREE.BoxGeometry(3.2, 0.12, 0.12));
   const fenceConfigs: Array<[number, number, number]> = [
-    [-5.2, 16.5, 0],
-    [5.2, 16.5, 0],
-    [-20.5, 4.5, Math.PI / 2],
-    [20.5, 4.5, Math.PI / 2],
-    [-16.0, -20.5, 0.12],
-    [16.0, -20.5, -0.12],
-    [24.5, 21.5, 0.22],
-    [39.5, 14.5, Math.PI / 2],
+    [-8.5, 19.5, 0.15],
+    [-13.0, 24.5, 0.35],
+    [-31.5, 15.0, 0.2],
+    [-34.0, 28.5, 0.35],
+    [16.5, 10.5, -0.25],
+    [29.0, 20.5, 0.12],
+    [39.5, 34.5, 0.2],
+    [53.0, 22.0, Math.PI * 0.45],
+    [16.0, -30.5, -0.2],
+    [33.5, -28.0, 0.1],
+    [-22.0, -24.0, 0.28],
+    [-29.5, -10.5, Math.PI * 0.5],
   ];
   const proceduralFences: THREE.Group[] = [];
   fenceConfigs.forEach(([fx, fz, fRot]) => {
@@ -403,20 +414,22 @@ export function createVillageWorld(
     physics.addStaticBoxCollider(fx, 0.58, fz, 1.4, 0.58, 0.16, fRot);
   });
 
-  // 8. Barrels & Crates (kept clear of scaled building wall footprints)
+  // 8. Barrels & Crates (kept clear of scaled building wall footprints & wide avenues)
   const propCoords: Array<[number, number, boolean]> = [
-    [-6.8, -6.2, true],
-    [-7.4, -5.3, false],
-    [6.0, -5.8, false],
-    [6.4, -6.7, true],
-    [-3.2, 4.2, true],
-    [3.8, 4.8, false],
-    [-9.2, 6.2, true],
-    [9.4, 6.5, false],
-    [-19.6, -1.6, true],
-    [-20.2, -0.8, false],
-    [19.4, -1.8, true],
-    [22.0, 6.4, false],
+    [-10.2, -6.4, true],
+    [-10.8, -5.4, false],
+    [10.2, -6.4, false],
+    [10.9, -5.4, true],
+    [-10.5, 8.2, true],
+    [10.6, 8.0, false],
+    [-14.8, -6.8, true],
+    [-15.2, -5.8, false],
+    [33.2, -4.4, true],
+    [33.8, -3.5, false],
+    [16.5, -18.5, true],
+    [36.5, -16.8, false],
+    [38.5, 23.0, true],
+    [40.2, 23.8, false],
   ];
   const proceduralBarrelsAndCrates: THREE.Object3D[] = [];
   propCoords.forEach(([px, pz, isBarrel]) => {
@@ -456,12 +469,16 @@ export function createVillageWorld(
   const capGeo = track(new THREE.ConeGeometry(0.24, 0.18, 6));
 
   const lanternPositions: Array<[number, number, number]> = [
-    [-4.8, -4.8, Math.PI * 0.25],
-    [4.8, -4.8, -Math.PI * 0.25],
-    [-4.8, 8.8, -Math.PI * 0.25],
-    [4.8, 8.8, Math.PI * 0.25],
-    [-1.8, -16.5, 0],
-    [1.8, -16.5, Math.PI],
+    [-6.2, -6.2, Math.PI * 0.25],
+    [6.2, -6.2, -Math.PI * 0.25],
+    [-6.2, 6.2, -Math.PI * 0.25],
+    [6.2, 6.2, Math.PI * 0.25],
+    [-2.4, -17.5, 0],
+    [2.4, -17.5, Math.PI],
+    [-2.4, 17.5, 0],
+    [2.4, 17.5, Math.PI],
+    [-17.2, 2.2, Math.PI * 0.5],
+    [17.2, 2.2, -Math.PI * 0.5],
   ];
 
   const lanternLights: THREE.PointLight[] = [];
@@ -499,37 +516,31 @@ export function createVillageWorld(
   const oakCoords: Array<[number, number, number]> = [];
 
   const isTreePositionClear = (tx: number, tz: number): boolean => {
-    if (Math.abs(tx) < 3.8 && tz > -34) return false; // Keep forest path open
-    if (Math.hypot(tx + 8.5, tz + 24.5) < 6.8) return false; // Bell_Tower
-    if (Math.hypot(tx - 9.0, tz + 24.5) < 7.2) return false; // Mill
-    if (Math.hypot(tx + 31.5, tz - 13.5) < 8.5) return false; // Sawmill
-    if (Math.hypot(tx - 31.5, tz - 13.5) < 9.0) return false; // Stable
-    if (Math.hypot(tx + 27.5, tz + 6.5) < 8.5) return false; // house-5 (Inn)
-    if (Math.hypot(tx - 26.5, tz + 5.5) < 6.8) return false; // house-6 (House_4)
-    if (Math.hypot(tx + 13.5, tz + 10.5) < 7.2) return false; // house-1 (House_1)
-    if (Math.hypot(tx - 13.5, tz + 10.5) < 7.2) return false; // house-2 (Blacksmith)
-    if (Math.hypot(tx + 15.5, tz - 12.5) < 7.6) return false; // house-3 (House_2)
-    if (Math.hypot(tx - 15.5, tz - 12.5) < 6.5) return false; // house-4 (House_3)
-    if (Math.hypot(tx + 9.5, tz - 22.0) < 4.5) return false; // Gazebo
+    if (Math.hypot(tx, tz) < 20.0) return false; // Keep central plaza & aprons clear
+    if (Math.abs(tx) < 4.8 && tz > -66 && tz < 66) return false; // Keep N-S Grand Road open
+    if (Math.abs(tz) < 4.6 && tx > -48 && tx < 42) return false; // Keep E-W Avenue open
+    if (isPointNearAnyStructure(tx, tz, 4.5)) return false;
     return true;
   };
 
-  for (let i = 0; i < 44; i++) {
-    const tx = -44 + ((i * 19) % 88) + Math.sin(i * 2.1) * 2.4;
-    const tz = -22 - Math.floor(i / 8) * 5.2 - (i % 3) * 1.4;
+  // Forest Outskirts (North z < -46) + scenic framing groves
+  for (let i = 0; i < 84; i++) {
+    const tx = -84 + ((i * 23) % 168) + Math.sin(i * 2.1) * 3.0;
+    const tz = -46 - Math.floor(i / 14) * 7.2 - (i % 3) * 1.8;
     if (!isTreePositionClear(tx, tz)) continue;
-    if (i % 3 === 0) oakCoords.push([tx, tz, 0.95 + (i % 3) * 0.16]);
-    else pineCoords.push([tx, tz, 0.9 + (i % 4) * 0.15]);
+    if (i % 3 === 0) oakCoords.push([tx, tz, 1.0 + (i % 3) * 0.18]);
+    else pineCoords.push([tx, tz, 0.95 + (i % 4) * 0.18]);
   }
-  for (let i = 0; i < 28; i++) {
-    const a = (i / 28) * Math.PI * 2;
-    if (Math.sin(a) < -0.45) continue;
-    const r = 34 + (i % 3) * 5.5;
+  // Outer ring framing Open Countryside & East/West woods
+  for (let i = 0; i < 64; i++) {
+    const a = (i / 64) * Math.PI * 2;
+    if (Math.sin(a) < -0.5) continue; // North already dense
+    const r = 58 + (i % 4) * 7.5;
     const tx = Math.cos(a) * r;
     const tz = Math.sin(a) * r;
     if (!isTreePositionClear(tx, tz)) continue;
-    if (i % 2 === 0) oakCoords.push([tx, tz, 0.92 + (i % 3) * 0.15]);
-    else pineCoords.push([tx, tz, 0.9 + (i % 4) * 0.14]);
+    if (i % 2 === 0) oakCoords.push([tx, tz, 0.95 + (i % 3) * 0.18]);
+    else pineCoords.push([tx, tz, 0.95 + (i % 4) * 0.16]);
   }
 
   const barkMat = track(
@@ -772,24 +783,24 @@ export function createVillageWorld(
   // 11. Bushes, Mossy Boulders, Grass Tufts & Wildflowers (InstancedMesh)
   const bushGeo = track(new THREE.DodecahedronGeometry(0.65, 1));
   const bushMat = track(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 }));
-  const bushCount = 46;
+  const bushCount = 92;
   const bushInst = new THREE.InstancedMesh(bushGeo, bushMat, bushCount);
   const bushCoords: Array<[number, number, number, number]> = [];
   for (let i = 0; i < bushCount; i++) {
     const a = (i / bushCount) * Math.PI * 2 + 0.2;
-    const r = 13 + ((i * 7) % 24);
+    const r = 20 + ((i * 13) % 48);
     const bx = Math.cos(a) * r;
     const bz = Math.sin(a) * r;
-    const scale = 0.7 + (i % 4) * 0.25;
+    const scale = 0.72 + (i % 4) * 0.26;
     const rotation = i * 0.7;
     bushCoords.push([bx, bz, scale, rotation]);
-    // Avoid blocking main paths
-    if (Math.abs(bx) < 3.6 || Math.abs(bz - 2) < 3.4) {
+    // Avoid blocking main paths or structures
+    if (Math.abs(bx) < 4.2 || Math.abs(bz) < 4.0 || isPointNearAnyStructure(bx, bz, 1.5)) {
       dummy.scale.setScalar(0.001);
     } else {
       dummy.scale.set(scale * 1.15, scale * 0.78, scale);
     }
-    dummy.position.set(bx, 0.35, bz);
+    dummy.position.set(bx, groundHeightAt(bx, bz) + 0.35, bz);
     dummy.rotation.set(0, rotation, 0);
     dummy.updateMatrix();
     bushInst.setMatrixAt(i, dummy.matrix);
@@ -855,37 +866,30 @@ export function createVillageWorld(
   // Mossy Boulders (procedural fallback, upgraded to authored Rock_1..3 GLBs on load)
   const rockGeo = track(new THREE.DodecahedronGeometry(0.7, 0));
   const rockPlacements: Array<{ x: number; z: number; rotY: number; scale: number; variant: 0 | 1 | 2 }> = [];
-  const rockInst = new THREE.InstancedMesh(rockGeo, stoneMat, 26);
-  for (let i = 0; i < 26; i++) {
-    const a = (i / 26) * Math.PI * 2;
-    const r = 20 + ((i * 11) % 22);
+  const rockInst = new THREE.InstancedMesh(rockGeo, stoneMat, 44);
+  for (let i = 0; i < 44; i++) {
+    const a = (i / 44) * Math.PI * 2;
+    const r = 28 + ((i * 17) % 44);
     const rx = Math.cos(a) * r;
     const rz = Math.sin(a) * r;
     const tooClose =
-      Math.abs(rx) < 4.0 ||
-      Math.hypot(rx + 8.5, rz + 24.5) < 6.5 ||
-      Math.hypot(rx - 9.0, rz + 24.5) < 6.8 ||
-      Math.hypot(rx + 31.5, rz - 13.5) < 8.2 ||
-      Math.hypot(rx - 31.5, rz - 13.5) < 8.8 ||
-      Math.hypot(rx + 27.5, rz + 6.5) < 8.2 ||
-      Math.hypot(rx - 26.5, rz + 5.5) < 6.4 ||
-      Math.hypot(rx + 15.5, rz - 12.5) < 7.2 ||
-      Math.hypot(rx - 15.5, rz - 12.5) < 6.0 ||
-      Math.hypot(rx + 9.5, rz - 22.0) < 4.2;
+      Math.abs(rx) < 4.5 ||
+      Math.abs(rz) < 4.0 ||
+      isPointNearAnyStructure(rx, rz, 2.5);
     if (tooClose) {
       dummy.scale.setScalar(0.001);
     } else {
-      const s = 0.65 + (i % 4) * 0.32;
+      const s = 0.7 + (i % 4) * 0.36;
       dummy.scale.set(s * 1.25, s * 0.72, s);
       rockPlacements.push({
         x: rx,
         z: rz,
         rotY: i * 1.2,
-        scale: 0.7 + (i % 4) * 0.2,
+        scale: 0.72 + (i % 4) * 0.22,
         variant: (i % 3) as 0 | 1 | 2,
       });
     }
-    dummy.position.set(rx, 0.26, rz);
+    dummy.position.set(rx, groundHeightAt(rx, rz) + 0.26, rz);
     dummy.rotation.set(i * 0.3, i * 1.2, i * 0.2);
     dummy.updateMatrix();
     rockInst.setMatrixAt(i, dummy.matrix);
@@ -921,45 +925,76 @@ export function createVillageWorld(
   };
 
   // Landmark colliders calibrated to scaled GLB footprints, keeping open bays/archways walkable
-  // Bell_Tower at (-8.5, -24.5, 0.28): ground wall ring is ~5.94 x 7.12m offset +0.38 in Z
-  addLocalStaticBox(-8.5, -24.5, 0.28, 0, 8.6, 0.38, 2.9, 8.6, 3.45);
-  // Mill at (9.0, -24.5, -0.32): ground wall ring is ~10.32 x 5.54m
-  addLocalStaticBox(9.0, -24.5, -0.32, 0, 6.8, 0, 5.0, 6.8, 2.7);
-  // Sawmill at (-31.5, 13.5, Math.PI * 0.42): enclosed right workshop + back/left bay walls (open bay center walkable!)
-  addLocalStaticBox(-31.5, 13.5, Math.PI * 0.42, 3.0, 3.2, 0.2, 2.75, 3.2, 2.95);
-  addLocalStaticBox(-31.5, 13.5, Math.PI * 0.42, -2.4, 2.8, -2.65, 2.8, 2.8, 0.35);
-  addLocalStaticBox(-31.5, 13.5, Math.PI * 0.42, -5.1, 2.8, -0.6, 0.35, 2.8, 2.1);
-  // Stable at (31.5, 13.5, -Math.PI * 0.42): perimeter & divider walls + paddock low rail (covered stall bays walkable!)
-  addLocalStaticBox(31.5, 13.5, -Math.PI * 0.42, -0.1, 3.0, -3.7, 6.7, 3.0, 0.35);
-  addLocalStaticBox(31.5, 13.5, -Math.PI * 0.42, 6.45, 3.0, 0.1, 0.35, 3.0, 4.0);
-  addLocalStaticBox(31.5, 13.5, -Math.PI * 0.42, -6.95, 3.0, -0.7, 0.35, 3.0, 3.0);
-  addLocalStaticBox(31.5, 13.5, -Math.PI * 0.42, -0.3, 2.6, -0.2, 0.32, 2.6, 3.4);
-  addLocalStaticBox(31.5, 13.5, -Math.PI * 0.42, -3.2, 0.65, 2.8, 2.5, 0.65, 0.22);
-  // Gazebo at (-9.5, 22.0, 0.5): 4 corner posts only so center walkway (~2.7 x 3.6m) is completely open
+  const bellSpec = LANDMARK_PLACEMENTS.find((l) => l.modelName === 'Bell_Tower')!;
+  const millSpec = LANDMARK_PLACEMENTS.find((l) => l.modelName === 'Mill')!;
+  const sawmillSpec = LANDMARK_PLACEMENTS.find((l) => l.modelName === 'Sawmill')!;
+  const stableSpec = LANDMARK_PLACEMENTS.find((l) => l.modelName === 'Stable')!;
+  const gazeboSpec = LANDMARK_PLACEMENTS.find((l) => l.modelName === 'Gazebo')!;
+
+  addLocalStaticBox(bellSpec.x, bellSpec.z, bellSpec.rotY, 0, 8.6, 0.38, 2.9, 8.6, 3.45);
+  addLocalStaticBox(millSpec.x, millSpec.z, millSpec.rotY, 0, 6.8, 0, 5.0, 6.8, 2.7);
+  addLocalStaticBox(sawmillSpec.x, sawmillSpec.z, sawmillSpec.rotY, 3.0, 3.2, 0.2, 2.75, 3.2, 2.95);
+  addLocalStaticBox(sawmillSpec.x, sawmillSpec.z, sawmillSpec.rotY, -2.4, 2.8, -2.65, 2.8, 2.8, 0.35);
+  addLocalStaticBox(sawmillSpec.x, sawmillSpec.z, sawmillSpec.rotY, -5.1, 2.8, -0.6, 0.35, 2.8, 2.1);
+  addLocalStaticBox(stableSpec.x, stableSpec.z, stableSpec.rotY, -0.1, 3.0, -3.7, 6.7, 3.0, 0.35);
+  addLocalStaticBox(stableSpec.x, stableSpec.z, stableSpec.rotY, 6.45, 3.0, 0.1, 0.35, 3.0, 4.0);
+  addLocalStaticBox(stableSpec.x, stableSpec.z, stableSpec.rotY, -6.95, 3.0, -0.7, 0.35, 3.0, 3.0);
+  addLocalStaticBox(stableSpec.x, stableSpec.z, stableSpec.rotY, -0.3, 2.6, -0.2, 0.32, 2.6, 3.4);
+  addLocalStaticBox(stableSpec.x, stableSpec.z, stableSpec.rotY, -3.2, 0.65, 2.8, 2.5, 0.65, 0.22);
+  // Gazebo corner posts only so center walkway (~2.7 x 3.6m) is completely open
   for (const [gx, gz] of [
     [-1.44, -1.9],
     [1.44, -1.9],
     [-1.44, 1.9],
     [1.44, 1.9],
   ]) {
-    addLocalStaticBox(-9.5, 22.0, 0.5, gx, 1.4, gz, 0.12, 1.4, 0.12);
+    addLocalStaticBox(gazeboSpec.x, gazeboSpec.z, gazeboSpec.rotY, gx, 1.4, gz, 0.12, 1.4, 0.12);
   }
-  physics.addStaticCylinderCollider(-18.2, 0.55, -2.0, 0.55, 0.62); // Bonfire hearth (tavern yard)
-  physics.addStaticCylinderCollider(4.6, 0.55, 3.4, 0.55, 0.55); // Bonfire hearth (plaza east)
-  physics.addStaticCylinderCollider(19.8, 0.45, -3.5, 0.45, 0.55); // Herbalist Cauldron
-  physics.addStaticCylinderCollider(-19.2, 0.45, -3.2, 0.45, 0.52); // Tavern Cauldron
-  physics.addStaticBoxCollider(4.5, 0.95, 16.5, 0.66, 0.95, 1.3, -0.45); // Plaza South Cart
-  physics.addStaticBoxCollider(22.0, 0.95, 21.5, 0.66, 0.95, 1.3, 0.35); // Stable Cart
-  physics.addStaticBoxCollider(-24.5, 0.75, 23.0, 0.95, 0.75, 2.3, 0.25); // Sawmill_saw
+  physics.addStaticCylinderCollider(WORLD_LAYOUT.tavernBonfire.x, 0.55, WORLD_LAYOUT.tavernBonfire.z, 0.55, 0.62);
+  physics.addStaticCylinderCollider(WORLD_LAYOUT.plazaBonfire.x, 0.55, WORLD_LAYOUT.plazaBonfire.z, 0.55, 0.55);
+  physics.addStaticCylinderCollider(WORLD_LAYOUT.herbalistCauldron.x, 0.45, WORLD_LAYOUT.herbalistCauldron.z, 0.45, 0.55);
+  physics.addStaticCylinderCollider(WORLD_LAYOUT.tavernCauldron.x, 0.45, WORLD_LAYOUT.tavernCauldron.z, 0.45, 0.52);
+  physics.addStaticBoxCollider(WORLD_LAYOUT.merchantCart.x, 0.95, WORLD_LAYOUT.merchantCart.z, 0.66, 0.95, 1.3, WORLD_LAYOUT.merchantCart.rotY);
+  physics.addStaticBoxCollider(WORLD_LAYOUT.stableCart.x, 0.95, WORLD_LAYOUT.stableCart.z, 0.66, 0.95, 1.3, WORLD_LAYOUT.stableCart.rotY);
+  physics.addStaticBoxCollider(WORLD_LAYOUT.sawmillSaw.x, 0.75, WORLD_LAYOUT.sawmillSaw.z, 0.95, 0.75, 2.3, WORLD_LAYOUT.sawmillSaw.rotY);
 
   const benchCoords: Array<[number, number, number, 'Bench_1' | 'Bench_2']> = [
-    [-4.2, 11.4, 0, 'Bench_1'],
-    [4.2, 11.4, Math.PI, 'Bench_2'],
-    [-6.2, 18.6, Math.PI * 0.5, 'Bench_1'],
-    [-3.6, -15.2, -0.35, 'Bench_2'],
+    [-5.2, 11.4, 0, 'Bench_1'],
+    [5.2, 11.4, Math.PI, 'Bench_2'],
+    [9.4, 20.6, Math.PI * 0.5, 'Bench_1'],
+    [-4.2, -16.8, -0.35, 'Bench_2'],
   ];
   benchCoords.forEach(([bx, bz, bRot]) => {
     physics.addStaticBoxCollider(bx, 0.45, bz, 0.9, 0.45, 0.33, bRot);
+  });
+
+  // Wind-animated medieval village banners & pennants flanking gates & district entrances
+  const bannerPivots: Array<{ cloth: THREE.Mesh; phase: number }> = [];
+  const bannerPoleGeo = track(new THREE.CylinderGeometry(0.055, 0.075, 4.2, 6));
+  const bannerBarGeo = track(new THREE.BoxGeometry(0.95, 0.08, 0.08));
+  const bannerClothGeo = track(new THREE.PlaneGeometry(0.84, 1.9, 2, 4));
+  bannerClothGeo.translate(0, -0.95, 0);
+  BANNER_PLACEMENTS.forEach((bp, i) => {
+    const bGroup = new THREE.Group();
+    bGroup.position.set(bp.x, 0, bp.z);
+    bGroup.rotation.y = bp.rotY;
+    const pole = new THREE.Mesh(bannerPoleGeo, darkWoodMat);
+    pole.position.y = 2.1;
+    pole.castShadow = !isSoftwareGl;
+    const bar = new THREE.Mesh(bannerBarGeo, ironMat);
+    bar.position.set(0, 3.85, 0.14);
+    const clothMat = track(
+      new THREE.MeshStandardMaterial({
+        color: bp.color,
+        roughness: 0.85,
+        side: THREE.DoubleSide,
+      })
+    );
+    const cloth = new THREE.Mesh(bannerClothGeo, clothMat);
+    cloth.position.set(0, 3.82, 0.16);
+    bGroup.add(pole, bar, cloth);
+    group.add(bGroup);
+    bannerPivots.push({ cloth, phase: i * 1.15 });
   });
 
   // Load authored Medieval Village GLB assets (6 houses, 4 landmarks, 21 curated props)
@@ -1040,33 +1075,33 @@ export function createVillageWorld(
         return inst;
       };
 
-      // B. Place the 4 Monumental Landmarks
-      placePropModel('Bell_Tower', -8.5, -24.5, 0.28, 1.0, {
+      // B. Place the 4 Monumental Landmarks from shared VillageLayout
+      placePropModel('Bell_Tower', bellSpec.x, bellSpec.z, bellSpec.rotY, 1.0, {
         kind: 'building',
         propName: 'Bell Tower',
         surfaceMaterial: 'stone',
-      }, 9.5);
+      }, bellSpec.shadowScale);
 
-      const millModel = placePropModel('Mill', 9.0, -24.5, -0.32, 1.0, {
+      const millModel = placePropModel('Mill', millSpec.x, millSpec.z, millSpec.rotY, 1.0, {
         kind: 'building',
         propName: 'Windmill',
         surfaceMaterial: 'wood',
-      }, 10.5);
+      }, millSpec.shadowScale);
       if (millModel) {
         millBlades = millModel.getObjectByName('Mill_Blades') ?? null;
       }
 
-      placePropModel('Sawmill', -31.5, 13.5, Math.PI * 0.42, 1.0, {
+      placePropModel('Sawmill', sawmillSpec.x, sawmillSpec.z, sawmillSpec.rotY, 1.0, {
         kind: 'building',
         propName: 'Sawmill',
         surfaceMaterial: 'wood',
-      }, 12.5);
+      }, sawmillSpec.shadowScale);
 
-      placePropModel('Stable', 31.5, 13.5, -Math.PI * 0.42, 1.0, {
+      placePropModel('Stable', stableSpec.x, stableSpec.z, stableSpec.rotY, 1.0, {
         kind: 'building',
         propName: 'Village Stable',
         surfaceMaterial: 'wood',
-      }, 13.5);
+      }, stableSpec.shadowScale);
 
       const detachReplacedProp = (obj: THREE.Object3D) => {
         obj.removeFromParent();
@@ -1078,7 +1113,7 @@ export function createVillageWorld(
       const wellGltf = assets.get('Well');
       if (wellGltf) {
         detachReplacedProp(wellGroup);
-        placePropModel('Well', 0, 2, 0.2, 1.0, {
+        placePropModel('Well', WORLD_LAYOUT.wellPosition.x, WORLD_LAYOUT.wellPosition.z, 0.2, 1.0, {
           kind: 'prop',
           propName: 'Village Well',
           surfaceMaterial: 'stone',
@@ -1098,11 +1133,11 @@ export function createVillageWorld(
       }
 
       // E. Place Gazebo, Bonfires (+ warm PointLight), Cauldrons, Carts, Benches & Sawmill Saw
-      placePropModel('Gazebo', -9.5, 22.0, 0.5, 1.0, {
+      placePropModel('Gazebo', gazeboSpec.x, gazeboSpec.z, gazeboSpec.rotY, 1.0, {
         kind: 'prop',
         propName: 'Village Gazebo',
         surfaceMaterial: 'wood',
-      }, 6.2);
+      }, gazeboSpec.shadowScale);
 
       const flameGeo = track(new THREE.ConeGeometry(0.22, 0.72, 6));
       const flameMat = track(
@@ -1114,52 +1149,52 @@ export function createVillageWorld(
           depthWrite: false,
         })
       );
-      const tavernBonfire = placePropModel('Bonfire_Lit', -18.2, -2.0, 0.3, 1.0, {
+      const tavernBonfire = placePropModel('Bonfire_Lit', WORLD_LAYOUT.tavernBonfire.x, WORLD_LAYOUT.tavernBonfire.z, 0.3, 1.0, {
         kind: 'prop',
         propName: 'Hearth Bonfire',
         surfaceMaterial: 'wood',
       }, 2.4);
       if (tavernBonfire) {
         bonfireLight = new THREE.PointLight(0xff842b, 2.4, 11, 1.7);
-        bonfireLight.position.set(-18.2, 1.35, -2.0);
+        bonfireLight.position.set(WORLD_LAYOUT.tavernBonfire.x, 1.35, WORLD_LAYOUT.tavernBonfire.z);
         group.add(bonfireLight);
         const flameA = new THREE.Mesh(flameGeo, flameMat);
-        flameA.position.set(-18.2, 0.88, -2.0);
+        flameA.position.set(WORLD_LAYOUT.tavernBonfire.x, 0.88, WORLD_LAYOUT.tavernBonfire.z);
         group.add(flameA);
         bonfireFlames.push({ mesh: flameA, phase: 0.3, baseY: 0.88, baseScale: 1.0 });
       }
-      const plazaBonfire = placePropModel('Bonfire_Lit', 4.6, 3.4, 0.9, 0.85, {
+      const plazaBonfire = placePropModel('Bonfire_Lit', WORLD_LAYOUT.plazaBonfire.x, WORLD_LAYOUT.plazaBonfire.z, 0.9, 0.85, {
         kind: 'prop',
         propName: 'Plaza Bonfire',
         surfaceMaterial: 'wood',
       }, 2.0);
       if (plazaBonfire) {
         plazaBonfireLight = new THREE.PointLight(0xff8c32, 1.85, 9.5, 1.8);
-        plazaBonfireLight.position.set(4.6, 1.25, 3.4);
+        plazaBonfireLight.position.set(WORLD_LAYOUT.plazaBonfire.x, 1.25, WORLD_LAYOUT.plazaBonfire.z);
         group.add(plazaBonfireLight);
         const flameB = new THREE.Mesh(flameGeo, flameMat);
-        flameB.position.set(4.6, 0.76, 3.4);
+        flameB.position.set(WORLD_LAYOUT.plazaBonfire.x, 0.76, WORLD_LAYOUT.plazaBonfire.z);
         group.add(flameB);
         bonfireFlames.push({ mesh: flameB, phase: 2.1, baseY: 0.76, baseScale: 0.84 });
       }
 
-      placePropModel('Cauldron', 19.8, -3.5, 0.4, 1.0, {
+      placePropModel('Cauldron', WORLD_LAYOUT.herbalistCauldron.x, WORLD_LAYOUT.herbalistCauldron.z, 0.4, 1.0, {
         kind: 'prop',
         propName: 'Herbalist Cauldron',
         surfaceMaterial: 'metal',
       }, 1.8);
-      placePropModel('Cauldron', -19.2, -3.2, -0.6, 0.92, {
+      placePropModel('Cauldron', WORLD_LAYOUT.tavernCauldron.x, WORLD_LAYOUT.tavernCauldron.z, -0.6, 0.92, {
         kind: 'prop',
         propName: 'Tavern Cauldron',
         surfaceMaterial: 'metal',
       }, 1.7);
 
-      placePropModel('Cart', 4.5, 16.5, -0.45, 1.0, {
+      placePropModel('Cart', WORLD_LAYOUT.merchantCart.x, WORLD_LAYOUT.merchantCart.z, WORLD_LAYOUT.merchantCart.rotY, 1.0, {
         kind: 'prop',
         propName: 'Merchant Cart',
         surfaceMaterial: 'wood',
       }, 3.2);
-      placePropModel('Cart', 22.0, 21.5, 0.35, 1.0, {
+      placePropModel('Cart', WORLD_LAYOUT.stableCart.x, WORLD_LAYOUT.stableCart.z, WORLD_LAYOUT.stableCart.rotY, 1.0, {
         kind: 'prop',
         propName: 'Stable Cart',
         surfaceMaterial: 'wood',
@@ -1173,7 +1208,7 @@ export function createVillageWorld(
         }, 1.8);
       });
 
-      placePropModel('Sawmill_saw', -24.5, 23.0, 0.25, 1.0, {
+      placePropModel('Sawmill_saw', WORLD_LAYOUT.sawmillSaw.x, WORLD_LAYOUT.sawmillSaw.z, WORLD_LAYOUT.sawmillSaw.rotY, 1.0, {
         kind: 'prop',
         propName: 'Lumber Sawhorse',
         surfaceMaterial: 'wood',
@@ -1347,19 +1382,19 @@ export function createVillageWorld(
       console.error('Failed to load medieval village GLB pack; keeping procedural baseline.', error);
     });
 
-  // Wildflower Clusters & Grass Tufts
-  const tuftGeo = track(new THREE.ConeGeometry(0.14, 0.42, 4));
-  const tuftCount = 180;
+  // Wildflower Clusters & Grass Tufts across spacious meadows
+  const tuftGeo = track(new THREE.ConeGeometry(0.14, 0.44, 4));
+  const tuftCount = 320;
   const tuftInst = new THREE.InstancedMesh(tuftGeo, bushMat, tuftCount);
   for (let i = 0; i < tuftCount; i++) {
-    const gx = (Math.sin(i * 12.9898) * 43758.5453 % 1) * 46;
-    const gz = (Math.cos(i * 78.233) * 24634.6345 % 1) * 46;
-    if (Math.hypot(gx, gz - 2) < 10.8 || Math.abs(gx) < 3.2 || Math.abs(gz - 2) < 3.0) {
+    const gx = (Math.sin(i * 12.9898) * 43758.5453 % 1) * 84;
+    const gz = (Math.cos(i * 78.233) * 24634.6345 % 1) * 84;
+    if (Math.hypot(gx, gz) < 14.5 || Math.abs(gx) < 3.4 || Math.abs(gz) < 3.2 || isPointNearAnyStructure(gx, gz, 0.8)) {
       dummy.scale.setScalar(0.001);
     } else {
-      dummy.scale.setScalar(0.8 + (i % 3) * 0.35);
+      dummy.scale.setScalar(0.85 + (i % 3) * 0.35);
     }
-    dummy.position.set(gx, 0.18, gz);
+    dummy.position.set(gx, groundHeightAt(gx, gz) + 0.18, gz);
     dummy.rotation.set(0, i * 0.9, 0);
     dummy.updateMatrix();
     tuftInst.setMatrixAt(i, dummy.matrix);
@@ -1374,18 +1409,18 @@ export function createVillageWorld(
   tuftInst.computeBoundingSphere();
   group.add(tuftInst);
 
-  // 12. Distant Layered Mountain & Foothill Silhouettes
-  const hillGeo = track(new THREE.ConeGeometry(18, 15, 7));
+  // 12. Distant Layered Mountain & Foothill Silhouettes framing the 220m world
+  const hillGeo = track(new THREE.ConeGeometry(28, 22, 7));
   const hillMat = track(new THREE.MeshStandardMaterial({ color: 0x262c22, roughness: 0.96 }));
-  const hillCount = 18;
+  const hillCount = 24;
   const hillInst = new THREE.InstancedMesh(hillGeo, hillMat, hillCount);
   for (let i = 0; i < hillCount; i++) {
     const a = (i / hillCount) * Math.PI * 2;
-    const dist = 66 + (i % 3) * 8;
-    const hs = 1.0 + (i % 3) * 0.42;
-    dummy.position.set(Math.cos(a) * dist, 4.5 * hs, Math.sin(a) * dist);
+    const dist = 108 + (i % 3) * 14;
+    const hs = 1.15 + (i % 3) * 0.48;
+    dummy.position.set(Math.cos(a) * dist, 6.2 * hs, Math.sin(a) * dist);
     dummy.rotation.set(0, a + 0.4, 0);
-    dummy.scale.set(1.5, hs, 1.5);
+    dummy.scale.set(1.65, hs, 1.65);
     dummy.updateMatrix();
     hillInst.setMatrixAt(i, dummy.matrix);
   }
@@ -1393,25 +1428,27 @@ export function createVillageWorld(
   hillInst.computeBoundingSphere();
   group.add(hillInst);
 
-  // Playable world perimeter bounds (unchanged)
-  physics.addStaticBoxCollider(0, 4, -56, 60, 5, 1);
-  physics.addStaticBoxCollider(0, 4, 56, 60, 5, 1);
-  physics.addStaticBoxCollider(-56, 4, 0, 1, 5, 60);
-  physics.addStaticBoxCollider(56, 4, 0, 1, 5, 60);
+  // Playable world perimeter bounds (+/-92m => 184x184m = 33,856 m^2, ~2.7x prior area)
+  const bHalf = WORLD_LAYOUT.playableHalfBound;
+  const bSpan = bHalf + 4;
+  physics.addStaticBoxCollider(0, 4, -bHalf, bSpan, 5, 1);
+  physics.addStaticBoxCollider(0, 4, bHalf, bSpan, 5, 1);
+  physics.addStaticBoxCollider(-bHalf, 4, 0, 1, 5, bSpan);
+  physics.addStaticBoxCollider(bHalf, 4, 0, 1, 5, bSpan);
 
-  // 13. Floating Golden Embers near Lanterns & Village
-  const moteCount = 140;
+  // 13. Floating Golden Embers near Lanterns & Across Districts
+  const moteCount = 220;
   const motePos = new Float32Array(moteCount * 3);
   for (let i = 0; i < moteCount; i++) {
-    if (i < 42) {
+    if (i < 60) {
       const l = lanternPositions[i % lanternPositions.length];
-      motePos[i * 3] = l[0] + (Math.random() - 0.5) * 2.2;
-      motePos[i * 3 + 1] = 2.0 + Math.random() * 2.1;
-      motePos[i * 3 + 2] = l[1] + (Math.random() - 0.5) * 2.2;
+      motePos[i * 3] = l[0] + (Math.random() - 0.5) * 2.4;
+      motePos[i * 3 + 1] = 2.0 + Math.random() * 2.4;
+      motePos[i * 3 + 2] = l[1] + (Math.random() - 0.5) * 2.4;
     } else {
-      motePos[i * 3] = (Math.random() - 0.5) * 76;
-      motePos[i * 3 + 1] = 0.7 + Math.random() * 6.5;
-      motePos[i * 3 + 2] = (Math.random() - 0.5) * 76;
+      motePos[i * 3] = (Math.random() - 0.5) * 140;
+      motePos[i * 3 + 1] = 0.8 + Math.random() * 8.0;
+      motePos[i * 3 + 2] = (Math.random() - 0.5) * 140;
     }
   }
   const moteGeo = track(new THREE.BufferGeometry());
@@ -1482,16 +1519,16 @@ export function createVillageWorld(
   group.add(hemiLight);
 
   const sunLight = new THREE.DirectionalLight(0xffad5e, 1.88);
-  sunLight.position.set(-30, 18, -24);
+  sunLight.position.set(-48, 28, -36);
   sunLight.castShadow = !isSoftwareGl;
   if (!isSoftwareGl) {
     sunLight.shadow.mapSize.set(2048, 2048);
     sunLight.shadow.camera.near = 2;
-    sunLight.shadow.camera.far = 96;
-    sunLight.shadow.camera.left = -38;
-    sunLight.shadow.camera.right = 38;
-    sunLight.shadow.camera.top = 38;
-    sunLight.shadow.camera.bottom = -38;
+    sunLight.shadow.camera.far = 150;
+    sunLight.shadow.camera.left = -62;
+    sunLight.shadow.camera.right = 62;
+    sunLight.shadow.camera.top = 62;
+    sunLight.shadow.camera.bottom = -62;
     sunLight.shadow.bias = -0.0005;
     sunLight.shadow.normalBias = 0.025;
   }
@@ -1518,11 +1555,7 @@ export function createVillageWorld(
     }
   };
 
-  const getZoneName = (x: number, z: number): string => {
-    if (z < -23) return 'Ashen Woods';
-    if (Math.hypot(x, z - 2) < 12) return 'Village Square';
-    return 'Ashen Village Streets';
-  };
+  const getZoneName = (x: number, z: number): string => getWorldZoneName(x, z);
 
   const update = (elapsed: number, delta: number) => {
     motes.rotation.y += delta * 0.022;
@@ -1562,9 +1595,14 @@ export function createVillageWorld(
       w.mesh.scale.setScalar(s);
       w.mat.opacity = Math.sin(t * Math.PI) * 0.24;
     }
+    for (let i = 0; i < bannerPivots.length; i++) {
+      const b = bannerPivots[i];
+      b.cloth.rotation.x = 0.06 + Math.sin(elapsed * 2.2 + b.phase) * 0.08 + Math.sin(elapsed * 4.7 + b.phase) * 0.03;
+      b.cloth.rotation.z = Math.cos(elapsed * 1.6 + b.phase) * 0.04;
+    }
     natureSwayNodes.forEach(({ object, phase }) => {
-      object.rotation.x = Math.sin(elapsed * 0.24 + phase) * 0.003;
-      object.rotation.z = Math.cos(elapsed * 0.19 + phase) * 0.004;
+      object.rotation.x = Math.sin(elapsed * 0.34 + phase) * 0.008;
+      object.rotation.z = Math.cos(elapsed * 0.27 + phase) * 0.009;
     });
   };
 

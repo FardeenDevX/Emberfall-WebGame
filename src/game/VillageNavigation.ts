@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { BuildingStructure } from './VillageBuildings';
 import { VillageGatesAndDoors } from './VillageGatesAndDoors';
 
+import { LANDMARK_PLACEMENTS, STALL_LOCATIONS, WORLD_LAYOUT } from './VillageLayout';
+
 export interface ObstacleCircle {
   x: number;
   z: number;
@@ -11,22 +13,20 @@ export interface ObstacleCircle {
 
 // Static landmark / plaza obstacle keep-out circles (shared across villager & guard steering)
 const LANDMARK_OBSTACLES: ReadonlyArray<ObstacleCircle> = [
-  { x: 0, z: 2.0, radius: 2.2 }, // Village Well
-  { x: -8.5, z: -24.5, radius: 4.9 }, // Bell Tower
-  { x: 9.0, z: -24.5, radius: 5.5 }, // Windmill
-  { x: -31.5, z: 13.5, radius: 6.2 }, // Sawmill
-  { x: 31.5, z: 13.5, radius: 7.4 }, // Stable
-  { x: -18.2, z: -2.0, radius: 1.5 }, // Tavern Bonfire
-  { x: 4.6, z: 3.4, radius: 1.5 }, // Plaza Bonfire
-  { x: -7.2, z: -2.5, radius: 2.0 }, // Market Stall 1
-  { x: 7.2, z: -2.5, radius: 2.0 }, // Market Stall 2
-  { x: -6.5, z: 7.6, radius: 2.0 }, // Market Stall 3
-  { x: 6.5, z: 7.6, radius: 2.0 }, // Market Stall 4
-  { x: 19.8, z: -3.5, radius: 1.3 }, // Herbalist Cauldron
-  { x: -19.2, z: -3.2, radius: 1.3 }, // Tavern Cauldron
+  { x: WORLD_LAYOUT.wellPosition.x, z: WORLD_LAYOUT.wellPosition.z, radius: 2.2 }, // Village Well
+  ...LANDMARK_PLACEMENTS.filter((l) => l.modelName !== 'Gazebo').map((l) => ({
+    x: l.x,
+    z: l.z,
+    radius: l.keepoutRadius,
+  })),
+  { x: WORLD_LAYOUT.tavernBonfire.x, z: WORLD_LAYOUT.tavernBonfire.z, radius: 1.5 }, // Tavern Bonfire
+  { x: WORLD_LAYOUT.plazaBonfire.x, z: WORLD_LAYOUT.plazaBonfire.z, radius: 1.5 }, // Plaza Bonfire
+  ...STALL_LOCATIONS.map(([x, z]) => ({ x, z, radius: 2.0 })),
+  { x: WORLD_LAYOUT.herbalistCauldron.x, z: WORLD_LAYOUT.herbalistCauldron.z, radius: 1.3 },
+  { x: WORLD_LAYOUT.tavernCauldron.x, z: WORLD_LAYOUT.tavernCauldron.z, radius: 1.3 },
 ];
 
-export function clampInsideVillage(pos: THREE.Vector3, maxRadius = 42): void {
+export function clampInsideVillage(pos: THREE.Vector3, maxRadius = 86): void {
   const r = Math.hypot(pos.x, pos.z);
   if (r > maxRadius && r > 0.001) {
     const scale = maxRadius / r;
@@ -65,7 +65,7 @@ export function computeAvoidanceSteering(
   for (let i = 0; i < buildings.length; i++) {
     const b = buildings[i];
     const radius =
-      b.damageStage === 3
+      b.damageStage === 5
         ? 3.0
         : b.modelName === 'Inn'
           ? 6.6
@@ -125,7 +125,7 @@ export function resolveBuildingPushout(
   for (let i = 0; i < buildings.length; i++) {
     const b = buildings[i];
     const minRadius =
-      b.damageStage === 3
+      b.damageStage === 5
         ? 2.2
         : b.modelName === 'Inn'
           ? 5.6

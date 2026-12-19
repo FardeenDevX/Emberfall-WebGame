@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GAME_CONFIG } from './GameConfig';
 import { SurfaceMaterial } from './ImpactAudio';
 import { DynamicDebrisBody, PhysicsWorld } from './PhysicsWorld';
+import type { ParticleTextureLibrary } from './ParticleTextureLibrary';
 
 interface ActiveDebris {
   mesh: THREE.Object3D;
@@ -239,6 +240,34 @@ export class DebrisManager {
 
   public get activeDebrisCount(): number {
     return this.activeDebris.length;
+  }
+
+  public attachParticleTextures(lib: ParticleTextureLibrary): void {
+    const t = lib.textures;
+    if (t.scorch) {
+      this.scorchMat.map = t.scorch;
+      this.scorchMat.opacity = 0.85;
+      this.scorchMat.needsUpdate = true;
+    }
+    if (t.spark) {
+      this.sparkMat.map = t.spark;
+      this.sparkMat.needsUpdate = true;
+      this.metalSparkMat.map = t.spark;
+      this.metalSparkMat.needsUpdate = true;
+    }
+    if (t.smokeLight) {
+      this.smokeMat.map = t.smokeLight;
+      this.smokeMat.opacity = 0.44;
+      this.smokeMat.needsUpdate = true;
+    }
+    if (t.circle) {
+      this.fireRingMat.map = t.circle;
+      this.fireRingMat.needsUpdate = true;
+      this.dustRingMat.map = t.circle;
+      this.dustRingMat.needsUpdate = true;
+      this.aetherRingMat.map = t.circle;
+      this.aetherRingMat.needsUpdate = true;
+    }
   }
 
   public addCameraShake(amount: number): void {

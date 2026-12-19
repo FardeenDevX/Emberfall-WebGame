@@ -22,64 +22,17 @@ const HOUSE_DOOR_METRICS: Record<string, DoorDoorwayMetrics> = {
   House_4: { cx: 0.0, thresholdY: 0.53, doorZ: 3.81, clearWidth: 1.4, clearHeight: 2.66 },
 };
 
-export interface GateSpec {
-  id: string;
-  label: string;
-  x: number;
-  z: number;
-  rotY: number;
-  clearWidth: number;
-  clearHeight: number;
-  initiallyOpen: boolean;
-}
-
-const VILLAGE_GATE_SPECS: GateSpec[] = [
-  {
-    id: 'gate-south',
-    label: 'South Village Gate',
-    x: 0,
-    z: 14.5,
-    rotY: 0,
-    clearWidth: 2.8,
-    clearHeight: 2.95,
-    initiallyOpen: true,
-  },
-  {
-    id: 'gate-north',
-    label: 'North Millward Gate',
-    x: 0,
-    z: -14.0,
-    rotY: 0,
-    clearWidth: 2.7,
-    clearHeight: 2.95,
-    initiallyOpen: false,
-  },
-  {
-    id: 'gate-west',
-    label: 'West Tavern Gate',
-    x: -12.2,
-    z: 2.0,
-    rotY: Math.PI / 2,
-    clearWidth: 2.7,
-    clearHeight: 2.95,
-    initiallyOpen: false,
-  },
-  {
-    id: 'gate-east',
-    label: 'East Stable Gate',
-    x: 12.2,
-    z: 2.0,
-    rotY: Math.PI / 2,
-    clearWidth: 2.7,
-    clearHeight: 2.95,
-    initiallyOpen: false,
-  },
-];
+import { VILLAGE_GATE_SPECS, type GateLayoutSpec } from './VillageLayout';
+export { VILLAGE_GATE_SPECS };
+export type GateSpec = GateLayoutSpec;
 
 export interface InteractivePortalRecord {
   id: string;
   label: string;
   kind: InteractableKind;
+  leafCount: 1 | 2;
+  hasEmbeddedModelDoor: boolean;
+  hasVisualLeaf: boolean;
   open: boolean;
   openProgress: number; // 0 = closed, 1 = open
   clearWidth: number;
@@ -105,6 +58,9 @@ export interface InteractivePortalSnapshot {
   id: string;
   label: string;
   kind: InteractableKind;
+  leafCount: 1 | 2;
+  hasEmbeddedModelDoor: boolean;
+  hasVisualLeaf: boolean;
   open: boolean;
   openProgress: number;
   clearWidth: number;
@@ -307,6 +263,9 @@ export class VillageGatesAndDoors {
         id: spec.id,
         label: spec.label,
         kind: 'gate',
+        leafCount: 2,
+        hasEmbeddedModelDoor: false,
+        hasVisualLeaf: true,
         open: spec.initiallyOpen,
         openProgress: spec.initiallyOpen ? 1 : 0,
         clearWidth: spec.clearWidth,
@@ -330,7 +289,7 @@ export class VillageGatesAndDoors {
     }
   }
 
-  private buildCottageDoors(track: <T extends { dispose: () => void }>(item: T) => T): void {
+  private buildCottageDoors(_track: <T extends { dispose: () => void }>(item: T) => T): void {
     for (const building of this.buildings) {
       const modelName = building.modelName;
       if (!modelName) continue;
@@ -338,8 +297,11 @@ export class VillageGatesAndDoors {
       if (!metrics) continue;
 
       const root = new THREE.Group();
-      // Mount flush at the exterior edge of the doorway frame (clear of wall_front mesh planes)
-      _localVec.set(metrics.cx, metrics.thresholdY, metrics.doorZ + 0.05);
+      root.name = `entrance-${building.id}`;
+      // Align interactive portal directly at the embedded GLB doorway threshold.
+      // Every medieval house GLB (House_1..4, Blacksmith, Inn) already bakes its door
+      // mesh into section_wall_front, so we do NOT spawn a duplicate visual door mesh.
+      _localVec.set(metrics.cx, metrics.thresholdY, metrics.doorZ);
       _worldPos.copy(_localVec).applyQuaternion(building.group.quaternion).add(building.center);
       root.position.copy(_worldPos);
 
@@ -347,38 +309,17 @@ export class VillageGatesAndDoors {
       const worldRotY = buildingEuler.y;
       root.rotation.y = worldRotY;
 
-      const doorW = metrics.clearWidth;
-      const doorH = metrics.clearHeight;
-      const leafGeo = track(new THREE.BoxGeometry(doorW, doorH, 0.09));
-      const strapGeo = track(new THREE.BoxGeometry(doorW * 0.72, 0.08, 0.11));
-      const ringGeo = track(new THREE.TorusGeometry(0.065, 0.016, 6, 12));
-
-      const pivot = new THREE.Group();
-      pivot.position.set(-doorW * 0.5, 0, 0);
-
-      const leaf = new THREE.Mesh(leafGeo, this.timberMat);
-      leaf.position.set(doorW * 0.5, doorH * 0.5, 0);
-      leaf.castShadow = !this.isSoftwareGl;
-      leaf.receiveShadow = !this.isSoftwareGl;
-      pivot.add(leaf);
-
-      for (const yFrac of [0.22, 0.78]) {
-        const strap = new THREE.Mesh(strapGeo, this.ironMat);
-        strap.position.set(doorW * 0.44, doorH * yFrac, 0);
-        pivot.add(strap);
-      }
-
-      const ring = new THREE.Mesh(ringGeo, this.brassMat);
-      ring.position.set(doorW - 0.18, 1.15, 0.06);
-      pivot.add(ring);
-
-      root.add(pivot);
       this.group.add(root);
 
+      const doorW = metrics.clearWidth;
+      const doorH = metrics.clearHeight;
       const record: InteractivePortalRecord = {
         id: `door-${building.id}`,
         label: `${building.name} Door`,
         kind: 'door',
+        leafCount: 1,
+        hasEmbeddedModelDoor: true,
+        hasVisualLeaf: false,
         open: false,
         openProgress: 0,
         clearWidth: metrics.clearWidth,
@@ -389,9 +330,9 @@ export class VillageGatesAndDoors {
         destroyed: false,
         cooldownRemaining: 0,
         root,
-        pivots: [{ pivot, closedAngle: 0, openAngle: Math.PI * 0.54 }],
+        pivots: [],
         barrierSize: { hx: doorW * 0.48, hy: doorH * 0.48, hz: 0.08 },
-        barrierLocalOffset: new THREE.Vector3(0, doorH * 0.5, 0.08),
+        barrierLocalOffset: new THREE.Vector3(0, doorH * 0.5, 0.02),
         barrierColliderHandle: null,
         postColliderHandles: [],
       };
@@ -496,11 +437,11 @@ export class VillageGatesAndDoors {
         p.cooldownRemaining = Math.max(0, p.cooldownRemaining - delta);
       }
 
-      // If parent house's front wall collapsed (Stage >= 2), remove cottage door cleanly
+      // If parent house's front wall collapsed (Stage >= 3), remove cottage door cleanly
       if (!p.destroyed && p.buildingId) {
         const owner = this.buildings.find((b) => b.id === p.buildingId);
         const frontDetached = owner?.sections.find((s) => s.key === 'wall_front')?.detached ?? false;
-        if (!owner || owner.damageStage >= 2 || frontDetached) {
+        if (!owner || owner.damageStage >= 3 || frontDetached) {
           p.destroyed = true;
           p.root.visible = false;
           this.disableBarrierCollider(p);
@@ -527,6 +468,9 @@ export class VillageGatesAndDoors {
       id: p.id,
       label: p.label,
       kind: p.kind,
+      leafCount: p.leafCount,
+      hasEmbeddedModelDoor: p.hasEmbeddedModelDoor,
+      hasVisualLeaf: p.hasVisualLeaf,
       open: p.open,
       openProgress: Number(p.openProgress.toFixed(2)),
       clearWidth: p.clearWidth,

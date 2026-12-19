@@ -382,9 +382,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         {telemetry.guardAlert && (
           <div
             id="guard-alert-banner"
-            className="rpg-panel-inset border border-red-400/50 px-3 py-1 font-display text-[11px] text-amber-100 shadow-lg"
+            className="rpg-panel-inset flex items-center gap-1.5 border border-red-400/50 px-3 py-1 font-display text-[11px] text-amber-100 shadow-lg"
           >
-            {telemetry.guardAlert}
+            <img
+              src={assetUrl('/assets/ui/kenney-icons/warning.png')}
+              alt=""
+              className="h-3.5 w-3.5 object-contain opacity-90"
+              draggable={false}
+            />
+            <span>{telemetry.guardAlert}</span>
           </div>
         )}
 
@@ -394,9 +400,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           !telemetry.lightningCharging && (
             <div
               id="interactable-prompt"
-              className="rpg-panel-inset border border-[#d7bd70]/55 px-3 py-1 font-display text-[11px] text-[#f4e2a6] shadow-lg"
+              className="rpg-panel-inset flex items-center gap-1.5 border border-[#d7bd70]/55 px-3 py-1 font-display text-[11px] text-[#f4e2a6] shadow-lg"
             >
-              {telemetry.nearbyInteractablePrompt}
+              <img
+                src={assetUrl('/assets/ui/kenney-icons/door.png')}
+                alt=""
+                className="h-3.5 w-3.5 object-contain opacity-90"
+                draggable={false}
+              />
+              <span>{telemetry.nearbyInteractablePrompt}</span>
             </div>
           )}
 

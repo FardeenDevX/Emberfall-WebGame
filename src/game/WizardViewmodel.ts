@@ -6,8 +6,11 @@ const RIG_ROTATION_X = -1.12;
 const RIG_ROTATION_Y = Math.PI + 0.14;
 const RIG_ROTATION_Z = 0.10;
 
-const TARGET_FIST_CAMERA_POS = new THREE.Vector3(0.305, -0.102, -0.545);
-const TARGET_STAFF_CAMERA_DIR = new THREE.Vector3(-0.032, 0.295, -0.955).normalize();
+const TARGET_FIST_CAMERA_POS = new THREE.Vector3(0.305, -0.092, -0.545);
+// Slightly inward & lifted forward casting vector so the crystal finial reads clearly ahead of the grip
+const TARGET_STAFF_CAMERA_DIR = new THREE.Vector3(-0.072, 0.285, -0.956).normalize();
+const TARGET_STAFF_UP_HINT = new THREE.Vector3(0, 1, 0);
+const FP_STAFF_UNIFORM_SCALE = 0.56;
 
 const RIGHT_ARM_CORE_BONES = new Set([
   'upperarmr',
@@ -164,7 +167,7 @@ export function createCompactFirstPersonStaffGeometry(
   const posAttr = compact.getAttribute('position');
   if (posAttr) {
     const cutoffZ = -0.12;
-    const poleCompression = 0.25;
+    const poleCompression = 0.2;
     for (let i = 0; i < posAttr.count; i++) {
       const z = posAttr.getZ(i);
       if (z < cutoffZ) {
@@ -216,6 +219,8 @@ export interface FirstPersonViewmodelState {
   dashActive: boolean;
   dashProgress: number;
   dashLocalRight: number;
+  spellReadyActive?: boolean;
+  landBounce?: number;
 }
 
 export class WizardViewmodelController {
@@ -243,6 +248,8 @@ export class WizardViewmodelController {
   private recoilRemaining = 0;
   private recoilDuration = 0.28;
   private recoilKind: 'fireball' | 'lightning' | 'rune' = 'fireball';
+  private hitReactRemaining = 0;
+  private hitReactStrength = 0;
   private isFirstPerson = false;
   private disposed = false;
 
@@ -373,13 +380,14 @@ export class WizardViewmodelController {
 
     const bounds = this.compactStaffGeo.boundingBox;
     const tipZ = bounds ? bounds.max.z : 0.79;
-    this.staffMesh.scale.set(0.66, 0.66, 0.56);
-    this.staffMesh.position.set(0.01, 0, 0.02);
+    this.staffMesh.scale.setScalar(FP_STAFF_UNIFORM_SCALE);
     this.staffTip.position.set(0, 0, tipZ);
     this.staffMesh.add(this.staffTip);
 
-    this.staffLight = new THREE.PointLight(0xf59e0b, 0.22, 3.2, 2);
-    this.staffTip.add(this.staffLight);
+    // Glow sits directly inside the ornate crystal head rather than floating off the apex
+    this.staffLight = new THREE.PointLight(0xf59e0b, 0.28, 3.4, 2);
+    this.staffLight.position.set(0, 0, Math.max(0.45, tipZ - 0.1));
+    this.staffMesh.add(this.staffLight);
 
     this.snapToRestPose();
 
@@ -394,10 +402,44 @@ export class WizardViewmodelController {
     );
     this.fpViewmodelRoot.updateMatrixWorld(true);
 
-    // Step 4: Orient compacted staff locally on posed Weapon.R so finial extends forward-upward cleanly
+    // Step 4: Compute true curled palm grip center from Fist.R / Fist1.R / Thumb2.R so the
+    // cylindrical staff handle (local z=0, r=0.022m) passes cleanly through the closed hand.
+    const fist1Bone = skinnedMesh.skeleton.bones.find(
+      (b) => normalizeWizardNodeName(b.name) === 'fist1r'
+    );
+    const thumb2Bone = skinnedMesh.skeleton.bones.find(
+      (b) => normalizeWizardNodeName(b.name) === 'thumb2r'
+    );
+    const palmCamPos = new THREE.Vector3();
+    this.fistBone.getWorldPosition(palmCamPos);
+    if (fist1Bone) {
+      const f1 = new THREE.Vector3();
+      fist1Bone.getWorldPosition(f1);
+      palmCamPos.lerp(f1, 0.52);
+    }
+    if (thumb2Bone) {
+      const t2 = new THREE.Vector3();
+      thumb2Bone.getWorldPosition(t2);
+      palmCamPos.lerp(t2, 0.22);
+    }
+
     const invWeaponMat = weaponBone.matrixWorld.clone().invert();
-    const localStaffDir = TARGET_STAFF_CAMERA_DIR.clone().transformDirection(invWeaponMat).normalize();
-    this.staffMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), localStaffDir);
+    const palmLocal = palmCamPos.clone().applyMatrix4(invWeaponMat);
+    this.staffMesh.position.copy(palmLocal);
+
+    // Step 5: Build a deterministic orthonormal grip basis (no unconstrained axial roll!)
+    // so the ornate crystal head faces forward toward the casting direction upright.
+    const gripForward = TARGET_STAFF_CAMERA_DIR.clone().transformDirection(invWeaponMat).normalize();
+    const camUpLocal = TARGET_STAFF_UP_HINT.clone().transformDirection(invWeaponMat).normalize();
+    const gripRight = new THREE.Vector3().crossVectors(camUpLocal, gripForward);
+    if (gripRight.lengthSq() < 1e-6) {
+      gripRight.set(1, 0, 0);
+    } else {
+      gripRight.normalize();
+    }
+    const gripUp = new THREE.Vector3().crossVectors(gripForward, gripRight).normalize();
+    const basisMat = new THREE.Matrix4().makeBasis(gripRight, gripUp, gripForward);
+    this.staffMesh.quaternion.setFromRotationMatrix(basisMat);
     this.fpViewmodelRoot.updateMatrixWorld(true);
   }
 
@@ -488,6 +530,12 @@ export class WizardViewmodelController {
   public getStaffTipWorldPosition(out: THREE.Vector3): THREE.Vector3 {
     this.fpViewmodelRoot.updateMatrixWorld(true);
     return this.staffTip.getWorldPosition(out);
+  }
+
+  public triggerHitReaction(strength: number): void {
+    if (strength < 0.14) return;
+    this.hitReactRemaining = 0.28;
+    this.hitReactStrength = THREE.MathUtils.clamp(strength, 0.2, 1.0);
   }
 
   public triggerCastRecoil(kind: 'fireball' | 'lightning' | 'rune'): void {
@@ -616,6 +664,31 @@ export class WizardViewmodelController {
       targetX -= state.dashLocalRight * 0.016 * dashEnv;
       targetRotX -= 0.09 * dashEnv;
       targetRotZ += state.dashLocalRight * 0.07 * dashEnv;
+    }
+
+    if (this.hitReactRemaining > 0) {
+      this.hitReactRemaining = Math.max(0, this.hitReactRemaining - delta);
+      const u = this.hitReactRemaining / 0.28;
+      const kick = Math.sin(u * Math.PI) * this.hitReactStrength;
+      targetY -= kick * 0.014;
+      targetZ += kick * 0.032;
+      targetRotX -= kick * 0.095;
+      targetRotZ += kick * 0.08;
+    }
+
+    if (state.landBounce && state.landBounce > 0.01) {
+      targetY -= state.landBounce * 0.012;
+      targetRotX -= state.landBounce * 0.04;
+    } else if (
+      state.spellReadyActive &&
+      !state.spellCharging &&
+      !state.lightningCharging &&
+      !state.runeDrawing &&
+      this.recoilRemaining <= 0 &&
+      state.speedRatio <= 0.1
+    ) {
+      targetY += Math.sin(this.fpIdlePhase * 3.1) * 0.002 + 0.006;
+      targetRotX += 0.024;
     }
 
     this.motionPivot.position.x = THREE.MathUtils.damp(this.motionPivot.position.x, targetX, 16, delta);

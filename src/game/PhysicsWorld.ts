@@ -38,10 +38,13 @@ export class PhysicsWorld {
   private constructor(world: RAPIER.World) {
     this.world = world;
 
-    // Permanent ground plane collider (top surface at y = 0)
+    // Permanent ground plane collider (top surface at y = 0).
+    // Power-of-2 half-extent (128m -> 256x256m) covers the 220m world cleanly while avoiding
+    // Rapier GJK/EPA floating-point micro-stalls during horizontal character sliding/dashing.
+    const groundHalfExtent = Math.max(128, Math.ceil(GAME_CONFIG.world.size * 0.5 / 64) * 64);
     const groundBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0));
     const groundCol = world.createCollider(
-      RAPIER.ColliderDesc.cuboid(GAME_CONFIG.world.size * 0.6, 0.5, GAME_CONFIG.world.size * 0.6)
+      RAPIER.ColliderDesc.cuboid(groundHalfExtent, 0.5, groundHalfExtent)
         .setCollisionGroups(GROUP_STATIC_WORLD)
         .setFriction(0.85)
         .setRestitution(0.15),

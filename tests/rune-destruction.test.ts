@@ -464,7 +464,7 @@ async function runTests() {
       runeSystem.update(0.03, f * 0.03, camera);
     }
 
-    assert.equal(house1.health, 100, "Cancelled Rune must deal 0 damage");
+    assert.equal(house1.health, house1.maxHealth, "Cancelled Rune must deal 0 damage");
     assert.equal(
       burstOutcomes.length,
       0,
@@ -489,7 +489,7 @@ async function runTests() {
       runeSystem.update(0.03, f * 0.03, camera);
     }
 
-    assert.equal(house1.health, 100, "Invalid Rune must deal 0 damage");
+    assert.equal(house1.health, house1.maxHealth, "Invalid Rune must deal 0 damage");
 
     // 3. Materialisation phase must not deal damage before the burst.
     fakeNowMs += 2000;
@@ -514,7 +514,7 @@ async function runTests() {
 
     assert.equal(
       house1.health,
-      100,
+      house1.maxHealth,
       "Rune before explosion phase must deal 0 damage",
     );
 
@@ -544,13 +544,13 @@ async function runTests() {
     );
 
     assert.ok(
-      house1.health < 100 && house1.health > 48,
-      "Single Rune must not skip Stage 1",
+      house1.health < house1.maxHealth && house1.health > house1.maxHealth * 0.65,
+      `Single Rune must not skip Stage 1 (hp=${house1.health}/${house1.maxHealth})`,
     );
 
     assert.ok(
-      debris.activeDebrisCount >= 1,
-      "Stage 1 pops debris cleanly",
+      house1.sections.some((s) => s.health < s.maxHealth),
+      "Stage 1 applies localized wear to nearby structural sections",
     );
 
     // Verify scale-clamped damage.
@@ -636,48 +636,59 @@ async function runTests() {
       "Star uses outline-only fallback",
     );
 
+    // First Star on house-2 (210 HP): advances to Stage 1
     assert.equal(
       house2.damageStage,
       1,
       "Star onto roof advances house-2 to Stage 1",
     );
 
-    const tileDetached = house2.sections.some(
-      (s) => s.key.startsWith("roof_tile_") && s.detached,
-    );
-
-    assert.equal(
-      tileDetached,
-      true,
-      "Star onto roof detaches roof tile cluster in Stage 1",
-    );
-
-    // Second Star advances house-2 to Stage 2.
-    castRuneSync(runeSystem, camera, world, star, debris, physics);
-
+    // Advance to Stage 2: roof tile clusters detach
+    for (let k = 0; k < 4 && house2.damageStage < 2; k++) {
+      castRuneSync(runeSystem, camera, world, star, debris, physics);
+    }
     assert.equal(
       house2.damageStage,
       2,
-      "Second Star advances house-2 to Stage 2",
+      "Continued Star casts advance house-2 to Stage 2",
+    );
+
+    const tileDetached = house2.sections.some(
+      (s) => s.key.startsWith("roof_tile_") && s.detached,
+    );
+    assert.equal(
+      tileDetached,
+      true,
+      "Stage 2 detaches loose roof tile cluster",
+    );
+
+    // Advance to Stage 3: primary roof_front section detaches
+    for (let k = 0; k < 4 && house2.damageStage < 3; k++) {
+      castRuneSync(runeSystem, camera, world, star, debris, physics);
+    }
+    assert.equal(
+      house2.damageStage,
+      3,
+      "Continued Star casts advance house-2 to Stage 3",
     );
 
     const roofFrontDetached = house2.sections.some(
       (s) => s.key === "roof_front" && s.detached,
     );
-
     assert.equal(
       roofFrontDetached,
       true,
-      "Stage 2 roof hit detaches roof_front section",
+      "Stage 3 roof hit detaches roof_front section",
     );
 
-    // Third Star collapses house-2.
-    castRuneSync(runeSystem, camera, world, star, debris, physics);
-
+    // Finish collapsing house-2 to Stage 5
+    for (let k = 0; k < 6 && house2.damageStage < 5; k++) {
+      castRuneSync(runeSystem, camera, world, star, debris, physics);
+    }
     assert.equal(
       house2.damageStage,
-      3,
-      "Third Star collapses house-2 to Stage 3",
+      5,
+      "Continued Star casts collapse house-2 to Stage 5",
     );
 
     // 5. Detached roof section falls and collides with terrain.
@@ -698,18 +709,17 @@ async function runTests() {
 
     aimCameraAtWorldPoint(camera, cam3Roof, roof3Target);
 
-    castRuneSync(runeSystem, camera, world, star, debris, physics);
-    assert.equal(house3.damageStage, 1);
-
-    castRuneSync(runeSystem, camera, world, star, debris, physics);
-    assert.equal(house3.damageStage, 2);
+    for (let k = 0; k < 8 && house3.damageStage < 3; k++) {
+      castRuneSync(runeSystem, camera, world, star, debris, physics);
+    }
+    assert.equal(house3.damageStage, 3);
 
     const roof3 = house3.sections.find((s) => s.key === "roof_front")!;
 
     assert.equal(
       roof3.detached,
       true,
-      "house-3 roof_front detaches at Stage 2",
+      "house-3 roof_front detaches at Stage 3",
     );
 
     const roofStartY = roof3.mesh.position.y;
@@ -792,7 +802,7 @@ async function runTests() {
     );
 
     assert.ok(
-      house4.damageStage < 3,
+      house4.damageStage < 5,
       "Breaking floorboards must NOT collapse the entire house",
     );
 
@@ -804,7 +814,7 @@ async function runTests() {
 
     // 7. Strict 32-body debris cap.
     for (const b of buildings) {
-      if (b.damageStage === 3) continue;
+      if (b.damageStage === 5) continue;
 
       b.group.updateMatrixWorld(true);
 
@@ -822,7 +832,7 @@ async function runTests() {
 
       aimCameraAtWorldPoint(camera, c, t);
 
-      for (let k = 0; k < 4 && b.damageStage < 3; k++) {
+      for (let k = 0; k < 14 && b.damageStage < 5; k++) {
         castRuneSync(runeSystem, camera, world, circle, debris, physics);
 
         assert.ok(
@@ -836,7 +846,7 @@ async function runTests() {
     physics.dispose();
 
     console.log(
-      "✓ Suite 1 passed (wall, roof, floorboards, stages 0->3, gravity/terrain, 0-damage guards, 32-body cap)",
+      "✓ Suite 1 passed (wall, roof, floorboards, stages 0->5, gravity/terrain, 0-damage guards, 32-body cap)",
     );
   }
 
@@ -942,8 +952,12 @@ async function runTests() {
       0,
       -stepVec.z * 0.9,
     );
-    // Commit Stage 2 without advancing the burst animation automatically.
-    const stage2Result = castRuneSync(
+    // Advance to Stage 2 first so the next breaching cast triggers Stage 3 wall detachment
+    for (let k = 0; k < 5 && house1.damageStage < 2; k++) {
+      castRuneSync(runeSystem, camera, world, circle, debris, physics);
+    }
+    // Commit Stage 3 wall breach without advancing the burst animation automatically.
+    const stage3Result = castRuneSync(
       runeSystem,
       camera,
       world,
@@ -954,9 +968,9 @@ async function runTests() {
     );
 
     assert.equal(
-      stage2Result.committed,
+      stage3Result.committed,
       true,
-      "Stage 2 Rune commits",
+      "Stage 3 breach Rune commits",
     );
 
     const fixedDelta = 1 / 60;
@@ -1008,11 +1022,10 @@ async function runTests() {
       }
     }
 
-    // Verify Stage 2 destruction and collider removal.
-    assert.equal(
-      house1.damageStage,
-      2,
-      "House reaches Stage 2",
+    // Verify Stage 3 breach destruction and collider removal.
+    assert.ok(
+      house1.damageStage >= 3,
+      `House reaches Stage >= 3 (got ${house1.damageStage})`,
     );
 
     assert.equal(
@@ -1063,13 +1076,15 @@ async function runTests() {
       "Detached wall leaves no static collider blocking the entrance",
     );
 
-    // Collapse the house and verify permanent ground integrity.
-    castRuneSync(runeSystem, camera, world, circle, debris, physics);
+    // Collapse the house to Stage 5 and verify permanent ground integrity.
+    for (let k = 0; k < 8 && house1.damageStage < 5; k++) {
+      castRuneSync(runeSystem, camera, world, circle, debris, physics);
+    }
 
     assert.equal(
       house1.damageStage,
-      3,
-      "House-1 collapses to Stage 3",
+      5,
+      "House-1 collapses to Stage 5",
     );
 
     for (let i = 0; i < 20; i++) {
@@ -1188,7 +1203,7 @@ async function runTests() {
       applyBuildingImpact(
         buildings,
         interiorHouse.id,
-        30,
+        34,
         houseImpact,
         physics,
         debris,
@@ -1200,13 +1215,25 @@ async function runTests() {
       applyBuildingImpact(
         buildings,
         interiorHouse.id,
-        30,
+        34,
         houseImpact,
         physics,
         debris,
       ).newStage,
       2,
       "Second wall hit advances the interior house to Stage 2",
+    );
+    assert.equal(
+      applyBuildingImpact(
+        buildings,
+        interiorHouse.id,
+        34,
+        houseImpact,
+        physics,
+        debris,
+      ).newStage,
+      3,
+      "Third wall hit advances the interior house to Stage 3 (wall & roof breach)",
     );
     assert.ok(
       interiorHouse.sections.some(

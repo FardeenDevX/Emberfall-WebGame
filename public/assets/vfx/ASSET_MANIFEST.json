@@ -1,0 +1,66 @@
+{
+  "manifestVersion": "1.0.0",
+  "milestone": "K3.5-K4-K5",
+  "generatedAt": "2026-12-19",
+  "policy": "Only selected runtime assets copied from dev-assets/repair-library/. Raw dev-assets packs are kept outside the production bundle.",
+  "packs": [
+    {
+      "id": "kenney-particle-pack",
+      "sourceDir": "dev-assets/repair-library/vfx/kenney-particle-pack/",
+      "runtimeDir": "public/assets/vfx/kenney-particles/",
+      "license": "CC0 1.0 Universal (public/assets/vfx/kenney-particles/License.txt)",
+      "author": "Kenney",
+      "selectedFiles": [
+        "smoke_04.png",
+        "smoke_07.png",
+        "fire_01.png",
+        "flame_02.png",
+        "spark_04.png",
+        "circle_05.png",
+        "scorch_02.png",
+        "magic_05.png",
+        "dirt_02.png",
+        "flare_01.png"
+      ],
+      "usage": "Explosion fireballs, smoke plumes, shockwave halos, scorch marks, sparks, dirt bursts, and arcane accents."
+    },
+    {
+      "id": "spellspark-free",
+      "sourceDir": "dev-assets/repair-library/vfx/spellspark-free/",
+      "runtimeDir": "public/assets/vfx/spellspark/",
+      "license": "CC0 1.0 Universal (public/assets/vfx/spellspark/LICENSE.txt)",
+      "selectedFiles": [
+        "explosion_small_strip10.png",
+        "hit_spark_strip8.png",
+        "magic_circle_strip12.png",
+        "lightning_bolt_strip8.png"
+      ],
+      "usage": "Optional subtle flipbook sprite overlays for explosion core bursts, hit sparks, and arcane accents. Kept non-pixelating and additive/blended."
+    },
+    {
+      "id": "kenney-game-icons",
+      "sourceDir": "dev-assets/repair-library/ui/kenney-game-icons/",
+      "runtimeDir": "public/assets/ui/kenney-icons/",
+      "license": "CC0 1.0 Universal (public/assets/ui/kenney-icons/license.txt)",
+      "author": "Kenney",
+      "selectedFiles": [
+        "door.png",
+        "warning.png",
+        "target.png",
+        "gear.png",
+        "audioOn.png",
+        "audioOff.png"
+      ],
+      "usage": "Clean monochrome interaction and alert icons in GameHUD (door prompt, guard warning banner, utility icons)."
+    }
+  ],
+  "referenceOnly": [
+    {
+      "id": "quaternius-wizard-animation-reference",
+      "sourceDir": "dev-assets/repair-library/characters/quaternius-wizard-animation-reference/Wizard.gltf",
+      "license": "CC0 (License.txt in source directory)",
+      "status": "REFERENCE ONLY — NOT COPIED INTO RUNTIME",
+      "auditNotes": "23-bone rig (Bone root, missing Fist1/Fist2 finger bones and Weapon.R hierarchy) is incompatible with the playable 32-bone public/assets/characters/wizard/Wizard.gltf rig without full retargeting. Playable rig retains all 15 native clips (Death, Idle, Idle_Attacking, Idle_Weapon, PickUp, Punch, RecieveHit, RecieveHit_2, Roll, Run, Run_Weapon, Spell1, Spell2, Staff_Attack, Walk)."
+    }
+  ]
+}

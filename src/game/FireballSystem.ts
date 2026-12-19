@@ -16,6 +16,7 @@ import {
   VillageWorldHandles,
 } from './VillageWorld';
 import { PlayableWizardRig } from './Wizard';
+import type { ExplosionContext, ExplosionSystem } from './ExplosionSystem';
 
 interface FireballSlot {
   active: boolean;
@@ -27,6 +28,7 @@ interface FireballSlot {
   vel: THREE.Vector3;
   damage: number;
   power: number;
+  chargeRatio: number;
   radius: number;
   targetScale: number;
   age: number;
@@ -83,6 +85,8 @@ export class FireballSystem {
   private physics: PhysicsWorld;
   private debris: DebrisManager;
   private audio: ImpactAudioManager;
+  private explosions: ExplosionSystem | null = null;
+  private getExplosionContext: (() => ExplosionContext) | null = null;
 
   private aimRaycaster = new THREE.Raycaster();
   private sweepRaycaster = new THREE.Raycaster();
@@ -166,6 +170,7 @@ export class FireballSystem {
         vel: new THREE.Vector3(),
         damage: GAME_CONFIG.spells.fireball.damage,
         power: 1,
+        chargeRatio: 0,
         radius: GAME_CONFIG.spells.fireball.radius,
         targetScale: 1,
         age: 0,
@@ -216,6 +221,14 @@ export class FireballSystem {
 
   public setFirstPersonMode(enabled: boolean): void {
     this.firstPersonMode = enabled;
+  }
+
+  public setExplosionSystem(
+    explosions: ExplosionSystem,
+    getContext: () => ExplosionContext
+  ): void {
+    this.explosions = explosions;
+    this.getExplosionContext = getContext;
   }
 
   public startCharge(currentMana: number): boolean {
@@ -303,6 +316,7 @@ export class FireballSystem {
     slot.age = 0;
     slot.trailTimer = 0;
     slot.power = power;
+    slot.chargeRatio = ratio;
     slot.damage = Math.round(GAME_CONFIG.spells.fireball.damage * power);
     slot.radius = GAME_CONFIG.spells.fireball.radius * (0.9 + ratio * 0.35);
     slot.targetScale = 0.85 + ratio * 0.45;
@@ -518,49 +532,92 @@ export class FireballSystem {
       surfaceMaterial = getGroundSurfaceMaterial(point.x, point.z);
     }
 
-    // 1. Visual & Audio Impact Feedback
-    this.debris.spawnImpactFX(
-      point,
-      normal,
-      surfaceMaterial,
-      fb.power,
-      isBroadScorchSurface(tag)
-    );
-    this.debris.addCameraShake(0.28 * fb.power);
-    const distToPlayer = point.distanceTo(wizard.root.position);
-    this.audio.playImpact(surfaceMaterial, distToPlayer);
-
-    // 2. Apply Destruction Damage
     const prevStage = tag.buildingId
       ? world.buildings.find((b) => b.id === tag.buildingId)?.damageStage
       : undefined;
+    const distToPlayer = point.distanceTo(wizard.root.position);
     let buildingResult: BuildingDamageResult | undefined;
-    if (tag.kind === 'floorboard' && tag.plankId) {
-      const broken = applyFloorboardImpact(
-        world.buildings,
-        tag.plankId,
-        fb.damage,
-        point,
-        this.physics,
-        this.debris
+
+    if (this.explosions && this.getExplosionContext) {
+      const cRatio = fb.chargeRatio;
+      const blastRadius = THREE.MathUtils.lerp(
+        GAME_CONFIG.explosion.baseFireballRadius,
+        GAME_CONFIG.explosion.chargedFireballRadius,
+        cRatio
       );
-      if (broken) {
-        this.debris.addCameraShake(0.22);
-      }
-    } else if (tag.kind === 'building' && tag.buildingId) {
-      buildingResult = applyBuildingImpact(
-        world.buildings,
-        tag.buildingId,
-        fb.damage,
-        point,
-        this.physics,
-        this.debris
+      const blastDamage = Math.round(
+        THREE.MathUtils.lerp(
+          GAME_CONFIG.explosion.baseFireballDamage,
+          GAME_CONFIG.explosion.chargedFireballDamage,
+          cRatio
+        )
       );
-      if (buildingResult.collapsedNow) {
-        this.audio.playBuildingCollapse();
-        this.debris.addCameraShake(0.6);
-      } else if (buildingResult.stageChanged) {
-        this.debris.addCameraShake(0.36);
+      const blastImpulse = THREE.MathUtils.lerp(
+        GAME_CONFIG.explosion.defaultImpulse,
+        GAME_CONFIG.explosion.chargedImpulse,
+        cRatio
+      );
+      const expResult = this.explosions.triggerExplosion(
+        {
+          origin: point,
+          normal,
+          radius: blastRadius,
+          maxDamage: blastDamage,
+          impulseForce: blastImpulse,
+          powerScale: fb.power,
+          material: surfaceMaterial,
+          spawnDebrisChunks: cRatio > 0.35 ? 6 : 3,
+          losCheck: true,
+          allowChainReaction: true,
+          directTag: tag,
+          allowScorch: isBroadScorchSurface(tag),
+          source: 'fireball',
+        },
+        this.getExplosionContext()
+      );
+      const directBuildingHit = tag.buildingId
+        ? expResult.affectedBuildings.find((a) => a.buildingId === tag.buildingId)
+        : undefined;
+      buildingResult = directBuildingHit?.result ?? expResult.affectedBuildings[0]?.result;
+    } else {
+      // Fallback path when ExplosionSystem is not attached (isolated unit tests)
+      this.debris.spawnImpactFX(
+        point,
+        normal,
+        surfaceMaterial,
+        fb.power,
+        isBroadScorchSurface(tag)
+      );
+      this.debris.addCameraShake(0.28 * fb.power);
+      this.audio.playImpact(surfaceMaterial, distToPlayer);
+
+      if (tag.kind === 'floorboard' && tag.plankId) {
+        const broken = applyFloorboardImpact(
+          world.buildings,
+          tag.plankId,
+          fb.damage,
+          point,
+          this.physics,
+          this.debris
+        );
+        if (broken) {
+          this.debris.addCameraShake(0.22);
+        }
+      } else if (tag.kind === 'building' && tag.buildingId) {
+        buildingResult = applyBuildingImpact(
+          world.buildings,
+          tag.buildingId,
+          fb.damage,
+          point,
+          this.physics,
+          this.debris
+        );
+        if (buildingResult.collapsedNow) {
+          this.audio.playBuildingCollapse();
+          this.debris.addCameraShake(0.6);
+        } else if (buildingResult.stageChanged) {
+          this.debris.addCameraShake(0.36);
+        }
       }
     }
 

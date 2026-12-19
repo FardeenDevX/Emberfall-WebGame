@@ -101,15 +101,38 @@ function createGroundTextures(maxAniso: number): {
     cCtx.fill();
   }
 
-  const toPx = (v: number) => ((v + 65) / 130) * size;
+  const toPx = (v: number) => ((v + 110) / 220) * size;
 
-  // Forest floor humus blend (z < -16)
-  const forestGrad = cCtx.createLinearGradient(0, 0, 0, toPx(-12));
-  forestGrad.addColorStop(0, 'rgba(30, 34, 20, 0.94)');
-  forestGrad.addColorStop(0.7, 'rgba(36, 42, 24, 0.65)');
+  // Forest floor humus blend (z < -42)
+  const forestGrad = cCtx.createLinearGradient(0, 0, 0, toPx(-38));
+  forestGrad.addColorStop(0, 'rgba(26, 32, 18, 0.94)');
+  forestGrad.addColorStop(0.7, 'rgba(34, 42, 22, 0.68)');
   forestGrad.addColorStop(1, 'rgba(56, 70, 41, 0)');
   cCtx.fillStyle = forestGrad;
-  cCtx.fillRect(0, 0, size, toPx(-12));
+  cCtx.fillRect(0, 0, size, toPx(-38));
+
+  // Warm golden farmland earth clearing around Stable & Farmland (East/SE)
+  const farmX = toPx(46);
+  const farmY = toPx(28);
+  const farmGrad = cCtx.createRadialGradient(farmX, farmY, 20, farmX, farmY, (22 / 220) * size);
+  farmGrad.addColorStop(0, 'rgba(94, 72, 42, 0.78)');
+  farmGrad.addColorStop(0.65, 'rgba(84, 68, 38, 0.42)');
+  farmGrad.addColorStop(1, 'rgba(56, 70, 41, 0)');
+  cCtx.fillStyle = farmGrad;
+  cCtx.beginPath();
+  cCtx.arc(farmX, farmY, (22 / 220) * size, 0, Math.PI * 2);
+  cCtx.fill();
+
+  // Industrial dirt yard around Blacksmith/Sawmill (NE)
+  const indX = toPx(34);
+  const indY = toPx(-22);
+  const indGrad = cCtx.createRadialGradient(indX, indY, 16, indX, indY, (20 / 220) * size);
+  indGrad.addColorStop(0, 'rgba(82, 66, 48, 0.68)');
+  indGrad.addColorStop(1, 'rgba(56, 70, 41, 0)');
+  cCtx.fillStyle = indGrad;
+  cCtx.beginPath();
+  cCtx.arc(indX, indY, (20 / 220) * size, 0, Math.PI * 2);
+  cCtx.fill();
 
   // Curved organic dirt road shoulders
   const drawRoadPath = (
@@ -120,7 +143,7 @@ function createGroundTextures(maxAniso: number): {
   ) => {
     ctx.save();
     ctx.strokeStyle = color;
-    ctx.lineWidth = (widthWorld / 130) * size;
+    ctx.lineWidth = (widthWorld / 220) * size;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
@@ -132,36 +155,46 @@ function createGroundTextures(maxAniso: number): {
     ctx.restore();
   };
 
-  // Main N-S and E-W dirt shoulders + cottage driveways
+  // Wide main avenues + district spurs linking Zones A/B/C/D/E/F
   const mainPaths: Array<Array<[number, number]>> = [
-    [[0, 38], [0.4, 20], [0, 2], [-0.5, -14], [0.6, -34]],
-    [[-30, 2], [-14, 1.5], [0, 2], [14, 2.4], [30, 2]],
-    [[-13, -7], [-13, 2]],
-    [[13, -7], [13, 2]],
-    [[-13, 12], [-6, 8]],
-    [[13, 12], [6, 8]],
+    // North-South Grand Road (South countryside -> Plaza -> North Forest)
+    [[0, 74], [0, 44], [0, 18], [0, 0], [0, -18], [-2, -38], [0, -68]],
+    // East-West Avenue (West Countryside -> Tavern -> Plaza -> Herbalist)
+    [[-64, 16], [-38, 12], [-20, 0], [0, 0], [18, 0], [32, -2]],
+    // Residential SW spur (Bakery Cottage & Alderman Manor)
+    [[-4, 16], [-18, 18], [-34, 22]],
+    // Residential SE spur (Gazebo & Weaver House)
+    [[0, 18], [12, 18], [22, 14]],
+    // Industrial NE avenue (North gate -> Blacksmith -> Sawmill)
+    [[0, -18], [16, -22], [36, -22]],
+    // Mill ridge trail
+    [[4, -26], [10, -38]],
+    // Bell tower path
+    [[-2, -20], [-10, -26]],
+    // Stable & Farmland lane
+    [[22, 14], [34, 22], [44, 26]],
   ];
 
   mainPaths.forEach((pts) => {
-    drawRoadPath(cCtx, pts, 5.8, '#5a4533');
-    drawRoadPath(cCtx, pts, 4.7, '#6b5541');
-    drawRoadPath(rCtx, pts, 5.0, '#c8c8c8');
+    drawRoadPath(cCtx, pts, 6.4, '#5a4533');
+    drawRoadPath(cCtx, pts, 5.1, '#6f5843');
+    drawRoadPath(rCtx, pts, 5.4, '#c8c8c8');
   });
 
-  // Cobblestone inlays along main avenues
+  // Cobblestone inlays along central avenues
   const cobblePaths: Array<Array<[number, number]>> = [
-    [[0, 33], [0.3, 18], [0, 2], [-0.4, -14], [0.2, -23]],
-    [[-24, 2], [0, 2], [24, 2]],
+    [[0, 32], [0, 14], [0, 0], [0, -18], [-1, -28]],
+    [[-22, 0], [0, 0], [24, 0]],
   ];
   cobblePaths.forEach((pts) => {
-    drawRoadPath(cCtx, pts, 3.6, '#56514b');
-    drawRoadPath(rCtx, pts, 3.6, '#9c9c9c');
+    drawRoadPath(cCtx, pts, 3.8, '#56514b');
+    drawRoadPath(rCtx, pts, 3.8, '#9c9c9c');
   });
 
-  // Central Cobblestone Square Plaza around (0, 2)
+  // Central Cobblestone Square Plaza around (0, 0)
   const sqX = toPx(0);
-  const sqY = toPx(2);
-  const sqRad = (10.6 / 130) * size;
+  const sqY = toPx(0);
+  const sqRad = (14.2 / 220) * size;
 
   cCtx.fillStyle = '#4e4943';
   cCtx.beginPath();
@@ -178,10 +211,10 @@ function createGroundTextures(maxAniso: number): {
   rCtx.arc(sqX, sqY, sqRad, 0, Math.PI * 2);
   rCtx.fill();
 
-  // Concentric cobble stone blocks on the Village Square
-  for (let ring = 26; ring < sqRad - 6; ring += 13) {
+  // Concentric cobble stone blocks on the Village Plaza
+  for (let ring = 22; ring < sqRad - 6; ring += 12) {
     const circumference = Math.PI * 2 * ring;
-    const count = Math.floor(circumference / 15);
+    const count = Math.floor(circumference / 14);
     for (let i = 0; i < count; i++) {
       const a = (i / count) * Math.PI * 2 + (ring % 2) * 0.1;
       const sx = sqX + Math.cos(a) * ring;
@@ -189,35 +222,35 @@ function createGroundTextures(maxAniso: number): {
       const tone = 96 + ((i * 19 + ring) % 34);
       cCtx.fillStyle = `rgb(${tone}, ${tone - 5}, ${tone - 11})`;
       cCtx.beginPath();
-      cCtx.ellipse(sx, sy, 5.5, 4.2, a, 0, Math.PI * 2);
+      cCtx.ellipse(sx, sy, 5.2, 3.8, a, 0, Math.PI * 2);
       cCtx.fill();
       cCtx.strokeStyle = '#3c3732';
-      cCtx.lineWidth = 1.2;
+      cCtx.lineWidth = 1.1;
       cCtx.stroke();
     }
   }
 
-  // Individual flagstones along N-S and E-W avenues
+  // Individual flagstones along central N-S and E-W avenues
   const scatterCobbles = (x0: number, z0: number, x1: number, z1: number, steps: number) => {
     for (let s = 0; s <= steps; s++) {
       const t = s / steps;
       const wx = x0 + (x1 - x0) * t;
       const wz = z0 + (z1 - z0) * t;
       for (let k = -2; k <= 2; k++) {
-        const jx = toPx(wx + (Math.random() - 0.5) * 2.6);
-        const jz = toPx(wz + (Math.random() - 0.5) * 2.6);
+        const jx = toPx(wx + (Math.random() - 0.5) * 2.8);
+        const jz = toPx(wz + (Math.random() - 0.5) * 2.8);
         const tone = 92 + Math.floor(Math.random() * 36);
         cCtx.fillStyle = `rgb(${tone}, ${tone - 6}, ${tone - 12})`;
         cCtx.beginPath();
-        cCtx.ellipse(jx, jz, 5.2, 4.0, Math.random() * Math.PI, 0, Math.PI * 2);
+        cCtx.ellipse(jx, jz, 4.4, 3.2, Math.random() * Math.PI, 0, Math.PI * 2);
         cCtx.fill();
       }
     }
   };
-  scatterCobbles(0, 12, 0, 32, 32);
-  scatterCobbles(0, -8, 0, -22, 24);
-  scatterCobbles(-23, 2, -10, 2, 24);
-  scatterCobbles(10, 2, 23, 2, 24);
+  scatterCobbles(0, 14, 0, 32, 26);
+  scatterCobbles(0, -14, 0, -28, 22);
+  scatterCobbles(-22, 0, -14, 0, 14);
+  scatterCobbles(14, 0, 24, 0, 16);
 
   const map = new THREE.CanvasTexture(cCanvas);
   map.colorSpace = THREE.SRGBColorSpace;

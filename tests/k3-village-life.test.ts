@@ -89,11 +89,23 @@ test('Interactive doors and village gates enforce apertures, toggle with cooldow
   for (const g of gates) {
     assert.ok(g.clearWidth >= 1.5, `${g.label} width ${g.clearWidth}m >= 1.5m`);
     assert.ok(g.clearHeight >= 2.45, `${g.label} height ${g.clearHeight}m >= 2.45m`);
+    assert.equal(g.leafCount, 2, `${g.label} is a double-leaf village gate`);
+    assert.equal(g.hasEmbeddedModelDoor, false, `${g.label} has no embedded GLB door`);
+    assert.equal(g.hasVisualLeaf, true, `${g.label} mounts hinged visual leaves`);
   }
   for (const d of doors) {
     assert.ok(d.clearWidth >= 1.2, `${d.label} width ${d.clearWidth}m >= 1.2m`);
     assert.ok(d.clearHeight >= 2.45, `${d.label} height ${d.clearHeight}m >= 2.45m`);
+    assert.equal(d.leafCount, 1, `${d.label} is a single-door entrance`);
+    assert.equal(d.hasEmbeddedModelDoor, true, `${d.label} uses embedded GLB door`);
+    assert.equal(d.hasVisualLeaf, false, `${d.label} must NOT mount a duplicate procedural door mesh`);
   }
+  // Confirm zero duplicate Mesh children sit inside any entrance-* cottage door group
+  portals.group.traverse((obj) => {
+    if (obj.name.startsWith('entrance-')) {
+      assert.equal(obj.children.length, 0, `${obj.name} must not spawn duplicate door meshes over GLB`);
+    }
+  });
 
   // Test North Gate starts closed -> blocks capsule -> toggle open -> cooldown rejects rapid spam -> capsule walks through!
   const north = gates.find((g) => g.id === 'gate-north')!;
@@ -106,16 +118,16 @@ test('Interactive doors and village gates enforce apertures, toggle with cooldow
     }).charBody.setTranslation({ x, y, z }, true);
   };
 
-  setPlayer(0, 0.9, -11.8);
+  setPlayer(0, 0.9, -12.3);
   for (let i = 0; i < 45; i++) physics.movePlayer(0, 0, -0.1);
   const blocked = physics.getPlayerFootPosition();
-  assert.ok(blocked.z > -13.9, `Closed North Gate must block capsule (z=${blocked.z.toFixed(2)})`);
+  assert.ok(blocked.z > -14.4, `Closed North Gate must block capsule (z=${blocked.z.toFixed(2)})`);
 
   // Nearby prompt & E-interaction toggle
-  const prompt = portals.getNearestInteractable({ x: 0, y: 0, z: -12.6 });
+  const prompt = portals.getNearestInteractable({ x: 0, y: 0, z: -13.1 });
   assert.ok(prompt?.prompt.includes('[E] Open North Millward Gate'));
-  assert.ok(portals.interactNearest({ x: 0, y: 0, z: -12.6 }) !== null);
-  assert.equal(portals.interactNearest({ x: 0, y: 0, z: -12.6 }), null, 'Cooldown rejects instant double-toggle');
+  assert.ok(portals.interactNearest({ x: 0, y: 0, z: -13.1 }) !== null);
+  assert.equal(portals.interactNearest({ x: 0, y: 0, z: -13.1 }), null, 'Cooldown rejects instant double-toggle');
 
   for (let i = 0; i < 40; i++) portals.update(0.03);
   const northAfter = portals.getSnapshots().find((p) => p.id === 'gate-north')!;
@@ -123,18 +135,19 @@ test('Interactive doors and village gates enforce apertures, toggle with cooldow
   assert.equal(northAfter.hasBlockingCollider, false);
   assert.ok(northAfter.openProgress > 0.95, 'Hinged gate smoothly swings open');
 
-  setPlayer(0, 0.9, -11.8);
+  setPlayer(0, 0.9, -12.3);
   for (let i = 0; i < 55; i++) physics.movePlayer(0, 0, -0.1);
   const passed = physics.getPlayerFootPosition();
-  assert.ok(passed.z < -15.5, `Open North Gate must let capsule walk through (z=${passed.z.toFixed(2)})`);
+  assert.ok(passed.z < -16.0, `Open North Gate must let capsule walk through (z=${passed.z.toFixed(2)})`);
 
-  // Verify cottage door cleanly disappears and removes collider when house-1 reaches Stage 2
+  // Verify cottage door cleanly disappears and removes collider when house-1 reaches Stage 3 (wall_front detached)
   const h1 = buildings[0];
   const impactPt = h1.center.clone().setY(1.8);
-  applyBuildingImpact(buildings, 'house-1', 42, impactPt, physics, debris);
-  applyBuildingImpact(buildings, 'house-1', 42, impactPt, physics, debris);
+  applyBuildingImpact(buildings, 'house-1', 70, impactPt, physics, debris);
+  applyBuildingImpact(buildings, 'house-1', 70, impactPt, physics, debris);
   portals.update(0.03);
   const h1Door = portals.getSnapshots().find((p) => p.id === 'door-house-1')!;
+  assert.equal(h1.damageStage, 3, 'house-1 reaches Stage 3 after heavy impacts');
   assert.equal(h1Door.destroyed, true, 'House_1 door removes itself when front wall collapses');
   assert.equal(h1Door.hasBlockingCollider, false, 'Destroyed door leaves no ghost collider');
 
@@ -221,7 +234,7 @@ test('GuardSystem executes PATROL -> INVESTIGATE -> PURSUE escalation and dispos
   assert.equal(guards.getSnapshots()[0].state, 'INVESTIGATE', 'Nearby cast makes guard INVESTIGATE');
 
   // Destroying a building (Stage 2) escalates guards to PURSUE with alert message
-  guards.notifySpellImpact({ x: -13.5, y: 1.5, z: -10.5 }, { x: 0, y: 0, z: 8 }, true, 2);
+  guards.notifySpellImpact({ x: -22.0, y: 1.5, z: 18.0 }, { x: 0, y: 0, z: 8 }, true, 2);
   const pursuing = guards.getSnapshots().filter((g) => g.state === 'PURSUE');
   assert.ok(pursuing.length >= 1, 'Stage 2 building damage escalates guard to PURSUE');
   assert.ok(guards.alertMessage && guards.alertMessage.length > 0, 'Guard emits warning alert');

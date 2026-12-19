@@ -502,6 +502,9 @@ export function applyMedievalModelToBuilding(
       } satisfies DestructibleTag;
     });
 
+    const sectionMaxHp = Math.round(
+      building.maxHealth * (priority === 1 ? 0.55 : priority === 2 ? 0.38 : 0.22)
+    );
     building.group.add(glbSection);
     building.sections.push({
       key,
@@ -512,6 +515,8 @@ export function applyMedievalModelToBuilding(
       detached: false,
       priority,
       upwardBoost: isRoof ? 5.6 : 5.0,
+      health: sectionMaxHp,
+      maxHealth: sectionMaxHp,
     });
   }
 

@@ -18,6 +18,8 @@ export interface PlayableWizardRig {
     localForward: number,
     localRight: number
   ) => void;
+  setMotionDetails?: (verticalVelocity: number, justLanded: boolean, turnRate: number) => void;
+  triggerHitReaction?: (strength: number) => void;
   triggerCastRecoil?: (kind: 'fireball' | 'lightning' | 'rune') => void;
   update: (elapsed: number, delta: number) => void;
   dispose: () => void;

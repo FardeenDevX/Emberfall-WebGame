@@ -62,6 +62,111 @@ export function createRootMotionFreeWizardClip(clip: THREE.AnimationClip): THREE
   return result;
 }
 
+export type WizardAnimState =
+  | 'idle'
+  | 'spell_ready'
+  | 'walk'
+  | 'run'
+  | 'sprint'
+  | 'dash'
+  | 'charge_fire'
+  | 'charge_storm'
+  | 'rune_prep'
+  | 'release'
+  | 'hit_react';
+
+export interface WizardAnimStateInput {
+  speedRatio: number;
+  airborne: boolean;
+  spellCharging: boolean;
+  lightningCharging: boolean;
+  runeDrawing: boolean;
+  dashActive: boolean;
+  recoilRemaining: number;
+  hitReactRemaining: number;
+  spellReadyTimer: number;
+}
+
+/**
+ * Pure K5 state machine mapping gameplay flags to a semantic animation state.
+ * Keeps priority deterministic: hit_react > release > dash > charging/rune > locomotion > spell_ready > idle.
+ */
+export function resolveWizardAnimState(input: WizardAnimStateInput): WizardAnimState {
+  if (input.hitReactRemaining > 0) return 'hit_react';
+  if (input.recoilRemaining > 0) return 'release';
+  if (input.dashActive) return 'dash';
+  if (input.lightningCharging) return 'charge_storm';
+  if (input.spellCharging) return 'charge_fire';
+  if (input.runeDrawing) return 'rune_prep';
+  if (input.speedRatio > 1.25) return 'sprint';
+  if (input.speedRatio >= 0.85) return 'run';
+  if (input.speedRatio > 0.06) return 'walk';
+  if (input.spellReadyTimer > 0) return 'spell_ready';
+  return 'idle';
+}
+
+export function selectWizardStateClip(
+  clipNames: ReadonlySet<string>,
+  animState: WizardAnimState,
+  speedRatio: number,
+  airborne: boolean,
+  hitVariant = 0
+): { clip: string | null; loop: boolean; timeScale: number } {
+  switch (animState) {
+    case 'hit_react': {
+      const clip =
+        hitVariant % 2 === 1
+          ? findAvailableClip(clipNames, 'RecieveHit_2', 'RecieveHit', 'Idle_Attacking', 'Idle')
+          : findAvailableClip(clipNames, 'RecieveHit', 'RecieveHit_2', 'Idle_Attacking', 'Idle');
+      return { clip, loop: false, timeScale: 1.2 };
+    }
+    case 'release':
+      return { clip: selectWizardReleaseClip(clipNames), loop: false, timeScale: 1.05 };
+    case 'dash':
+      return {
+        clip: findAvailableClip(clipNames, 'Roll', 'Run_Weapon', 'Run', 'Idle_Weapon', 'Idle'),
+        loop: false,
+        timeScale: 1.85,
+      };
+    case 'charge_storm':
+      return { clip: selectWizardChargeClip(clipNames, true), loop: false, timeScale: 1 };
+    case 'charge_fire':
+    case 'rune_prep':
+      return { clip: selectWizardChargeClip(clipNames, false), loop: false, timeScale: 1 };
+    case 'spell_ready':
+      return {
+        clip: findAvailableClip(clipNames, 'Idle_Attacking', 'Idle_Weapon', 'Idle'),
+        loop: true,
+        timeScale: 1,
+      };
+    case 'sprint':
+      return {
+        clip: selectWizardLocomotionClip(clipNames, Math.max(speedRatio, 1.35), airborne),
+        loop: true,
+        timeScale: THREE.MathUtils.clamp(speedRatio * 0.88, 1.08, 1.48),
+      };
+    case 'run':
+      return {
+        clip: findAvailableClip(clipNames, 'Run_Weapon', 'Run', 'Walk', 'Idle_Weapon', 'Idle'),
+        loop: true,
+        timeScale: THREE.MathUtils.clamp(speedRatio * 0.96, 0.92, 1.22),
+      };
+    case 'walk':
+      return {
+        clip: selectWizardLocomotionClip(clipNames, speedRatio, airborne),
+        loop: true,
+        timeScale: THREE.MathUtils.clamp(speedRatio, 0.82, 1.12),
+      };
+    case 'idle':
+    default:
+      return {
+        clip: selectWizardLocomotionClip(clipNames, 0, airborne),
+        loop: true,
+        timeScale: 1,
+      };
+  }
+}
+
 function disposeSharedGltf(gltf: GLTF): void {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
@@ -158,6 +263,14 @@ class WizardModelVisual {
   private fadeRemaining = 0;
   private activeChargeClip: string | null = null;
   private recoilRemaining = 0;
+  private hitReactRemaining = 0;
+  private hitReactVariant = 0;
+  private spellReadyTimer = 0;
+  private landBounceTimer = 0;
+  private landBounceStrength = 0;
+  private verticalVelocity = 0;
+  private turnRate = 0;
+  private smoothTurnBank = 0;
   private targetAimYaw = 0;
   private targetAimPitch = 0;
   private aimYaw = 0;
@@ -259,13 +372,48 @@ class WizardModelVisual {
     this.dashLocalRight = localRight;
   }
 
+  public setMotionDetails(verticalVelocity: number, justLanded: boolean, turnRate: number): void {
+    this.verticalVelocity = verticalVelocity;
+    this.turnRate = THREE.MathUtils.clamp(turnRate, -8, 8);
+    if (justLanded && verticalVelocity < -3.2) {
+      this.landBounceTimer = 0.24;
+      this.landBounceStrength = THREE.MathUtils.clamp((-verticalVelocity - 3.2) / 9.5, 0.25, 1.0);
+    }
+  }
+
+  public get spellReadyActive(): boolean {
+    return this.spellReadyTimer > 0;
+  }
+
+  public get landBounceAmount(): number {
+    if (this.landBounceTimer <= 0) return 0;
+    const t = 1 - this.landBounceTimer / 0.24;
+    return Math.sin(t * Math.PI) * this.landBounceStrength;
+  }
+
+  public triggerHitReaction(strength: number): void {
+    if (strength < 0.14) return;
+    this.hitReactVariant = (this.hitReactVariant + 1) % 2;
+    const clip =
+      this.hitReactVariant % 2 === 1
+        ? findAvailableClip(this.clipNames, 'RecieveHit_2', 'RecieveHit', 'Idle_Attacking', 'Idle')
+        : findAvailableClip(this.clipNames, 'RecieveHit', 'RecieveHit_2', 'Idle_Attacking', 'Idle');
+    const clipDur = clip ? (this.actions.get(clip)?.getClip().duration ?? 0.42) : 0.38;
+    this.hitReactRemaining = Math.min(0.5, clipDur * (0.65 + 0.25 * Math.min(1, strength)));
+    this.activeChargeClip = null;
+    if (clip) {
+      this.transitionTo(clip, false, 1.2);
+    }
+  }
+
   public triggerCastRecoil(): void {
     const releaseClip = selectWizardReleaseClip(this.clipNames);
     if (!releaseClip) return;
 
     this.activeChargeClip = null;
+    this.spellReadyTimer = 2.4;
     this.recoilRemaining = this.actions.get(releaseClip)?.getClip().duration ?? 0.35;
-    this.transitionTo(releaseClip, false, 1);
+    this.transitionTo(releaseClip, false, 1.05);
   }
 
   public update(
@@ -274,39 +422,50 @@ class WizardModelVisual {
   ): void {
     if (this.disposed) return;
 
-    const chargeClip = state.lightningCharging
-      ? selectWizardChargeClip(this.clipNames, true)
-      : state.spellCharging || state.runeDrawing
-        ? selectWizardChargeClip(this.clipNames, false)
-        : null;
-
+    if (this.hitReactRemaining > 0) {
+      this.hitReactRemaining = Math.max(0, this.hitReactRemaining - delta);
+    }
     if (this.recoilRemaining > 0) {
       this.recoilRemaining = Math.max(0, this.recoilRemaining - delta);
-      if (this.recoilRemaining === 0) {
-        this.transitionTo(
-          selectWizardLocomotionClip(this.clipNames, state.speedRatio, state.airborne),
-          true,
-          this.getLocomotionSpeed(state.speedRatio)
-        );
-      }
-    } else {
-      if (chargeClip !== this.activeChargeClip) {
-        this.activeChargeClip = chargeClip;
-        if (chargeClip) {
-          this.transitionTo(chargeClip, false, 1);
-        } else {
-          this.transitionTo(
-            selectWizardLocomotionClip(this.clipNames, state.speedRatio, state.airborne),
-            true,
-            this.getLocomotionSpeed(state.speedRatio)
-          );
+    }
+    if (state.spellCharging || state.lightningCharging || state.runeDrawing) {
+      this.spellReadyTimer = 2.4;
+    } else if (this.spellReadyTimer > 0) {
+      this.spellReadyTimer = Math.max(0, this.spellReadyTimer - delta);
+    }
+    if (this.landBounceTimer > 0) {
+      this.landBounceTimer = Math.max(0, this.landBounceTimer - delta);
+    }
+
+    const animState = resolveWizardAnimState({
+      speedRatio: state.speedRatio,
+      airborne: state.airborne,
+      spellCharging: state.spellCharging,
+      lightningCharging: state.lightningCharging,
+      runeDrawing: state.runeDrawing,
+      dashActive: this.dashActive,
+      recoilRemaining: this.recoilRemaining,
+      hitReactRemaining: this.hitReactRemaining,
+      spellReadyTimer: this.spellReadyTimer,
+    });
+
+    const selected = selectWizardStateClip(
+      this.clipNames,
+      animState,
+      state.speedRatio,
+      state.airborne,
+      this.hitReactVariant
+    );
+    if (selected.clip) {
+      const isCharge = animState === 'charge_fire' || animState === 'charge_storm' || animState === 'rune_prep';
+      if (isCharge) {
+        if (selected.clip !== this.activeChargeClip) {
+          this.activeChargeClip = selected.clip;
+          this.transitionTo(selected.clip, false, selected.timeScale);
         }
-      } else if (!chargeClip && this.currentActionName !== 'Staff_Attack') {
-        this.transitionTo(
-          selectWizardLocomotionClip(this.clipNames, state.speedRatio, state.airborne),
-          true,
-          this.getLocomotionSpeed(state.speedRatio)
-        );
+      } else {
+        this.activeChargeClip = null;
+        this.transitionTo(selected.clip, selected.loop, selected.timeScale);
       }
     }
 
@@ -323,17 +482,31 @@ class WizardModelVisual {
 
     this.aimYaw = THREE.MathUtils.damp(this.aimYaw, this.targetAimYaw, 14, delta);
     this.aimPitch = THREE.MathUtils.damp(this.aimPitch, this.targetAimPitch, 14, delta);
+    const targetBank =
+      state.speedRatio > 0.2 && !this.dashActive
+        ? THREE.MathUtils.clamp(-this.turnRate * 0.032, -0.14, 0.14)
+        : 0;
+    this.smoothTurnBank = THREE.MathUtils.damp(this.smoothTurnBank, targetBank, 10, delta);
     const dashEnvelope = this.dashActive ? Math.sin(this.dashProgress * Math.PI) : 0;
     const facing = this.dashLocalForward >= -0.1 ? 1 : -1;
+    const fallLean = state.airborne
+      ? THREE.MathUtils.clamp(-this.verticalVelocity * 0.015, -0.12, 0.12)
+      : 0;
     this.aimEuler.set(
-      this.aimPitch + 0.2 * facing * dashEnvelope,
+      this.aimPitch + 0.2 * facing * dashEnvelope + fallLean,
       this.aimYaw,
-      -this.dashLocalRight * 0.16 * dashEnvelope,
+      -this.dashLocalRight * 0.16 * dashEnvelope + this.smoothTurnBank,
       'YXZ'
     );
     this.aimQuaternion.setFromEuler(this.aimEuler);
     this.animatedTorsoQuaternion.copy(this.torso.quaternion);
     this.torso.quaternion.multiply(this.aimQuaternion);
+
+    // Subtle landing squash/bounce purely on visualRoot (does not touch Rapier capsule or root motion)
+    const bounce = this.landBounceAmount;
+    const squash = bounce * 0.095;
+    this.visualRoot.scale.set(1 + squash * 0.5, 1 - squash, 1 + squash * 0.5);
+    this.visualRoot.position.y = -bounce * 0.08;
 
     const chargeRatio = state.lightningCharging
       ? state.lightningChargeRatio
@@ -358,13 +531,6 @@ class WizardModelVisual {
     this.staffLight.removeFromParent();
     this.visualRoot.removeFromParent();
     this.releaseSharedAsset();
-  }
-
-  private getLocomotionSpeed(speedRatio: number): number {
-    if (speedRatio <= 0.06) return 1;
-    return speedRatio >= 1.2
-      ? THREE.MathUtils.clamp(speedRatio * 0.88, 1.05, 1.45)
-      : THREE.MathUtils.clamp(speedRatio, 0.82, 1.12);
   }
 
   private transitionTo(
@@ -500,6 +666,13 @@ export async function createImportedPlayableWizard(
         state.dashLocalRight = localRight;
         model.setDash(active, progress, localForward, localRight);
       },
+      setMotionDetails: (verticalVelocity, justLanded, turnRate) => {
+        model.setMotionDetails(verticalVelocity, justLanded, turnRate);
+      },
+      triggerHitReaction: (strength) => {
+        model.triggerHitReaction(strength);
+        fpViewmodel.triggerHitReaction(strength);
+      },
       triggerCastRecoil: (kind) => {
         fallback.triggerCastRecoil?.(kind);
         model.triggerCastRecoil();
@@ -508,7 +681,11 @@ export async function createImportedPlayableWizard(
       update: (elapsed, delta) => {
         fallback.update(elapsed, delta);
         model.update(delta, state);
-        fpViewmodel.update(elapsed, delta, state);
+        fpViewmodel.update(elapsed, delta, {
+          ...state,
+          spellReadyActive: model.spellReadyActive,
+          landBounce: model.landBounceAmount,
+        });
       },
       dispose: () => {
         if (disposed) return;

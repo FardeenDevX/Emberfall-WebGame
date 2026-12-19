@@ -516,3 +516,100 @@ test('WizardViewmodelController starts above the HUD spell dock without downward
   controller.dispose();
 });
 
+test('WizardViewmodelController seats handle in palm and keeps crystal pointed forward across states', () => {
+  const { gltf, bin } = loadRawWizardGltf();
+  const { scene, gltfStub, skinnedMesh, staffMesh } = buildSceneAndAnimationsFromRawWizard(gltf, bin);
+
+  const controller = new WizardViewmodelController(scene, gltfStub);
+  controller.setViewport(1280, 720, 58);
+  controller.setFirstPersonMode(true);
+
+  const camera = new THREE.PerspectiveCamera(58, 1280 / 720, 0.1, 180);
+  camera.add(controller.fpViewmodelRoot);
+  camera.updateMatrixWorld(true);
+
+  const findBone = (n: string) =>
+    skinnedMesh.skeleton.bones.find((b) => normalizeWizardNodeName(b.name) === n);
+  const fist = findBone('fistr')!;
+  const fist1 = findBone('fist1r')!;
+  const thumb2 = findBone('thumb2r')!;
+
+  const palmW = new THREE.Vector3();
+  const tmp = new THREE.Vector3();
+  const handleW = new THREE.Vector3();
+  const tipW = new THREE.Vector3();
+  const staffDirCam = new THREE.Vector3();
+  const staffUpCam = new THREE.Vector3();
+  const camForward = new THREE.Vector3(0, 0, -1);
+
+  const checkGripAndCrystal = (label: string) => {
+    camera.updateMatrixWorld(true);
+    controller.fpViewmodelRoot.updateMatrixWorld(true);
+
+    fist.getWorldPosition(palmW);
+    fist1.getWorldPosition(tmp);
+    palmW.lerp(tmp, 0.52);
+    thumb2.getWorldPosition(tmp);
+    palmW.lerp(tmp, 0.22);
+
+    handleW.set(0, 0, 0).applyMatrix4(staffMesh.matrixWorld);
+    assert.ok(
+      handleW.distanceTo(palmW) < 0.015,
+      `${label}: staff handle sits inside palm centroid (${handleW.distanceTo(palmW).toFixed(4)}m)`
+    );
+
+    assert.ok(
+      Math.abs(staffMesh.scale.x - staffMesh.scale.y) < 1e-4 &&
+        Math.abs(staffMesh.scale.y - staffMesh.scale.z) < 1e-4,
+      `${label}: staff crystal uses uniform scaling (no squashing)`
+    );
+
+    controller.getStaffTipWorldPosition(tipW);
+    const tipCam = tipW.clone().applyMatrix4(camera.matrixWorldInverse);
+    const handleCam = handleW.clone().applyMatrix4(camera.matrixWorldInverse);
+    staffDirCam.subVectors(tipCam, handleCam).normalize();
+    const forwardDot = staffDirCam.dot(camForward);
+    assert.ok(
+      forwardDot > 0.88,
+      `${label}: crystal points clearly forward toward cast direction (dot=${forwardDot.toFixed(3)})`
+    );
+    assert.ok(
+      tipCam.z < handleCam.z - 0.15,
+      `${label}: crystal finial extends cleanly ahead of grip (tipZ=${tipCam.z.toFixed(3)}, handleZ=${handleCam.z.toFixed(3)})`
+    );
+
+    // Verify staff up vector remains generally upright (no sideways/upside-down twist)
+    staffUpCam.set(0, 1, 0).transformDirection(staffMesh.matrixWorld).transformDirection(camera.matrixWorldInverse);
+    assert.ok(
+      staffUpCam.y > 0.7,
+      `${label}: staff orientation remains upright without roll twist (upY=${staffUpCam.y.toFixed(3)})`
+    );
+  };
+
+  checkGripAndCrystal('idle');
+
+  const states = [
+    { label: 'walk', state: { speedRatio: 0.75, airborne: false, spellCharging: false, spellChargeRatio: 0, lightningCharging: false, lightningChargeRatio: 0, runeDrawing: false, dashActive: false, dashProgress: 0, dashLocalRight: 0 } },
+    { label: 'run', state: { speedRatio: 1.35, airborne: false, spellCharging: false, spellChargeRatio: 0, lightningCharging: false, lightningChargeRatio: 0, runeDrawing: false, dashActive: false, dashProgress: 0, dashLocalRight: 0 } },
+    { label: 'fireball_charge', state: { speedRatio: 0.2, airborne: false, spellCharging: true, spellChargeRatio: 0.85, lightningCharging: false, lightningChargeRatio: 0, runeDrawing: false, dashActive: false, dashProgress: 0, dashLocalRight: 0 } },
+    { label: 'lightning_charge', state: { speedRatio: 0, airborne: false, spellCharging: false, spellChargeRatio: 0, lightningCharging: true, lightningChargeRatio: 0.9, runeDrawing: false, dashActive: false, dashProgress: 0, dashLocalRight: 0 } },
+  ];
+
+  for (const { label, state } of states) {
+    for (let f = 0; f < 20; f++) {
+      controller.update(f * 0.016, 0.016, state);
+    }
+    checkGripAndCrystal(label);
+  }
+
+  controller.triggerCastRecoil('fireball');
+  for (let f = 0; f < 6; f++) {
+    controller.update(1.0 + f * 0.016, 0.016, states[0].state);
+  }
+  checkGripAndCrystal('recoil');
+
+  camera.remove(controller.fpViewmodelRoot);
+  controller.dispose();
+});
+
+

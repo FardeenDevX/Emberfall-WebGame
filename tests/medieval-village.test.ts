@@ -373,11 +373,14 @@ test('applyMedievalModelToBuilding aligns Rapier wall colliders, clears passage 
     'Damaging house-1 must not mutate house-2 materials'
   );
 
-  const res2 = applyBuildingImpact(buildings, 'house-1', 40, impactPt, physics, debris);
+  const res2 = applyBuildingImpact(buildings, 'house-1', 42, impactPt, physics, debris);
   assert.equal(res2.newStage, 2);
+
+  const res3 = applyBuildingImpact(buildings, 'house-1', 48, impactPt, physics, debris);
+  assert.equal(res3.newStage, 3);
   const frontWallSection = house1.sections.find((s) => s.key === 'wall_front');
-  assert.equal(frontWallSection?.detached, true, 'Stage 2 detaches front wall section');
-  assert.equal(frontWallSection?.colliderHandles.length, 0, 'Stage 2 removes front wall Rapier collider');
+  assert.equal(frontWallSection?.detached, true, 'Stage 3 detaches front wall section');
+  assert.equal(frontWallSection?.colliderHandles.length, 0, 'Stage 3 removes front wall Rapier collider');
   assert.ok(debris.activeDebrisCount > 0, 'Detached GLB sections spawn dynamic Rapier debris');
 
   for (let step = 0; step < 60; step++) {
@@ -387,17 +390,20 @@ test('applyMedievalModelToBuilding aligns Rapier wall colliders, clears passage 
   const interiorDist = Math.hypot(interiorFoot.x - house1.center.x, interiorFoot.z - house1.center.z);
   assert.ok(interiorDist < 2.2, `Capsule must walk inside after front wall collapse (got ${interiorDist.toFixed(2)}m)`);
 
-  const res3 = applyBuildingImpact(buildings, 'house-1', 50, impactPt, physics, debris);
-  assert.equal(res3.newStage, 3);
-  assert.equal(res3.collapsedNow, true);
+  const res4 = applyBuildingImpact(buildings, 'house-1', 48, impactPt, physics, debris);
+  assert.equal(res4.newStage, 4);
+
+  const res5 = applyBuildingImpact(buildings, 'house-1', 60, impactPt, physics, debris);
+  assert.equal(res5.newStage, 5);
+  assert.equal(res5.collapsedNow, true);
   assert.equal(
     house1.floorboards.every((p) => p.broken && p.colliderHandle === null),
     true,
-    'Stage 3 collapse breaks all house-1 floorboards and removes their colliders'
+    'Stage 5 collapse breaks all house-1 floorboards and removes their colliders'
   );
   const winEntry = house1.damageMaterials!.find((m) => m.isWindow);
   if (winEntry) {
-    assert.equal(winEntry.mat.emissiveIntensity, 0, 'Stage 3 extinguishes window glow');
+    assert.equal(winEntry.mat.emissiveIntensity, 0, 'Stage 5 extinguishes window glow');
   }
 
   // Test instanced prop creation & assetUrl prefixing
@@ -423,8 +429,8 @@ test('applyMedievalModelToBuilding aligns Rapier wall colliders, clears passage 
   cleanup();
 });
 
-test('Fireball, Stormcall, and Arcane Rune each progress ALL 6 imported GLB houses through Stage 1, 2, and 3 collapse', async () => {
-  // 1. Fireball 3-shot full collapse across all 6 houses
+test('Fireball, Stormcall, and Arcane Rune each progress ALL 6 imported GLB houses through Stage 1..5 collapse', async () => {
+  // 1. Fireball multi-shot full collapse across all 6 houses (building-specific HP)
   {
     const { scene, physics, debris, audio, buildings, world, cleanup } = await createGlbVillageHarness();
     const fireballs = new FireballSystem(scene, physics, debris, audio);
@@ -440,7 +446,8 @@ test('Fireball, Stormcall, and Arcane Rune each progress ALL 6 imported GLB hous
         getStaffTipWorldPosition: (out: THREE.Vector3) => out.copy(stand).setY(1.6),
       } as unknown as Parameters<FireballSystem['releaseAndLaunch']>[1];
 
-      for (let shot = 1; shot <= 3; shot++) {
+      const seenStages = new Set<number>([b.damageStage]);
+      for (let shot = 1; shot <= 14 && b.damageStage < 5; shot++) {
         aimCameraAt(camera, stand.clone().setY(1.6), new THREE.Vector3(center.x, 1.8, center.z));
         (fireballs as unknown as { lastLaunchMs: number }).lastLaunchMs = -99999;
         assert.equal(fireballs.startCharge(100), true);
@@ -449,8 +456,10 @@ test('Fireball, Stormcall, and Arcane Rune each progress ALL 6 imported GLB hous
         for (let f = 0; f < 45; f++) {
           fireballs.update(0.02, 1 + f * 0.02, wizard, world);
         }
-        assert.equal(b.damageStage, shot, `Fireball shot ${shot} advances ${b.modelName} to Stage ${shot}`);
+        seenStages.add(b.damageStage);
       }
+      assert.equal(b.damageStage, 5, `Fireball collapses ${b.modelName} (${b.maxHealth} HP) to Stage 5`);
+      assert.ok(seenStages.size >= 4, `Fireball progresses ${b.modelName} across multiple stages (${Array.from(seenStages).join(',')})`);
       assert.equal(b.floorboards.every((p) => p.broken && p.colliderHandle === null), true);
     }
 
@@ -458,7 +467,7 @@ test('Fireball, Stormcall, and Arcane Rune each progress ALL 6 imported GLB hous
     cleanup();
   }
 
-  // 2. Stormcall Lightning 3-shot full collapse across all 6 houses
+  // 2. Stormcall Lightning multi-shot full collapse across all 6 houses
   {
     const { scene, physics, debris, audio, buildings, world, cleanup } = await createGlbVillageHarness();
     const lightning = new LightningSystem(scene, physics, debris, audio);
@@ -473,22 +482,25 @@ test('Fireball, Stormcall, and Arcane Rune each progress ALL 6 imported GLB hous
         getStaffTipWorldPosition: (out: THREE.Vector3) => out.copy(stand).setY(1.6),
       };
 
-      for (let shot = 1; shot <= 3; shot++) {
+      const seenStages = new Set<number>([b.damageStage]);
+      for (let shot = 1; shot <= 14 && b.damageStage < 5; shot++) {
         aimCameraAt(camera, stand.clone().setY(1.6), new THREE.Vector3(center.x, 1.8, center.z));
         (lightning as unknown as { lastCastMs: number }).lastCastMs = -99999;
         assert.equal(lightning.startCharge(100), true);
         lightning.update(0.4, 1, wizard);
         const res = lightning.releaseAndCast(camera, wizard, world, () => true);
         assert.equal(res?.damaged, true, `Stormcall shot ${shot} damages ${b.modelName}`);
-        assert.equal(b.damageStage, shot, `Stormcall shot ${shot} advances ${b.modelName} to Stage ${shot}`);
+        seenStages.add(b.damageStage);
       }
+      assert.equal(b.damageStage, 5, `Stormcall collapses ${b.modelName} (${b.maxHealth} HP) to Stage 5`);
+      assert.ok(seenStages.size >= 4, `Stormcall progresses ${b.modelName} across multiple stages (${Array.from(seenStages).join(',')})`);
     }
 
     lightning.dispose();
     cleanup();
   }
 
-  // 3. Arcane Rune 3-cast full collapse across all 6 houses
+  // 3. Arcane Rune multi-cast full collapse across all 6 houses
   {
     const { scene, physics, debris, audio, buildings, world, cleanup } = await createGlbVillageHarness();
     const runes = new ArcaneRuneSystem(scene, physics, debris, audio);
@@ -500,7 +512,8 @@ test('Fireball, Stormcall, and Arcane Rune each progress ALL 6 imported GLB hous
       const frontDir = new THREE.Vector3(0, 0, 1).applyQuaternion(b.group.quaternion);
       const stand = b.center.clone().addScaledVector(frontDir, 11);
 
-      for (let cast = 1; cast <= 3; cast++) {
+      const seenStages = new Set<number>([b.damageStage]);
+      for (let cast = 1; cast <= 16 && b.damageStage < 5; cast++) {
         aimCameraAt(camera, stand.clone().setY(1.6), new THREE.Vector3(center.x, 1.8, center.z));
         (runes as unknown as { lastCommitMs: number }).lastCommitMs = -99999;
         assert.equal(runes.startDrawing('pointer', 0.66, 0.5, 100), true);
@@ -511,8 +524,10 @@ test('Fireball, Stormcall, and Arcane Rune each progress ALL 6 imported GLB hous
         const committed = runes.commitDrawing(camera, world, () => true);
         assert.equal(committed.committed, true, `Rune cast ${cast} commits on ${b.modelName}`);
         runes.update(0.35, 1, camera);
-        assert.equal(b.damageStage, cast, `Arcane Rune cast ${cast} advances ${b.modelName} to Stage ${cast}`);
+        seenStages.add(b.damageStage);
       }
+      assert.equal(b.damageStage, 5, `Arcane Rune collapses ${b.modelName} (${b.maxHealth} HP) to Stage 5`);
+      assert.ok(seenStages.size >= 4, `Arcane Rune progresses ${b.modelName} across multiple stages (${Array.from(seenStages).join(',')})`);
     }
 
     runes.dispose();
@@ -658,7 +673,9 @@ test('real createVillageWorld supports TP & FP destruction across all 6 houses p
           getStaffTipWorldPosition: (out: THREE.Vector3) => out.copy(stand).setY(1.6),
         } as unknown as Parameters<FireballSystem['releaseAndLaunch']>[1];
 
-        for (let step = 1; step <= 3; step++) {
+        const hpBefore = b.health;
+        for (let step = 1; step <= 14 && b.damageStage < 5; step++) {
+          const prevHp = b.health;
           if (spell === 'fireball') {
             (fireballs as unknown as { lastLaunchMs: number }).lastLaunchMs = -99999;
             assert.equal(fireballs.startCharge(100), true);
@@ -678,18 +695,18 @@ test('real createVillageWorld supports TP & FP destruction across all 6 houses p
             assert.equal(runes.startDrawing('pointer', 0.66, 0.5, 100), true);
             for (let i = 1; i <= 14; i++) {
               const a = (i / 14) * Math.PI * 2;
-              runes.addDrawPoint(0.5 + Math.cos(a) * 0.16, 0.5 + Math.sin(a) * 0.16);
+              runes.addDrawPoint(0.5 + Math.cos(a) * 0.16, 0.5 + Math.sin(a) * 0.18);
             }
             const committed = runes.commitDrawing(camera, world, () => true);
             assert.equal(committed.committed, true, `[${mode}] Rune step ${step} must commit on ${b.modelName}`);
             runes.update(0.35, 1, camera);
           }
-          assert.equal(
-            b.damageStage,
-            step,
-            `[${mode}] ${spell} shot ${step} must advance ${b.modelName} to Stage ${step}`
+          assert.ok(
+            b.health < prevHp,
+            `[${mode}] ${spell} shot ${step} must reduce ${b.modelName} HP (${prevHp} -> ${b.health})`
           );
         }
+        assert.ok(b.health < hpBefore && b.damageStage === 5, `[${mode}] ${spell} collapses ${b.modelName} to Stage 5`);
       }
 
       // Check Rapier Inn approach & Gazebo / Sawmill / Stable open bay walkability in the live world
@@ -717,13 +734,13 @@ test('real createVillageWorld supports TP & FP destruction across all 6 houses p
       );
       void innRight;
 
-      // Gazebo center walkway at (-9.5, 22.0) along rotY=0.5 should be cleanly walkable end-to-end
-      const gazDir = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.5);
-      setPlayer(new THREE.Vector3(-9.5, 0.9, 22.0).addScaledVector(gazDir, 3.0));
+      // Gazebo center walkway at (12.0, 22.0) along rotY=-0.45 should be cleanly walkable end-to-end
+      const gazDir = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), -0.45);
+      setPlayer(new THREE.Vector3(12.0, 0.9, 22.0).addScaledVector(gazDir, 3.0));
       for (let i = 0; i < 65; i++) physics.movePlayer(-gazDir.x * 0.1, 0, -gazDir.z * 0.1);
       const gazEnd = physics.getPlayerFootPosition();
       assert.ok(
-        new THREE.Vector3(gazEnd.x, gazEnd.y, gazEnd.z).distanceTo(new THREE.Vector3(-9.5, 0, 22.0)) > 1.8,
+        new THREE.Vector3(gazEnd.x, gazEnd.y, gazEnd.z).distanceTo(new THREE.Vector3(12.0, 0, 22.0)) > 1.8,
         'Player walks cleanly through open Gazebo'
       );
 
