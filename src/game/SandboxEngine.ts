@@ -835,6 +835,10 @@ export class SandboxEngine {
     this.audio.playUiClick();
   }
 
+  public playUiHover(): void {
+    this.audio.playUiHover();
+  }
+
   public playGrimoireOpen(): void {
     this.audio?.playGrimoireOpen();
   }
@@ -1561,16 +1565,29 @@ export class SandboxEngine {
         this.nearbyInteractablePrompt =
           this.gatesAndDoors?.getNearestInteractable(this.wizard.root.position)?.prompt ?? null;
       } else {
-        // Title screen gentle scenic orbit over the expanded golden-hour village
+        // Cinematic dusk title framing: gentle arc along the sunlit south-east ridge,
+        // offset left of the village center so the square, cottages, and windmill rest
+        // clearly in the open right two-thirds of the viewport.
         this.wizard.setMovementState(0, false);
         this.wizard.setUpperBodyAimYawOffset(0, 0);
-        const orbitAngle = elapsed * 0.065;
-        this.camera.position.set(
-          Math.sin(orbitAngle) * 34,
-          14.5 + Math.sin(elapsed * 0.22) * 1.1,
-          Math.cos(orbitAngle) * 34
-        );
-        this.camera.lookAt(0, 2.5, -4);
+        const orbitAngle = 0.52 + Math.sin(elapsed * 0.075) * 0.34;
+        const radius = 32.5 + Math.sin(elapsed * 0.05) * 1.4;
+        const camX = Math.sin(orbitAngle) * radius;
+        const camZ = Math.cos(orbitAngle) * radius;
+        const camY = 11.4 + Math.sin(elapsed * 0.16) * 0.7;
+        this.camera.position.set(camX, camY, camZ);
+
+        // Shift look target slightly toward camera's local left to give the menu breathing room
+        const focalX = 0;
+        const focalY = 2.6;
+        const focalZ = -3.5;
+        const dx = focalX - camX;
+        const dz = focalZ - camZ;
+        const horizLen = Math.hypot(dx, dz) || 1;
+        const leftX = dz / horizLen;
+        const leftZ = -dx / horizLen;
+        const leftOffset = 6.2;
+        this.camera.lookAt(focalX + leftX * leftOffset, focalY, focalZ + leftZ * leftOffset);
         this.wizard.update(elapsed, delta);
       }
 

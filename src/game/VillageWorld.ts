@@ -10,17 +10,20 @@ import {
   disposeObjectResources,
   loadMedievalAssetBatch,
   medievalBuildingUrl,
+  medievalFantasyPropUrl,
   medievalPropUrl,
   trackObjectResources,
   type PropPlacement,
 } from './VillageAssets';
 import {
   BANNER_PLACEMENTS,
+  FANTASY_PROP_VIGNETTES,
   LANDMARK_PLACEMENTS,
   STALL_LOCATIONS,
   WORLD_LAYOUT,
   getWorldZoneName,
   isPointNearAnyStructure,
+  type FantasyPropModelName,
 } from './VillageLayout';
 
 export type { BuildingStructure, DestructibleTag };
@@ -1382,6 +1385,107 @@ export function createVillageWorld(
       console.error('Failed to load medieval village GLB pack; keeping procedural baseline.', error);
     });
 
+  // Load curated Fantasy Props MegaKit Batch 01 vignettes using the same GLTFLoader & batch helper
+  const fantasyModelNames = new Set<FantasyPropModelName>();
+  for (const spec of FANTASY_PROP_VIGNETTES) {
+    fantasyModelNames.add(spec.model);
+    if (spec.children) {
+      for (const child of spec.children) fantasyModelNames.add(child.model);
+    }
+  }
+  const fantasyAssetEntries = [...fantasyModelNames].map(
+    (name) => [name, medievalFantasyPropUrl(name)] as const
+  );
+
+  const fantasyReady = loadMedievalAssetBatch(loader, fantasyAssetEntries)
+    .then((assets) => {
+      if (disposed) {
+        assets.forEach((gltf) => disposeObjectResources(gltf.scene));
+        return;
+      }
+
+      const configureMeshes = (root: THREE.Object3D) => {
+        root.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.castShadow = !isSoftwareGl;
+            obj.receiveShadow = !isSoftwareGl;
+          }
+        });
+      };
+
+      for (const spec of FANTASY_PROP_VIGNETTES) {
+        const gltf = assets.get(spec.model);
+        if (!gltf) continue;
+
+        const baseY = groundHeightAt(spec.x, spec.z);
+        const inst = gltf.scene.clone(true);
+        inst.position.set(spec.x, baseY, spec.z);
+        inst.rotation.y = spec.rotY;
+        if (spec.scale && spec.scale !== 1) inst.scale.setScalar(spec.scale);
+        configureMeshes(inst);
+        trackObjectResources(inst, track, maxAniso);
+        tagObj(
+          inst,
+          { kind: 'prop', propName: spec.label, surfaceMaterial: spec.surfaceMaterial },
+          collidableTargets
+        );
+        group.add(inst);
+
+        if (spec.shadowScale) addContactShadow(spec.x, spec.z, spec.shadowScale);
+        if (spec.colliderHalfExtents) {
+          const [hx, hy, hz] = spec.colliderHalfExtents;
+          physics.addStaticBoxCollider(
+            spec.x,
+            baseY + (spec.colliderCenterY ?? hy),
+            spec.z,
+            hx,
+            hy,
+            hz,
+            spec.rotY
+          );
+        }
+
+        if (spec.children) {
+          const cosR = Math.cos(spec.rotY);
+          const sinR = Math.sin(spec.rotY);
+          for (const child of spec.children) {
+            const childGltf = assets.get(child.model);
+            if (!childGltf) continue;
+
+            const childInst = childGltf.scene.clone(true);
+            childInst.position.set(child.localX, child.localY, child.localZ);
+            if (child.localRotY) childInst.rotation.y = child.localRotY;
+            configureMeshes(childInst);
+            trackObjectResources(childInst, track, maxAniso);
+            tagObj(
+              childInst,
+              { kind: 'prop', propName: child.label, surfaceMaterial: child.surfaceMaterial },
+              collidableTargets
+            );
+            inst.add(childInst);
+
+            if (child.colliderHalfExtents) {
+              const [chx, chy, chz] = child.colliderHalfExtents;
+              const wx = spec.x + child.localX * cosR + child.localZ * sinR;
+              const wz = spec.z - child.localX * sinR + child.localZ * cosR;
+              physics.addStaticBoxCollider(
+                wx,
+                baseY + child.localY + (child.colliderCenterY ?? chy),
+                wz,
+                chx,
+                chy,
+                chz,
+                spec.rotY + (child.localRotY ?? 0)
+              );
+            }
+          }
+        }
+      }
+    })
+    .catch((error: unknown) => {
+      console.error('Failed to load Fantasy Props dressing vignettes; keeping baseline village.', error);
+    });
+
   // Wildflower Clusters & Grass Tufts across spacious meadows
   const tuftGeo = track(new THREE.ConeGeometry(0.14, 0.44, 4));
   const tuftCount = 320;
@@ -1616,7 +1720,7 @@ export function createVillageWorld(
     group,
     buildings,
     collidableTargets,
-    ready: Promise.all([treeModelsReady, bushModelsReady, medievalReady]).then(() => undefined),
+    ready: Promise.all([treeModelsReady, bushModelsReady, medievalReady, fantasyReady]).then(() => undefined),
     getZoneName,
     setQuality,
     update,

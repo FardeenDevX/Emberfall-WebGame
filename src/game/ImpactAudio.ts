@@ -88,6 +88,7 @@ export class ImpactAudioManager {
 
   private lastGrimoireToggleMs = 0;
   private lastGrimoirePageTurnMs = 0;
+  private lastUiHoverMs = 0;
   private lastImpactMs = 0;
   private lastCollapseMs = 0;
 
@@ -238,6 +239,14 @@ export class ImpactAudioManager {
 
   public playUiClick(): void {
     this.playAsset(SOUND_ASSETS.uiClick, 0.18, 0.96 + Math.random() * 0.08);
+  }
+
+  public playUiHover(): void {
+    if (this.muted || this.volume <= 0.01) return;
+    const t = nowMs();
+    if (t - this.lastUiHoverMs < 70) return;
+    this.lastUiHoverMs = t;
+    this.playAsset(SOUND_ASSETS.uiMouseRelease, 0.048, 1.2 + Math.random() * 0.08);
   }
 
   public playSpellSelection(): void {

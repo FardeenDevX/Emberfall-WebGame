@@ -16,6 +16,10 @@ export function medievalPropUrl(propName: string): string {
   return assetUrl(`${MEDIEVAL_BASE}/props/${propName}.glb`);
 }
 
+export function medievalFantasyPropUrl(propName: string): string {
+  return assetUrl(`${MEDIEVAL_BASE}/props/expansion/fantasy-props/Exports/glTF/${propName}.gltf`);
+}
+
 export function disposeObjectResources(root: THREE.Object3D): void {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();

@@ -1,7 +1,7 @@
 import {assetUrl} from './AssetPaths';
 import { GAME_CONFIG } from './GameConfig';
 
-export type ActiveModalId = 'none' | 'help' | 'settings' | 'grimoire';
+export type ActiveModalId = 'none' | 'help' | 'settings' | 'credits' | 'grimoire';
 
 export type GrimoirePageId =
   | 'index'

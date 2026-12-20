@@ -263,3 +263,350 @@ export function isPointNearAnyStructure(x: number, z: number, extraPadding = 2.5
   }
   return false;
 }
+
+export type FantasyPropModelName =
+  | 'Anvil_Log'
+  | 'Workbench'
+  | 'Workbench_Drawers'
+  | 'Bucket_Metal'
+  | 'FarmCrate_Apple'
+  | 'FarmCrate_Carrot'
+  | 'Chest_Wood'
+  | 'Table_Large'
+  | 'Chair_1'
+  | 'Potion_1'
+  | 'Potion_2'
+  | 'Book_Stack_1';
+
+export interface FantasyPropChildSpec {
+  model: FantasyPropModelName;
+  label: string;
+  surfaceMaterial: 'wood' | 'stone' | 'metal' | 'foliage';
+  localX: number;
+  localY: number;
+  localZ: number;
+  localRotY?: number;
+  colliderHalfExtents?: readonly [number, number, number];
+  colliderCenterY?: number;
+}
+
+export interface FantasyPropPlacementSpec {
+  id: string;
+  vignette: 'blacksmith-yard' | 'plaza-market' | 'tavern-courtyard' | 'herbalist-apothecary' | 'workyard-support';
+  model: FantasyPropModelName;
+  label: string;
+  surfaceMaterial: 'wood' | 'stone' | 'metal' | 'foliage';
+  x: number;
+  z: number;
+  rotY: number;
+  scale?: number;
+  shadowScale?: number;
+  colliderHalfExtents?: readonly [number, number, number];
+  colliderCenterY?: number;
+  children?: ReadonlyArray<FantasyPropChildSpec>;
+}
+
+/**
+ * Curated Fantasy Props MegaKit Batch 01 outdoor vignettes.
+ * Every placement clears building footprints, doorway corridors, main roads, existing props,
+ * fences, and the player spawn point. Small tabletop items and chairs are attached locally
+ * to their parent furniture so rotation and terrain height remain exact.
+ */
+export const FANTASY_PROP_VIGNETTES: ReadonlyArray<FantasyPropPlacementSpec> = [
+  // 1. Blacksmith Outdoor Workshop Yard (west of Blacksmith Forge, clear of doorway & barrel)
+  {
+    id: 'bs-workbench',
+    vignette: 'blacksmith-yard',
+    model: 'Workbench',
+    label: 'Blacksmith Workbench',
+    surfaceMaterial: 'wood',
+    x: 13.4,
+    z: -23.6,
+    rotY: 0.45,
+    shadowScale: 2.3,
+    colliderHalfExtents: [1.01, 0.45, 0.51],
+    colliderCenterY: 0.45,
+    children: [
+      {
+        // Authored with minY=0.884 and local origin matched to Workbench
+        model: 'Workbench_Drawers',
+        label: 'Tool Drawers',
+        surfaceMaterial: 'wood',
+        localX: 0,
+        localY: 0,
+        localZ: 0,
+      },
+    ],
+  },
+  {
+    id: 'bs-anvil-log',
+    vignette: 'blacksmith-yard',
+    model: 'Anvil_Log',
+    label: 'Smithing Anvil',
+    surfaceMaterial: 'metal',
+    x: 14.4,
+    z: -25.4,
+    rotY: 0.25,
+    shadowScale: 1.3,
+    colliderHalfExtents: [0.47, 0.54, 0.41],
+    colliderCenterY: 0.54,
+  },
+  {
+    id: 'bs-bucket',
+    vignette: 'blacksmith-yard',
+    model: 'Bucket_Metal',
+    label: 'Quench Bucket',
+    surfaceMaterial: 'metal',
+    x: 15.1,
+    z: -24.1,
+    rotY: 0.8,
+  },
+  {
+    id: 'bs-chest',
+    vignette: 'blacksmith-yard',
+    model: 'Chest_Wood',
+    label: 'Supply Chest',
+    surfaceMaterial: 'wood',
+    x: 13.2,
+    z: -21.2,
+    rotY: 1.35,
+    shadowScale: 1.5,
+    colliderHalfExtents: [0.64, 0.36, 0.38],
+    colliderCenterY: 0.36,
+  },
+
+  // 2. Village Plaza Market Produce Clusters (hugging the 4 diagonal stalls)
+  {
+    id: 'mkt-nw-apples',
+    vignette: 'plaza-market',
+    model: 'FarmCrate_Apple',
+    label: 'Apple Crate',
+    surfaceMaterial: 'wood',
+    x: -8.6,
+    z: -9.2,
+    rotY: 0.52,
+  },
+  {
+    id: 'mkt-nw-carrots',
+    vignette: 'plaza-market',
+    model: 'FarmCrate_Carrot',
+    label: 'Carrot Crate',
+    surfaceMaterial: 'wood',
+    x: -9.0,
+    z: -8.3,
+    rotY: 0.36,
+  },
+  {
+    id: 'mkt-ne-carrots',
+    vignette: 'plaza-market',
+    model: 'FarmCrate_Carrot',
+    label: 'Carrot Crate',
+    surfaceMaterial: 'wood',
+    x: 8.6,
+    z: -9.2,
+    rotY: -0.52,
+  },
+  {
+    id: 'mkt-ne-apples',
+    vignette: 'plaza-market',
+    model: 'FarmCrate_Apple',
+    label: 'Apple Crate',
+    surfaceMaterial: 'wood',
+    x: 9.0,
+    z: -8.3,
+    rotY: -0.4,
+  },
+  {
+    id: 'mkt-sw-apples',
+    vignette: 'plaza-market',
+    model: 'FarmCrate_Apple',
+    label: 'Apple Crate',
+    surfaceMaterial: 'wood',
+    x: -8.6,
+    z: 9.2,
+    rotY: -0.52,
+  },
+  {
+    id: 'mkt-sw-chest',
+    vignette: 'plaza-market',
+    model: 'Chest_Wood',
+    label: 'Merchant Chest',
+    surfaceMaterial: 'wood',
+    x: -4.8,
+    z: 9.4,
+    rotY: -0.35,
+    shadowScale: 1.5,
+    colliderHalfExtents: [0.64, 0.36, 0.38],
+    colliderCenterY: 0.36,
+  },
+  {
+    id: 'mkt-se-carrots',
+    vignette: 'plaza-market',
+    model: 'FarmCrate_Carrot',
+    label: 'Carrot Crate',
+    surfaceMaterial: 'wood',
+    x: 8.6,
+    z: 9.2,
+    rotY: 0.52,
+  },
+  {
+    id: 'mkt-se-apples',
+    vignette: 'plaza-market',
+    model: 'FarmCrate_Apple',
+    label: 'Apple Crate',
+    surfaceMaterial: 'wood',
+    x: 4.9,
+    z: 9.2,
+    rotY: 0.28,
+  },
+
+  // 3. Tavern Courtyard Outdoor Seating (north-east of Tavern Hall, clear of east doorway & bonfire)
+  {
+    id: 'tavern-table',
+    vignette: 'tavern-courtyard',
+    model: 'Table_Large',
+    label: 'Courtyard Table',
+    surfaceMaterial: 'wood',
+    x: -13.4,
+    z: -11.8,
+    rotY: 0.15,
+    shadowScale: 3.0,
+    colliderHalfExtents: [1.42, 0.41, 0.55],
+    colliderCenterY: 0.41,
+    children: [
+      {
+        model: 'Chair_1',
+        label: 'Wooden Chair',
+        surfaceMaterial: 'wood',
+        localX: -0.62,
+        localY: 0,
+        localZ: -0.92,
+        localRotY: 0,
+        colliderHalfExtents: [0.29, 0.56, 0.27],
+        colliderCenterY: 0.56,
+      },
+      {
+        model: 'Chair_1',
+        label: 'Wooden Chair',
+        surfaceMaterial: 'wood',
+        localX: 0.62,
+        localY: 0,
+        localZ: 0.92,
+        localRotY: Math.PI,
+        colliderHalfExtents: [0.29, 0.56, 0.27],
+        colliderCenterY: 0.56,
+      },
+      {
+        model: 'Book_Stack_1',
+        label: 'Tavern Ledger',
+        surfaceMaterial: 'wood',
+        localX: 0.85,
+        localY: 0.815,
+        localZ: -0.05,
+        localRotY: 0.4,
+      },
+    ],
+  },
+  {
+    id: 'tavern-chest',
+    vignette: 'tavern-courtyard',
+    model: 'Chest_Wood',
+    label: 'Tavern Storage Chest',
+    surfaceMaterial: 'wood',
+    x: -16.2,
+    z: -12.6,
+    rotY: 0.6,
+    shadowScale: 1.5,
+    colliderHalfExtents: [0.64, 0.36, 0.38],
+    colliderCenterY: 0.36,
+  },
+
+  // 4. Herbalist Outdoor Apothecary Table (north-west of Herbalist Hut, clear of E-W avenue & doorway)
+  {
+    id: 'herbalist-table',
+    vignette: 'herbalist-apothecary',
+    model: 'Table_Large',
+    label: 'Apothecary Table',
+    surfaceMaterial: 'wood',
+    x: 30.8,
+    z: -6.2,
+    rotY: -0.25,
+    shadowScale: 3.0,
+    colliderHalfExtents: [1.42, 0.41, 0.55],
+    colliderCenterY: 0.41,
+    children: [
+      {
+        model: 'Chair_1',
+        label: 'Wooden Chair',
+        surfaceMaterial: 'wood',
+        localX: 0,
+        localY: 0,
+        localZ: -0.92,
+        localRotY: 0,
+        colliderHalfExtents: [0.29, 0.56, 0.27],
+        colliderCenterY: 0.56,
+      },
+      {
+        model: 'Potion_1',
+        label: 'Herbal Vial',
+        surfaceMaterial: 'stone',
+        localX: -0.78,
+        localY: 0.815,
+        localZ: 0.14,
+      },
+      {
+        model: 'Potion_2',
+        label: 'Apothecary Flask',
+        surfaceMaterial: 'stone',
+        localX: -0.58,
+        localY: 0.815,
+        localZ: -0.06,
+      },
+      {
+        model: 'Book_Stack_1',
+        label: 'Herbology Tomes',
+        surfaceMaterial: 'wood',
+        localX: 0.72,
+        localY: 0.815,
+        localZ: 0.08,
+        localRotY: -0.35,
+      },
+    ],
+  },
+  {
+    id: 'herbalist-bucket',
+    vignette: 'herbalist-apothecary',
+    model: 'Bucket_Metal',
+    label: 'Water Bucket',
+    surfaceMaterial: 'metal',
+    x: 31.8,
+    z: -4.6,
+    rotY: 1.1,
+  },
+
+  // 5. Workyard Support Props (reusing loaded templates — zero extra network requests)
+  {
+    id: 'sawmill-workbench',
+    vignette: 'workyard-support',
+    model: 'Workbench',
+    label: 'Carpentry Bench',
+    surfaceMaterial: 'wood',
+    x: 34.4,
+    z: -14.6,
+    rotY: 0.35,
+    shadowScale: 2.3,
+    colliderHalfExtents: [1.01, 0.45, 0.51],
+    colliderCenterY: 0.45,
+  },
+  {
+    id: 'stable-bucket',
+    vignette: 'workyard-support',
+    model: 'Bucket_Metal',
+    label: 'Watering Bucket',
+    surfaceMaterial: 'metal',
+    x: 38.0,
+    z: 25.0,
+    rotY: -0.7,
+  },
+];
+

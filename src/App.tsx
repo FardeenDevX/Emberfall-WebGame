@@ -17,6 +17,7 @@ import { MainMenu } from './components/MainMenu';
 import { GameHUD } from './components/GameHUD';
 import { HowToPlayModal } from './components/HowToPlayModal';
 import { SettingsModal } from './components/SettingsModal';
+import { CreditsModal } from './components/CreditsModal';
 import { GrimoireModal } from './components/grimoire/GrimoireModal';
 
 const INITIAL_TELEMETRY: SandboxTelemetry = {
@@ -69,6 +70,7 @@ export default function App() {
   const [telemetry, setTelemetry] = useState<SandboxTelemetry>(INITIAL_TELEMETRY);
   const [activeModal, setActiveModal] = useState<ActiveModalId>('none');
   const [grimoirePageId, setGrimoirePageId] = useState<GrimoirePageId>('index');
+  const [hasEnteredVillage, setHasEnteredVillage] = useState(false);
 
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -162,6 +164,7 @@ export default function App() {
   }, []);
 
   const handleEnterVillage = () => {
+    setHasEnteredVillage(true);
     setActiveModal('none');
     engineRef.current?.setPlaying(true);
     engineRef.current?.requestPointerLock();
@@ -218,9 +221,13 @@ export default function App() {
       {!telemetry.playing && (
         <MainMenu
           ready={telemetry.ready}
+          hasEnteredVillage={hasEnteredVillage}
+          modalOpen={activeModal !== 'none'}
           onEnterVillage={handleEnterVillage}
           onOpenHelp={() => openExclusiveModal('help')}
           onOpenSettings={() => openExclusiveModal('settings')}
+          onOpenCredits={() => openExclusiveModal('credits')}
+          onButtonHover={() => engineRef.current?.playUiHover()}
         />
       )}
 
@@ -270,6 +277,8 @@ export default function App() {
           onResetCalibration={() => engineRef.current?.resetRuneCalibration()}
         />
       )}
+
+      {activeModal === 'credits' && <CreditsModal onClose={() => setActiveModal('none')} />}
 
       <GrimoireModal
         open={activeModal === 'grimoire'}
