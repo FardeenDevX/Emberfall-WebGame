@@ -91,6 +91,9 @@ export class ImpactAudioManager {
   private lastUiHoverMs = 0;
   private lastImpactMs = 0;
   private lastCollapseMs = 0;
+  private lastCreakMs = 0;
+  private lastLandingGlobalMs = 0;
+  private lastLandingByMaterial = new Map<SurfaceMaterial, number>();
 
   public updateSettings(
     muted: boolean,
@@ -734,6 +737,93 @@ export class ImpactAudioManager {
     this.playNoiseBurst(ctx, now + 0.14, 1050, 1.5, 0.34, vol * 0.55);
     this.playNoiseBurst(ctx, now + 0.3, 640, 1.1, 0.5, vol * 0.65, true);
     this.playTonePing(ctx, now, 88, 30, 0.62, 'triangle', vol * 0.36);
+  }
+
+  /**
+   * Subtle pre-collapse structural stress groan / masonry crack emitted right before
+   * an unsupported roof, upper wall, or chimney detaches under gravity.
+   */
+  public playStructuralCreak(material: SurfaceMaterial, distance = 12): void {
+    if (this.muted || this.volume <= 0.01) return;
+    const t = nowMs();
+    if (t - this.lastCreakMs < 220) return;
+    this.lastCreakMs = t;
+
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+
+    const now = ctx.currentTime;
+    const atten = Math.max(0.14, Math.min(1, 18 / Math.max(5, distance)));
+    const vol = 0.14 * this.volume * atten;
+
+    if (material === 'stone') {
+      this.playNoiseBurst(ctx, now, 520, 1.3, 0.18, vol * 0.85, true);
+      this.playTonePing(ctx, now, 118, 64, 0.14, 'triangle', vol * 0.45);
+    } else if (material === 'roof_tile') {
+      this.playNoiseBurst(ctx, now, 2100, 2.2, 0.11, vol * 0.62);
+    } else {
+      // Timber strain creak
+      this.playFilteredToneSweep(ctx, now, 165, 92, 0.24, 'sawtooth', 420, 220, vol * 0.55);
+      this.playNoiseBurst(ctx, now + 0.02, 860, 1.9, 0.14, vol * 0.45, true);
+    }
+  }
+
+  /**
+   * Throttled material-specific impact audio when falling debris or structural
+   * sections strike the ground/plinth. Never spams tiny duplicate collisions.
+   */
+  public playDebrisLanding(
+    material: SurfaceMaterial,
+    impactSpeed: number,
+    distance = 14,
+    isHeavyStructural = false
+  ): void {
+    if (this.muted || this.volume <= 0.01) return;
+    if (!isHeavyStructural && impactSpeed < 2.6) return;
+
+    const t = nowMs();
+    if (t - this.lastLandingGlobalMs < 95) return;
+    const lastMat = this.lastLandingByMaterial.get(material) ?? 0;
+    const matCooldown = isHeavyStructural ? 150 : 210;
+    if (t - lastMat < matCooldown) return;
+    this.lastLandingGlobalMs = t;
+    this.lastLandingByMaterial.set(material, t);
+
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+
+    const now = ctx.currentTime;
+    const atten = Math.max(0.12, Math.min(1, 20 / Math.max(5, distance)));
+    const speedNorm = Math.max(0.25, Math.min(1.0, impactSpeed / 9.5));
+    const heavyMult = isHeavyStructural ? 1.35 : 0.72;
+    const vol = 0.24 * speedNorm * heavyMult * this.volume * atten;
+
+    const assetUrlKey =
+      material === 'wood'
+        ? SOUND_ASSETS.impacts.wood
+        : material === 'metal'
+          ? SOUND_ASSETS.impacts.metal
+          : material === 'roof_tile'
+            ? SOUND_ASSETS.impacts.roof
+            : SOUND_ASSETS.impacts.stone;
+    const pitch = isHeavyStructural ? 0.72 + Math.random() * 0.12 : 0.92 + Math.random() * 0.26;
+    this.playAsset(assetUrlKey, Math.min(0.32, vol * 0.85), pitch);
+
+    if (material === 'stone') {
+      this.playTonePing(ctx, now, isHeavyStructural ? 96 : 124, 34, isHeavyStructural ? 0.28 : 0.14, 'sine', vol * 0.85);
+      this.playNoiseBurst(ctx, now, 340, 0.9, isHeavyStructural ? 0.34 : 0.18, vol * 0.78, true);
+    } else if (material === 'wood') {
+      this.playTonePing(ctx, now, isHeavyStructural ? 148 : 240, 72, 0.14, 'triangle', vol * 0.45);
+      this.playNoiseBurst(ctx, now, 980, 1.5, 0.16, vol * 0.65);
+    } else if (material === 'roof_tile') {
+      this.playNoiseBurst(ctx, now, 2650, 2.3, 0.1, vol * 0.7);
+      this.playTonePing(ctx, now + 0.015, 1480, 820, 0.06, 'triangle', vol * 0.32);
+    } else if (material === 'metal') {
+      this.playTonePing(ctx, now, 1180, 1120, 0.26, 'sine', vol * 0.4);
+      this.playTonePing(ctx, now, 1740, 1690, 0.18, 'triangle', vol * 0.24);
+    } else {
+      this.playNoiseBurst(ctx, now, 480, 0.9, 0.2, vol * 0.62, true);
+    }
   }
 
   public playExplosionBlast(power = 1.0, distance = 10): void {

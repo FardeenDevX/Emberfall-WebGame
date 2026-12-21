@@ -11,7 +11,13 @@ import {
   BuildingDamageResult,
   BuildingStructure,
   DestructibleTag,
+  detachBuildingSectionByKey,
 } from './VillageBuildings';
+import {
+  evaluateUnsupportedSections,
+  isStructuralDestructionBuilding,
+  PendingStructuralCollapse,
+} from './StructuralSupportGraph';
 
 export interface ExplosionSpec {
   origin: THREE.Vector3;
@@ -77,7 +83,13 @@ const _rayDir = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 const _closest = new THREE.Vector3();
 const _box = new THREE.Box3();
-const _chunkHalf = new THREE.Vector3(0.18, 0.14, 0.22);
+const _cascadeOrigin = new THREE.Vector3();
+const _cascadeBox = new THREE.Box3();
+const _cascadeCenter = new THREE.Vector3();
+const _masonryChunkHalf = new THREE.Vector3(0.19, 0.18, 0.19);
+const _timberChunkHalf = new THREE.Vector3(0.23, 0.07, 0.09);
+const _tileChunkHalf = new THREE.Vector3(0.16, 0.04, 0.17);
+const _scaledChunkHalf = new THREE.Vector3();
 
 /**
  * Pure distance-based explosion damage falloff in [0, 1].
@@ -148,6 +160,7 @@ export class ExplosionSystem {
   private particleTextures: ParticleTextureLibrary | null;
 
   private pendingChains: PendingChainBlast[] = [];
+  private pendingCollapses: PendingStructuralCollapse[] = [];
   private flipbooks: FlipbookOverlaySlot[] = [];
 
   private masonryChunkGeo = new THREE.DodecahedronGeometry(0.22, 0);
@@ -170,10 +183,15 @@ export class ExplosionSystem {
     this.debris = debris;
     this.audio = audio;
     this.particleTextures = particleTextures;
+    this.debris.attachAudio(audio);
   }
 
   public get pendingChainCount(): number {
     return this.pendingChains.length;
+  }
+
+  public get pendingCollapseCount(): number {
+    return this.pendingCollapses.length;
   }
 
   private sampleObstruction(
@@ -254,7 +272,10 @@ export class ExplosionSystem {
     normal: THREE.Vector3,
     count: number,
     material: SurfaceMaterial,
-    powerScale: number
+    powerScale: number,
+    blastRadius: number,
+    impulseForce: number,
+    persistChunks: boolean
   ): number {
     const maxChunks = Math.min(count, GAME_CONFIG.explosion.maxChunksPerBlast);
     let spawned = 0;
@@ -267,26 +288,36 @@ export class ExplosionSystem {
       const isTile = material === 'roof_tile' || i % 4 === 2;
       const geo = isTile ? this.tileChunkGeo : isWood ? this.timberChunkGeo : this.masonryChunkGeo;
       const mat = isTile ? this.tileMat : isWood ? this.timberMat : this.masonryMat;
+      const baseHalf = isTile ? _tileChunkHalf : isWood ? _timberChunkHalf : _masonryChunkHalf;
+
       const mesh = new THREE.Mesh(geo, mat);
       const angle = (i / Math.max(1, maxChunks)) * Math.PI * 2 + Math.random() * 0.6;
-      const rOff = 0.25 + Math.random() * 0.45;
+      const rOff = 0.25 + Math.random() * 0.52;
       mesh.position.set(
         origin.x + Math.cos(angle) * rOff + normal.x * 0.22,
         Math.max(0.32, origin.y + 0.25 + Math.random() * 0.35),
         origin.z + Math.sin(angle) * rOff + normal.z * 0.22
       );
       mesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
-      const sc = 0.78 + Math.random() * 0.52;
+      const sc = isWood ? 0.85 + Math.random() * 0.62 : 0.78 + Math.random() * 0.52;
       mesh.scale.setScalar(sc);
       this.scene.add(mesh);
 
+      // Match Rapier collision box half-extents precisely to rendered chunk geometry * scale
+      _scaledChunkHalf.copy(baseHalf).multiplyScalar(sc);
+
       const ok = this.debris.spawnDynamicDebris(
         mesh,
-        _chunkHalf,
+        _scaledChunkHalf,
         origin,
         4.4 + powerScale * 2.2,
         isTile ? 'roof_tile' : isWood ? 'wood' : 'stone',
-        normal
+        normal,
+        {
+          blastRadius,
+          impulseForce,
+          persistAsRubble: persistChunks && (isWood || !isTile || i % 2 === 0),
+        }
       );
       if (ok) spawned += 1;
     }
@@ -303,13 +334,25 @@ export class ExplosionSystem {
     const losCheck = spec.losCheck ?? true;
     const chainDepth = spec.chainDepth ?? 0;
 
-    // 1. Visual burst + dedicated Fireball Burst or Spellspark flipbook overlay + camera shake
+    if (ctx.playerPosition) {
+      this.debris.setListenerPosition(ctx.playerPosition);
+    }
+
+    const isChargedOrHeavy =
+      powerScale >= 1.25 || spec.source === 'keg' || spec.radius >= 5.8;
+
+    // 1. Multi-layer visual burst + shockwave + dedicated Fireball Burst / Spellspark flipbook overlay + camera shake
     this.debris.spawnImpactFX(
       origin,
       normal,
       material,
       powerScale,
-      spec.allowScorch ?? true
+      spec.allowScorch ?? true,
+      {
+        blastRadius: spec.radius,
+        isCharged: isChargedOrHeavy,
+        spawnGroundFire: isChargedOrHeavy && origin.y <= 3.6,
+      }
     );
     const overlayScale = Math.min(1.8, powerScale * 0.92);
     if (spec.source === 'fireball') {
@@ -391,7 +434,12 @@ export class ExplosionSystem {
         origin,
         this.physics,
         this.debris,
-        normal
+        normal,
+        {
+          blastRadius: spec.radius,
+          impulseForce,
+          obstruction,
+        }
       );
       affectedBuildings.push({
         buildingId: b.id,
@@ -404,8 +452,33 @@ export class ExplosionSystem {
       if (result.collapsedNow) {
         this.audio.playBuildingCollapse();
         this.debris.addCameraShake(0.55);
+        this.debris.spawnGroundDustRing(b.center, 5.4);
+        this.debris.spawnRadialGroundDustWave(b.center.x, b.center.z, Math.max(1.2, powerScale), 6);
+        this.debris.spawnGroundFire(b.center, Math.max(1.15, powerScale * 0.95));
+        // Clear any pending staggered collapses since Stage 5 already detached all remaining pieces
+        for (let ci = this.pendingCollapses.length - 1; ci >= 0; ci--) {
+          if (this.pendingCollapses[ci].buildingId === b.id) {
+            this.pendingCollapses.splice(ci, 1);
+          }
+        }
       } else if (result.stageChanged) {
         this.debris.addCameraShake(0.32);
+        this.debris.spawnGroundDustRing(origin, 2.9);
+      }
+
+      // V2 Unified: queue staggered, gravity-driven structural support cascades for all 6 modular houses
+      if (
+        !result.collapsedNow &&
+        isStructuralDestructionBuilding(b.id)
+      ) {
+        const queuedKeys = new Set<string>();
+        for (const pc of this.pendingCollapses) {
+          if (pc.buildingId === b.id) queuedKeys.add(pc.sectionKey);
+        }
+        const newlyUnsupported = evaluateUnsupportedSections(b, origin, queuedKeys);
+        for (const item of newlyUnsupported) {
+          this.pendingCollapses.push(item);
+        }
       }
     }
 
@@ -446,7 +519,7 @@ export class ExplosionSystem {
       }
     }
 
-    // 7. Spawn bounded physical masonry/wood/tile rubble chunks
+    // 7. Spawn bounded physical masonry/wood/tile rubble chunks matching rendered geometry
     const chunksRequested =
       spec.spawnDebrisChunks ??
       Math.round(THREE.MathUtils.clamp(powerScale * 4, 2, GAME_CONFIG.explosion.maxChunksPerBlast));
@@ -455,7 +528,10 @@ export class ExplosionSystem {
       normal,
       chunksRequested,
       material,
-      powerScale
+      powerScale,
+      spec.radius,
+      impulseForce,
+      affectedBuildings.length > 0
     );
 
     // 8. Optional player close-range blast recoil & hit-reaction callback
@@ -513,7 +589,57 @@ export class ExplosionSystem {
       }
     }
 
-    // Advance Spellspark flipbook overlays
+    if (ctx.playerPosition) {
+      this.debris.setListenerPosition(ctx.playerPosition);
+    }
+
+    // Advance staggered structural support-graph collapse cascades across all modular houses
+    for (let i = this.pendingCollapses.length - 1; i >= 0; i--) {
+      const pc = this.pendingCollapses[i];
+      pc.delaySec -= delta;
+      const b = ctx.buildings.find((item) => item.id === pc.buildingId);
+      const sec = b?.sections.find((s) => s.key === pc.sectionKey);
+      if (!b || !sec || sec.detached) {
+        this.pendingCollapses.splice(i, 1);
+        continue;
+      }
+
+      if (!pc.creakDustEmitted && pc.delaySec <= 0.12) {
+        pc.creakDustEmitted = true;
+        _cascadeBox.setFromObject(sec.mesh);
+        if (!_cascadeBox.isEmpty()) {
+          _cascadeBox.getCenter(_cascadeCenter);
+          this.debris.spawnSmokePuff(_cascadeCenter);
+          const dist = ctx.playerPosition
+            ? _cascadeCenter.distanceTo(ctx.playerPosition)
+            : 14;
+          this.audio.playStructuralCreak(sec.material, dist);
+        }
+      }
+
+      if (pc.delaySec <= 0) {
+        this.pendingCollapses.splice(i, 1);
+        _cascadeOrigin.set(pc.sourceImpactPoint.x, pc.sourceImpactPoint.y, pc.sourceImpactPoint.z);
+        const detached = detachBuildingSectionByKey(
+          ctx.buildings,
+          pc.buildingId,
+          pc.sectionKey,
+          _cascadeOrigin,
+          this.physics,
+          this.debris,
+          {
+            gravityDropOnly: true,
+            persistAsRubble: true,
+            parkInsteadOfHide: true,
+          }
+        );
+        if (detached) {
+          this.debris.addCameraShake(pc.tier === 2 ? 0.18 : 0.1);
+        }
+      }
+    }
+
+    // Advance Fireball Burst / Spellspark flipbook overlays
     for (let i = this.flipbooks.length - 1; i >= 0; i--) {
       const fb = this.flipbooks[i];
       fb.age += delta;
@@ -531,14 +657,23 @@ export class ExplosionSystem {
     }
   }
 
-  public dispose(): void {
+  /**
+   * Flushes all pending chain blasts, support-graph collapse queues, and active
+   * flipbook overlays without disposing shared chunk geometries/materials.
+   */
+  public reset(): void {
     this.pendingChains = [];
+    this.pendingCollapses = [];
     for (const fb of this.flipbooks) {
       this.scene.remove(fb.sprite);
       fb.mat.dispose();
       fb.tex.dispose();
     }
     this.flipbooks = [];
+  }
+
+  public dispose(): void {
+    this.reset();
     this.masonryChunkGeo.dispose();
     this.timberChunkGeo.dispose();
     this.tileChunkGeo.dispose();

@@ -9,6 +9,7 @@ import {
   computeBuildingStageFromRatio,
   getBuildingDestructionSpec,
 } from './BuildingDestructionRegistry';
+import { isStructuralDestructionBuilding } from './StructuralSupportGraph';
 
 export type BuildingDamageStage = 0 | 1 | 2 | 3 | 4 | 5;
 
@@ -21,7 +22,7 @@ export interface DestructibleTag {
   surfaceMaterial: SurfaceMaterial;
 }
 
-interface BuildingSection {
+export interface BuildingSection {
   key: string;
   mesh: THREE.Object3D;
   halfExtents: THREE.Vector3;
@@ -915,25 +916,47 @@ export function applyFloorboardImpact(
   return false;
 }
 
+export interface DetachSectionOptions {
+  collapseDropOnly?: boolean;
+  normalPush?: THREE.Vector3;
+  persistAsRubble?: boolean;
+  gravityDropOnly?: boolean;
+  isStructuralSection?: boolean;
+  noSelfCollision?: boolean;
+  blastRadius?: number;
+  impulseForce?: number;
+  parkInsteadOfHide?: boolean;
+}
+
 function detachSection(
   section: BuildingSection,
   impactPoint: THREE.Vector3,
   physics: PhysicsWorld,
   debris: DebrisManager,
   collapseDropOnly = false,
-  normalPush?: THREE.Vector3
+  normalPush?: THREE.Vector3,
+  opts?: DetachSectionOptions
 ): void {
   if (section.detached) return;
   section.detached = true;
 
+  const hadColliders = section.colliderHandles.length > 0;
   for (const h of section.colliderHandles) {
     physics.removeCollider(h);
   }
   section.colliderHandles.length = 0;
+  if (hadColliders && opts?.isStructuralSection) {
+    debris.wakeNearbyDebris(impactPoint, 10.0);
+  }
 
   if (collapseDropOnly && debris.activeDebrisCount >= GAME_CONFIG.destruction.maxActiveDebris - 4) {
-    // When near the 32-body cap, cleanly drop/hide minor trim so primary roof/walls stay physical
-    section.mesh.visible = false;
+    if (opts?.parkInsteadOfHide) {
+      // Prototype V2: keep destroyed sections recognizable as settled rubble around the plinth
+      debris.parkStaticRubble(section.mesh, impactPoint, 0.24);
+    } else {
+      // When near the 32-body cap, cleanly drop/hide minor trim so primary roof/walls stay physical
+      section.mesh.visible = false;
+    }
     return;
   }
 
@@ -943,8 +966,52 @@ function detachSection(
     impactPoint,
     section.upwardBoost,
     section.material,
-    normalPush
+    normalPush,
+    {
+      blastRadius: opts?.blastRadius,
+      impulseForce: opts?.impulseForce,
+      persistAsRubble: opts?.persistAsRubble ?? true,
+      gravityDropOnly: opts?.gravityDropOnly,
+      isStructuralSection: opts?.isStructuralSection,
+      noSelfCollision: opts?.noSelfCollision,
+    }
   );
+}
+
+/**
+ * Detaches a specific named structural section under gravity-driven structural
+ * failure (used by the V2 support-graph cascade system).
+ */
+export function detachBuildingSectionByKey(
+  buildings: BuildingStructure[],
+  buildingId: string,
+  sectionKey: string,
+  impactPoint: THREE.Vector3,
+  physics: PhysicsWorld,
+  debris: DebrisManager,
+  opts?: DetachSectionOptions
+): boolean {
+  const b = buildings.find((item) => item.id === buildingId);
+  if (!b) return false;
+  const s = b.sections.find((sec) => sec.key === sectionKey);
+  if (!s || s.detached) return false;
+  s.health = 0;
+  const useStructuralV2 = isStructuralDestructionBuilding(buildingId);
+  detachSection(s, impactPoint, physics, debris, opts?.collapseDropOnly ?? false, opts?.normalPush, {
+    ...opts,
+    persistAsRubble: opts?.persistAsRubble ?? true,
+    gravityDropOnly: opts?.gravityDropOnly ?? true,
+    parkInsteadOfHide: opts?.parkInsteadOfHide ?? useStructuralV2,
+    isStructuralSection: opts?.isStructuralSection ?? useStructuralV2,
+    noSelfCollision: opts?.noSelfCollision ?? useStructuralV2,
+  });
+  return true;
+}
+
+export interface BuildingImpactOptions {
+  blastRadius?: number;
+  impulseForce?: number;
+  obstruction?: number;
 }
 
 export function applyBuildingImpact(
@@ -954,7 +1021,8 @@ export function applyBuildingImpact(
   impactPoint: THREE.Vector3,
   physics: PhysicsWorld,
   debris: DebrisManager,
-  normalPush?: THREE.Vector3
+  normalPush?: THREE.Vector3,
+  impactOpts?: BuildingImpactOptions
 ): BuildingDamageResult {
   const b = buildings.find((item) => item.id === buildingId);
   if (!b) {
@@ -1037,6 +1105,22 @@ export function applyBuildingImpact(
   }
 
   // Execute section detachments for every stage crossed so heavy blasts never skip structural states
+  const useStructuralV2 = isStructuralDestructionBuilding(b.id);
+  const obstruction = impactOpts?.obstruction ?? 1.0;
+  const baseDetachOpts: DetachSectionOptions = {
+    persistAsRubble: true,
+    parkInsteadOfHide: useStructuralV2,
+    isStructuralSection: useStructuralV2,
+    noSelfCollision: useStructuralV2,
+    blastRadius: useStructuralV2
+      ? (impactOpts?.blastRadius ?? GAME_CONFIG.explosion.baseFireballRadius)
+      : undefined,
+    impulseForce:
+      useStructuralV2 && impactOpts?.impulseForce !== undefined
+        ? impactOpts.impulseForce * THREE.MathUtils.clamp(obstruction, 0.35, 1.0)
+        : undefined,
+  };
+
   if (stageChanged) {
     if (prevStage < 2 && nextStage >= 2) {
       // Stage 2: Loose roof tile clusters / minor trim nearest the blast detach
@@ -1047,7 +1131,7 @@ export function applyBuildingImpact(
         .slice(0, 2)
         .forEach(({ s }) => {
           s.health = 0;
-          detachSection(s, impactPoint, physics, debris, false, normalPush);
+          detachSection(s, impactPoint, physics, debris, false, normalPush, baseDetachOpts);
         });
     }
 
@@ -1060,7 +1144,7 @@ export function applyBuildingImpact(
 
       if (intactWalls[0]) {
         intactWalls[0].s.health = 0;
-        detachSection(intactWalls[0].s, impactPoint, physics, debris, false, normalPush);
+        detachSection(intactWalls[0].s, impactPoint, physics, debris, false, normalPush, baseDetachOpts);
       }
 
       const intactRoofs = b.sections
@@ -1074,7 +1158,7 @@ export function applyBuildingImpact(
 
       if (intactRoofs[0]) {
         intactRoofs[0].s.health = 0;
-        detachSection(intactRoofs[0].s, impactPoint, physics, debris, false, normalPush);
+        detachSection(intactRoofs[0].s, impactPoint, physics, debris, false, normalPush, baseDetachOpts);
       }
     }
 
@@ -1087,7 +1171,7 @@ export function applyBuildingImpact(
 
       if (intactUppers[0]) {
         intactUppers[0].s.health = 0;
-        detachSection(intactUppers[0].s, impactPoint, physics, debris, false, normalPush);
+        detachSection(intactUppers[0].s, impactPoint, physics, debris, false, normalPush, baseDetachOpts);
       }
 
       const intactOppositeRoof = b.sections
@@ -1101,7 +1185,7 @@ export function applyBuildingImpact(
 
       if (intactOppositeRoof[0]) {
         intactOppositeRoof[0].s.health = 0;
-        detachSection(intactOppositeRoof[0].s, impactPoint, physics, debris, false, normalPush);
+        detachSection(intactOppositeRoof[0].s, impactPoint, physics, debris, false, normalPush, baseDetachOpts);
       }
 
       b.sections
@@ -1111,20 +1195,20 @@ export function applyBuildingImpact(
         .slice(0, 2)
         .forEach(({ s }) => {
           s.health = 0;
-          detachSection(s, impactPoint, physics, debris, false, normalPush);
+          detachSection(s, impactPoint, physics, debris, false, normalPush, baseDetachOpts);
         });
     }
 
     if (nextStage === 5) {
       collapsedNow = true;
-      // Stage 5: Final collapse — detach priority 1 & 2 pieces into bounded rubble, cull excess minor trim
+      // Stage 5: Final collapse — detach priority 1 & 2 pieces into bounded rubble, park/cull excess minor trim
       const remaining = b.sections
         .filter((s) => !s.detached)
         .sort((a, b2) => a.priority - b2.priority);
 
       for (const s of remaining) {
         s.health = 0;
-        detachSection(s, impactPoint, physics, debris, s.priority >= 2, normalPush);
+        detachSection(s, impactPoint, physics, debris, s.priority >= 2, normalPush, baseDetachOpts);
       }
 
       // Break remaining intact floorboards too on full collapse
@@ -1141,7 +1225,8 @@ export function applyBuildingImpact(
             impactPoint,
             3.8,
             'wood',
-            normalPush
+            normalPush,
+            { persistAsRubble: useStructuralV2 }
           );
         }
       }
@@ -1392,14 +1477,28 @@ export function applyRuneGlyphBlast(
   };
 }
 
+const _ruinAftermathAge = new WeakMap<BuildingStructure, number>();
+
 export function updateDamagedBuildingsSmoke(
   buildings: BuildingStructure[],
   delta: number,
   debris: DebrisManager
 ): void {
   for (const b of buildings) {
-    if (b.damageStage === 0) continue;
+    if (b.damageStage === 0) {
+      _ruinAftermathAge.delete(b);
+      continue;
+    }
+    let ruinAge = 0;
+    if (b.damageStage === 5) {
+      ruinAge = (_ruinAftermathAge.get(b) ?? 0) + delta;
+      _ruinAftermathAge.set(b, ruinAge);
+    }
     b.smokeTimer += delta;
+    // Stage 5 ruins smolder richly right after collapse, then taper gracefully so long-lived
+    // scenes stay crisp and performant without endless heavy smoke.
+    const ruinTaper =
+      b.damageStage === 5 ? THREE.MathUtils.clamp(ruinAge / 18.0, 0, 1) : 0;
     const interval =
       b.damageStage === 1
         ? 0.65
@@ -1409,15 +1508,21 @@ export function updateDamagedBuildingsSmoke(
             ? 0.32
             : b.damageStage === 4
               ? 0.24
-              : 0.42;
+              : THREE.MathUtils.lerp(0.36, 1.45, ruinTaper);
     if (b.smokeTimer >= interval) {
       b.smokeTimer = 0;
       _smokePos.set(
         b.center.x + (Math.random() - 0.5) * 4.4,
-        b.damageStage === 5 ? 0.9 : 3.4 + Math.random() * 1.8,
+        b.damageStage === 5 ? 0.85 : 3.4 + Math.random() * 1.8,
         b.center.z + (Math.random() - 0.5) * 3.8
       );
       debris.spawnSmokePuff(_smokePos);
+      const emberChance =
+        b.damageStage === 5 ? THREE.MathUtils.lerp(0.72, 0.16, ruinTaper) : 0.42;
+      if (b.damageStage >= 4 && Math.random() < emberChance) {
+        _smokePos.y = b.damageStage === 5 ? 0.42 : 2.1 + Math.random() * 1.4;
+        debris.spawnEmberPuff(_smokePos);
+      }
     }
   }
 }

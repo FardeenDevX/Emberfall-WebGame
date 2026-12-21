@@ -52,6 +52,9 @@ export default defineConfig(() => {
     },
 
     server: {
+      // Allow requests forwarded through the cloud preview proxy.
+      allowedHosts: true as const,
+
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify this behaviour.
       hmr: process.env.DISABLE_HMR !== "true",

@@ -1,14 +1,111 @@
 import * as THREE from 'three';
 import { GAME_CONFIG } from './GameConfig';
-import { SurfaceMaterial } from './ImpactAudio';
+import { ImpactAudioManager, SurfaceMaterial } from './ImpactAudio';
 import { DynamicDebrisBody, PhysicsWorld } from './PhysicsWorld';
 import type { ParticleTextureLibrary } from './ParticleTextureLibrary';
+
+export interface MaterialPhysicsProfile {
+  density: number;
+  friction: number;
+  restitution: number;
+  linearDamping: number;
+  angularDamping: number;
+  torqueFactor: number;
+  minBounceDustSpeed: number;
+}
+
+export const MATERIAL_PHYSICS_PROFILES: Readonly<Record<SurfaceMaterial, MaterialPhysicsProfile>> = {
+  stone: {
+    density: 2.35,
+    friction: 0.92,
+    restitution: 0.1,
+    linearDamping: 0.34,
+    angularDamping: 0.48,
+    torqueFactor: 0.42,
+    minBounceDustSpeed: 2.4,
+  },
+  wood: {
+    density: 0.95,
+    friction: 0.72,
+    restitution: 0.22,
+    linearDamping: 0.22,
+    angularDamping: 0.28,
+    torqueFactor: 0.85,
+    minBounceDustSpeed: 3.1,
+  },
+  roof_tile: {
+    density: 1.35,
+    friction: 0.68,
+    restitution: 0.16,
+    linearDamping: 0.26,
+    angularDamping: 0.3,
+    torqueFactor: 0.78,
+    minBounceDustSpeed: 2.8,
+  },
+  metal: {
+    density: 3.1,
+    friction: 0.62,
+    restitution: 0.26,
+    linearDamping: 0.2,
+    angularDamping: 0.26,
+    torqueFactor: 0.6,
+    minBounceDustSpeed: 2.6,
+  },
+  ground: {
+    density: 1.9,
+    friction: 0.88,
+    restitution: 0.12,
+    linearDamping: 0.3,
+    angularDamping: 0.42,
+    torqueFactor: 0.48,
+    minBounceDustSpeed: 2.6,
+  },
+  foliage: {
+    density: 0.45,
+    friction: 0.65,
+    restitution: 0.2,
+    linearDamping: 0.45,
+    angularDamping: 0.42,
+    torqueFactor: 0.9,
+    minBounceDustSpeed: 99,
+  },
+};
+
+export interface DebrisSpawnOptions {
+  /** Explosion radius used for true radial distance falloff. */
+  blastRadius?: number;
+  /** Peak impulse speed scale before falloff & mass scaling. */
+  impulseForce?: number;
+  /** When true, piece converts into persistent static rubble after settling instead of shrinking away. */
+  persistAsRubble?: boolean;
+  /** When true, piece tips and falls primarily under gravity (for unsupported structural cascades). */
+  gravityDropOnly?: boolean;
+  /** When true, marks a major building section so small chunks cannot evict it and it topples weightily. */
+  isStructuralSection?: boolean;
+  /** When true, collides against terrain/static world without self-depenetration explosions against overlapping sibling sections. */
+  noSelfCollision?: boolean;
+  /** Optional deterministic seed offset for torque asymmetry (tests / reproducible cascades). */
+  jitterSeed?: number;
+}
 
 interface ActiveDebris {
   mesh: THREE.Object3D;
   body: DynamicDebrisBody;
   age: number;
   maxAge: number;
+  halfY: number;
+  material: SurfaceMaterial;
+  persistAsRubble: boolean;
+  isStructuralSection: boolean;
+  settledTimer: number;
+  lastVelY: number;
+  impactDustEmitted: boolean;
+}
+
+interface StaticRubbleItem {
+  mesh: THREE.Object3D;
+  age: number;
+  isStructuralSection: boolean;
 }
 
 interface ParticlePiece {
@@ -67,6 +164,25 @@ interface ScorchDecal {
   age: number;
 }
 
+interface GroundFirePocket {
+  group: THREE.Group;
+  flameMesh: THREE.Mesh;
+  flameMat: THREE.MeshBasicMaterial;
+  glowMesh: THREE.Mesh;
+  glowMat: THREE.MeshBasicMaterial;
+  age: number;
+  maxAge: number;
+  baseScale: number;
+  flickerPhase: number;
+  puffTimer: number;
+}
+
+export interface ImpactFXOptions {
+  blastRadius?: number;
+  spawnGroundFire?: boolean;
+  isCharged?: boolean;
+}
+
 const _worldPos = new THREE.Vector3();
 const _worldQuat = new THREE.Quaternion();
 const _dir = new THREE.Vector3();
@@ -81,8 +197,192 @@ const _invQuat = new THREE.Quaternion();
 const _localOffset = new THREE.Vector3();
 const _aetherOrigin = new THREE.Vector3();
 const _aetherNormal = new THREE.Vector3();
+const _dustOrigin = new THREE.Vector3();
+const _dustNormal = new THREE.Vector3(0, 1, 0);
+const _emberNormal = new THREE.Vector3();
 const SCORCH_MARK_LIFETIME_SEC = 6;
 const SCORCH_MARK_FADE_START_SEC = 2.5;
+const MAX_STATIC_RUBBLE = 48;
+const MAX_RINGS = 24;
+const MAX_GROUND_FIRES = 10;
+const SETTLE_MIN_AGE_SEC = 1.25;
+const SETTLE_HOLD_SEC = 0.65;
+const SETTLE_LINVEL_SQ = 0.28 * 0.28;
+const SETTLE_ANGVEL_SQ = 0.34 * 0.34;
+const SETTLE_MAX_BOTTOM_Y = 0.95;
+const MAX_IMPACT_DUST_PARTICLES = 64;
+
+function seededUnit(seed: number): number {
+  const s = Math.sin(seed * 127.1 + 311.7) * 43758.5453123;
+  return (s - Math.floor(s)) * 2 - 1;
+}
+
+/**
+ * Computes material-aware linear & angular blast impulses using true distance
+ * falloff and a physical lever-arm cross product (r x F) across the piece extent.
+ */
+export function computeDebrisBlastResponse(params: {
+  pieceCenter: { x: number; y: number; z: number };
+  impactOrigin: { x: number; y: number; z: number };
+  halfExtents: { x: number; y: number; z: number };
+  upwardBoost: number;
+  material: SurfaceMaterial;
+  normalImpulseDir?: { x: number; y: number; z: number };
+  blastRadius?: number;
+  impulseForce?: number;
+  gravityDropOnly?: boolean;
+  isStructuralSection?: boolean;
+  jitterValues?: [number, number, number];
+}): {
+  mass: number;
+  falloff: number;
+  impulse: { x: number; y: number; z: number };
+  torqueImpulse: { x: number; y: number; z: number };
+  profile: MaterialPhysicsProfile;
+} {
+  const profile = MATERIAL_PHYSICS_PROFILES[params.material] ?? MATERIAL_PHYSICS_PROFILES.wood;
+  const volume = Math.max(0.05, params.halfExtents.x * params.halfExtents.y * params.halfExtents.z * 8);
+  const mass = volume * profile.density;
+
+  let dx = params.pieceCenter.x - params.impactOrigin.x;
+  let dy = params.pieceCenter.y - params.impactOrigin.y;
+  let dz = params.pieceCenter.z - params.impactOrigin.z;
+  const rawDist = Math.hypot(dx, dy, dz);
+  if (rawDist < 0.001) {
+    dx = params.jitterValues ? params.jitterValues[0] : (Math.random() - 0.5) * 2;
+    dy = 0.5;
+    dz = params.jitterValues ? params.jitterValues[2] : (Math.random() - 0.5) * 2;
+  }
+  const len = Math.hypot(dx, dy, dz) || 1;
+  const dirX = dx / len;
+  const dirY = dy / len;
+  const dirZ = dz / len;
+
+  const jx = params.jitterValues ? params.jitterValues[0] : (Math.random() - 0.5) * 2;
+  const jy = params.jitterValues ? params.jitterValues[1] : (Math.random() - 0.5) * 2;
+  const jz = params.jitterValues ? params.jitterValues[2] : (Math.random() - 0.5) * 2;
+
+  // Distance falloff: closer fragments fly strongly; distant fragments still react but gentler
+  let falloff = 1.0;
+  if (params.blastRadius && params.blastRadius > 0.01) {
+    const normDist = Math.min(1, rawDist / params.blastRadius);
+    falloff = Math.max(0.16, Math.pow(1 - normDist, 1.35));
+  }
+
+  let vx: number;
+  let vy: number;
+  let vz: number;
+
+  if (params.gravityDropOnly) {
+    // Structural collapse: tip slightly outward away from the breach and drop under gravity
+    const tipSpeed = 1.15 + Math.abs(jx) * 0.65;
+    vx = dirX * tipSpeed + jx * 0.25;
+    vy = Math.min(0.45, 0.08 + Math.abs(jy) * 0.18);
+    vz = dirZ * tipSpeed + jz * 0.25;
+  } else if (params.isStructuralSection) {
+    // Large architectural sections (walls, roofs, chimney): weighty outward heave & topple
+    // rather than flying high into the sky like tiny rubble shards.
+    const baseSpeed = params.impulseForce
+      ? THREE.MathUtils.clamp(params.impulseForce * 0.26, 2.2, 4.2)
+      : 3.1;
+    const radialSpeed = baseSpeed * (0.55 + falloff * 0.45) * (0.88 + Math.abs(jx) * 0.2);
+    const upSpeed = THREE.MathUtils.clamp(
+      params.upwardBoost * (0.36 + falloff * 0.24) + Math.abs(jy) * 0.45,
+      2.1,
+      3.8
+    );
+
+    let normX = 0;
+    let normY = 0;
+    let normZ = 0;
+    if (params.normalImpulseDir) {
+      const nLen = Math.hypot(
+        params.normalImpulseDir.x,
+        params.normalImpulseDir.y,
+        params.normalImpulseDir.z
+      );
+      if (nLen > 0.0001) {
+        const normalSpeed =
+          GAME_CONFIG.spells.arcaneRune.explosionNormalSpeed * 0.45 * (0.65 + falloff * 0.35);
+        normX = (params.normalImpulseDir.x / nLen) * normalSpeed;
+        normY = Math.max(-0.25, (params.normalImpulseDir.y / nLen) * normalSpeed * 0.35);
+        normZ = (params.normalImpulseDir.z / nLen) * normalSpeed;
+      }
+    }
+
+    vx = dirX * radialSpeed + normX + jx * 0.35 * falloff;
+    vy = Math.min(4.0, upSpeed + normY);
+    vz = dirZ * radialSpeed + normZ + jz * 0.35 * falloff;
+  } else {
+    const baseSpeed = params.impulseForce
+      ? THREE.MathUtils.clamp(params.impulseForce * 0.48, 2.8, 8.8)
+      : 4.8;
+    const radialSpeed = baseSpeed * falloff * (0.86 + Math.abs(jx) * 0.26);
+    const upSpeed = Math.min(5.2, params.upwardBoost * (0.45 + falloff * 0.42) + Math.abs(jy) * 0.85);
+
+    let normX = 0;
+    let normY = 0;
+    let normZ = 0;
+    if (params.normalImpulseDir) {
+      const nLen = Math.hypot(
+        params.normalImpulseDir.x,
+        params.normalImpulseDir.y,
+        params.normalImpulseDir.z
+      );
+      if (nLen > 0.0001) {
+        const normalSpeed =
+          GAME_CONFIG.spells.arcaneRune.explosionNormalSpeed * falloff * (0.78 + Math.abs(jz) * 0.35);
+        normX = (params.normalImpulseDir.x / nLen) * normalSpeed;
+        normY = Math.max(-0.4, (params.normalImpulseDir.y / nLen) * normalSpeed * 0.6);
+        normZ = (params.normalImpulseDir.z / nLen) * normalSpeed;
+      }
+    }
+
+    vx = dirX * radialSpeed + normX + jx * 0.75 * falloff;
+    vy = Math.min(5.8, upSpeed + normY);
+    vz = dirZ * radialSpeed + normZ + jz * 0.75 * falloff;
+  }
+
+  const impulse = { x: vx * mass, y: vy * mass, z: vz * mass };
+
+  // Lever-arm torque r x F where contact offset biases toward the blast-facing bottom/edge
+  // so walls topple outward and elongated beams tumble naturally end-over-end.
+  const leverX = THREE.MathUtils.clamp(-dirX * params.halfExtents.x * 0.65, -1.6, 1.6);
+  const leverY = THREE.MathUtils.clamp(
+    (-Math.max(0.25, dirY) * 0.5 + jy * 0.22) * params.halfExtents.y,
+    -1.2,
+    1.2
+  );
+  const leverZ = THREE.MathUtils.clamp(-dirZ * params.halfExtents.z * 0.65, -1.6, 1.6);
+
+  const crossX = leverY * impulse.z - leverZ * impulse.y;
+  const crossY = leverZ * impulse.x - leverX * impulse.z;
+  const crossZ = leverX * impulse.y - leverY * impulse.x;
+
+  // Outward pitching torque for large architectural sections scaled by extent
+  // (rotational inertia I ~ m * L^2, so torque must scale with L^2 to overcome flat-base stability).
+  const hLen = Math.hypot(dirX, dirZ) || 1;
+  const horizSpan = Math.max(params.halfExtents.x, params.halfExtents.z);
+  const inertiaScale = Math.max(1, horizSpan * Math.min(2.6, params.halfExtents.y + 0.5));
+  const pitchMag = params.isStructuralSection
+    ? mass * (params.gravityDropOnly ? 1.15 : 1.75) * inertiaScale * profile.torqueFactor
+    : 0;
+  const pitchX = (dirZ / hLen) * pitchMag;
+  const pitchZ = (-dirX / hLen) * pitchMag;
+
+  const spinScale = Math.min(3.4, Math.max(0.08, mass * 0.42)) * profile.torqueFactor;
+  const torqueClamp = params.isStructuralSection
+    ? Math.max(1.5, mass * 2.4 * inertiaScale * profile.torqueFactor)
+    : Math.max(0.35, spinScale * 4.5);
+
+  const torqueImpulse = {
+    x: THREE.MathUtils.clamp(crossX * 0.35 * profile.torqueFactor + pitchX + jx * 0.65 * spinScale, -torqueClamp, torqueClamp),
+    y: THREE.MathUtils.clamp(crossY * 0.28 * profile.torqueFactor + jy * 0.55 * spinScale, -torqueClamp, torqueClamp),
+    z: THREE.MathUtils.clamp(crossZ * 0.35 * profile.torqueFactor + pitchZ + jz * 0.65 * spinScale, -torqueClamp, torqueClamp),
+  };
+
+  return { mass, falloff, impulse, torqueImpulse, profile };
+}
 
 function createScorchTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -116,15 +416,21 @@ export class DebrisManager {
   private scene: THREE.Scene;
   private physics: PhysicsWorld;
   private debrisGroup = new THREE.Group();
+  private staticRubbleGroup = new THREE.Group();
   private fxGroup = new THREE.Group();
   private scorchGroup = new THREE.Group();
 
   private activeDebris: ActiveDebris[] = [];
+  private staticRubble: StaticRubbleItem[] = [];
   private particles: ParticlePiece[] = [];
   private rings: ExpandingRing[] = [];
   private bursts: ExplosionBurst[] = [];
   private scorchDecals: ScorchDecal[] = [];
+  private groundFires: GroundFirePocket[] = [];
   private flashSlots: FlashLightSlot[] = [];
+  private audio: ImpactAudioManager | null = null;
+  private listenerPos = new THREE.Vector3(0, 1, 18.5);
+  private lastLandingShakeMs = 0;
 
   private shakeTrauma = 0;
 
@@ -138,7 +444,10 @@ export class DebrisManager {
   private tileShardGeo = new THREE.BoxGeometry(0.24, 0.04, 0.28);
   private smokeGeo = new THREE.DodecahedronGeometry(0.32, 1);
   private ringGeo = new THREE.RingGeometry(0.28, 0.52, 24);
+  private shockwaveGeo = new THREE.RingGeometry(0.42, 0.56, 32);
   private scorchGeo = new THREE.PlaneGeometry(1.35, 1.35);
+  private groundFireGeo = new THREE.ConeGeometry(0.36, 0.92, 6, 1, true);
+  private groundFireGlowGeo = new THREE.PlaneGeometry(1.15, 1.15);
 
   private scorchTex = createScorchTexture();
   private scorchMat: THREE.MeshBasicMaterial;
@@ -148,8 +457,13 @@ export class DebrisManager {
   private stoneChunkMat: THREE.MeshStandardMaterial;
   private tileShardMat: THREE.MeshStandardMaterial;
   private smokeMat: THREE.MeshBasicMaterial;
+  private heavyDustMat: THREE.MeshBasicMaterial;
   private dustRingMat: THREE.MeshBasicMaterial;
+  private shockwaveRingMat: THREE.MeshBasicMaterial;
   private fireRingMat: THREE.MeshBasicMaterial;
+  private flareMat: THREE.MeshBasicMaterial;
+  private groundFireMat: THREE.MeshBasicMaterial;
+  private groundFireGlowMat: THREE.MeshBasicMaterial;
   private aetherRingMat: THREE.MeshBasicMaterial;
   private aetherMoteMat: THREE.MeshBasicMaterial;
   private aetherDustMat: THREE.MeshBasicMaterial;
@@ -190,11 +504,25 @@ export class DebrisManager {
       opacity: 0.34,
       depthWrite: false,
     });
+    this.heavyDustMat = new THREE.MeshBasicMaterial({
+      color: 0xbda184,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
     this.dustRingMat = new THREE.MeshBasicMaterial({
       color: 0xd6b896,
       transparent: true,
       opacity: 0.48,
       side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.shockwaveRingMat = new THREE.MeshBasicMaterial({
+      color: 0xfde6c4,
+      transparent: true,
+      opacity: 0.36,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     this.fireRingMat = new THREE.MeshBasicMaterial({
@@ -204,6 +532,31 @@ export class DebrisManager {
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+    });
+    this.flareMat = new THREE.MeshBasicMaterial({
+      color: 0xfff3c4,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.groundFireMat = new THREE.MeshBasicMaterial({
+      color: 0xff7a1a,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.groundFireGlowMat = new THREE.MeshBasicMaterial({
+      color: 0xff5a12,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
     this.aetherRingMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
@@ -235,11 +588,57 @@ export class DebrisManager {
       this.flashSlots.push({ light, age: 0, maxAge: 0.28, peakIntensity: 9.5 });
     }
 
-    this.scene.add(this.debrisGroup, this.fxGroup, this.scorchGroup);
+    this.scene.add(this.debrisGroup, this.staticRubbleGroup, this.fxGroup, this.scorchGroup);
   }
 
   public get activeDebrisCount(): number {
     return this.activeDebris.length;
+  }
+
+  public get staticRubbleCount(): number {
+    return this.staticRubble.length;
+  }
+
+  public get groundFireCount(): number {
+    return this.groundFires.length;
+  }
+
+  public get ringCount(): number {
+    return this.rings.length;
+  }
+
+  public get scorchDecalCount(): number {
+    return this.scorchDecals.length;
+  }
+
+  public get activeParticleCount(): number {
+    return this.particles.length;
+  }
+
+  public attachAudio(audio: ImpactAudioManager): void {
+    this.audio = audio;
+  }
+
+  public setListenerPosition(pos: THREE.Vector3): void {
+    this.listenerPos.copy(pos);
+  }
+
+  /**
+   * Wakes sleeping dynamic debris near a removed wall/floor collider so pieces
+   * resting temporarily on upper supports immediately resume falling under gravity.
+   */
+  public wakeNearbyDebris(point: THREE.Vector3, radius = 9.0): void {
+    const rSq = radius * radius;
+    for (let i = 0; i < this.activeDebris.length; i++) {
+      const item = this.activeDebris[i];
+      const t = item.body.body.translation();
+      const dx = t.x - point.x;
+      const dz = t.z - point.z;
+      if (dx * dx + dz * dz <= rSq) {
+        item.settledTimer = 0;
+        item.body.body.wakeUp();
+      }
+    }
   }
 
   public attachParticleTextures(lib: ParticleTextureLibrary): void {
@@ -260,11 +659,28 @@ export class DebrisManager {
       this.smokeMat.opacity = 0.44;
       this.smokeMat.needsUpdate = true;
     }
+    if (t.dirt ?? t.smokeHeavy) {
+      this.heavyDustMat.map = t.dirt ?? t.smokeHeavy;
+      this.heavyDustMat.opacity = 0.44;
+      this.heavyDustMat.needsUpdate = true;
+    }
+    if (t.flare) {
+      this.flareMat.map = t.flare;
+      this.flareMat.needsUpdate = true;
+    }
+    if (t.flame ?? t.fire) {
+      this.groundFireMat.map = t.flame ?? t.fire;
+      this.groundFireMat.needsUpdate = true;
+    }
     if (t.circle) {
       this.fireRingMat.map = t.circle;
       this.fireRingMat.needsUpdate = true;
       this.dustRingMat.map = t.circle;
       this.dustRingMat.needsUpdate = true;
+      this.shockwaveRingMat.map = t.circle;
+      this.shockwaveRingMat.needsUpdate = true;
+      this.groundFireGlowMat.map = t.circle;
+      this.groundFireGlowMat.needsUpdate = true;
       this.aetherRingMat.map = t.circle;
       this.aetherRingMat.needsUpdate = true;
     }
@@ -288,13 +704,78 @@ export class DebrisManager {
     this.shakeTrauma = Math.max(0, this.shakeTrauma - delta * 2.6);
   }
 
+  private enqueueStaticRubble(mesh: THREE.Object3D, isStructuralSection = false): void {
+    // Enforce strict bounded static rubble cap, preferring to evict small chunks
+    // before ever removing major detached architectural sections.
+    while (this.staticRubble.length >= MAX_STATIC_RUBBLE) {
+      let evictIdx = this.staticRubble.findIndex((item) => !item.isStructuralSection);
+      if (evictIdx === -1) evictIdx = 0;
+      const [evicted] = this.staticRubble.splice(evictIdx, 1);
+      if (evicted) evicted.mesh.removeFromParent();
+    }
+    mesh.scale.setScalar(1);
+    mesh.visible = true;
+    this.staticRubbleGroup.add(mesh);
+    this.staticRubble.push({ mesh, age: 0, isStructuralSection });
+  }
+
+  /**
+   * Parks a detached structural piece directly as settled static rubble around
+   * the building plinth when the dynamic body budget is saturated.
+   */
+  public parkStaticRubble(
+    mesh: THREE.Object3D,
+    impactOrigin: THREE.Vector3,
+    targetGroundY = 0.22
+  ): void {
+    mesh.updateWorldMatrix(true, true);
+    mesh.getWorldPosition(_worldPos);
+    mesh.getWorldQuaternion(_worldQuat);
+    _debrisBox.setFromObject(mesh);
+    if (!_debrisBox.isEmpty()) {
+      _debrisBox.getCenter(_boxCenter);
+    } else {
+      _boxCenter.copy(_worldPos);
+    }
+
+    mesh.removeFromParent();
+    let trackedObj: THREE.Object3D = mesh;
+    if (_boxCenter.distanceToSquared(_worldPos) > 0.04) {
+      const pivot = new THREE.Group();
+      pivot.position.copy(_boxCenter);
+      pivot.quaternion.copy(_worldQuat);
+      _invQuat.copy(_worldQuat).invert();
+      _localOffset.copy(_worldPos).sub(_boxCenter).applyQuaternion(_invQuat);
+      mesh.position.copy(_localOffset);
+      mesh.quaternion.identity();
+      pivot.add(mesh);
+      trackedObj = pivot;
+    } else {
+      mesh.position.copy(_worldPos);
+      mesh.quaternion.copy(_worldQuat);
+    }
+
+    // Drop gently outward onto the ground/plinth plane with resting tilt
+    _dir.subVectors(_boxCenter, impactOrigin);
+    _dir.y = 0;
+    if (_dir.lengthSq() < 0.001) _dir.set(1, 0, 0);
+    _dir.normalize();
+    trackedObj.position.x += _dir.x * (0.45 + Math.random() * 0.55);
+    trackedObj.position.z += _dir.z * (0.45 + Math.random() * 0.55);
+    trackedObj.position.y = Math.max(targetGroundY, Math.min(trackedObj.position.y, 0.72));
+    trackedObj.rotateX((Math.random() - 0.5) * 0.55);
+    trackedObj.rotateZ((Math.random() - 0.5) * 0.55);
+    this.enqueueStaticRubble(trackedObj, true);
+  }
+
   public spawnDynamicDebris(
     mesh: THREE.Object3D,
     halfExtents: THREE.Vector3,
     impactOrigin: THREE.Vector3,
     upwardBoost = 4.6,
     material: SurfaceMaterial = 'wood',
-    normalImpulseDir?: THREE.Vector3
+    normalImpulseDir?: THREE.Vector3,
+    opts?: DebrisSpawnOptions
   ): boolean {
     mesh.updateWorldMatrix(true, true);
     mesh.getWorldPosition(_worldPos);
@@ -328,62 +809,67 @@ export class DebrisManager {
       this.debrisGroup.add(mesh);
     }
 
-    // Enforce strict maxActiveDebris cap (default 32)
+    // Enforce strict maxActiveDebris cap (default 32).
+    // Evict small transient chunks before falling structural sections so walls/roofs finish tumbling naturally.
     while (this.activeDebris.length >= GAME_CONFIG.destruction.maxActiveDebris) {
-      const oldest = this.activeDebris.shift();
+      let evictIdx = this.activeDebris.findIndex((item) => !item.isStructuralSection);
+      if (evictIdx === -1) evictIdx = 0;
+      const [oldest] = this.activeDebris.splice(evictIdx, 1);
       if (oldest) {
+        const pos = oldest.body.body.translation();
         this.physics.removeDynamicBody(oldest.body);
-        oldest.mesh.removeFromParent();
+        const bottomY = pos.y - oldest.halfY;
+        if (oldest.persistAsRubble && (bottomY <= 2.8 || oldest.isStructuralSection)) {
+          const safeY =
+            oldest.isStructuralSection && bottomY > 1.2
+              ? Math.max(oldest.halfY * 0.72, oldest.halfY + 0.25)
+              : Math.max(oldest.halfY * 0.72, pos.y);
+          oldest.mesh.position.set(pos.x, safeY, pos.z);
+          this.enqueueStaticRubble(oldest.mesh, oldest.isStructuralSection);
+        } else {
+          oldest.mesh.removeFromParent();
+        }
       }
     }
 
-    _dir.subVectors(_boxCenter, impactOrigin);
-    if (_dir.lengthSq() < 0.001) {
-      _dir.set((Math.random() - 0.5) * 2, 0.5, (Math.random() - 0.5) * 2);
-    }
-    _dir.normalize();
+    const jitterValues: [number, number, number] | undefined =
+      opts?.jitterSeed !== undefined
+        ? [
+            seededUnit(opts.jitterSeed),
+            seededUnit(opts.jitterSeed + 1.37),
+            seededUnit(opts.jitterSeed + 2.91),
+          ]
+        : undefined;
 
-    const volume = Math.max(0.05, halfExtents.x * halfExtents.y * halfExtents.z * 8);
-    const density = material === 'stone' ? 1.8 : 1.0;
-    const mass = volume * density;
-
-    const radialSpeed = 3.2 + Math.random() * 3.4;
-    const upSpeed = Math.min(5.2, upwardBoost * 0.72 + Math.random() * 1.4);
-
-    let normX = 0;
-    let normY = 0;
-    let normZ = 0;
-    if (normalImpulseDir && normalImpulseDir.lengthSq() > 0.0001) {
-      _normalPush.copy(normalImpulseDir).normalize();
-      const normalSpeed =
-        GAME_CONFIG.spells.arcaneRune.explosionNormalSpeed * (0.8 + Math.random() * 0.4);
-      normX = _normalPush.x * normalSpeed;
-      normY = Math.max(-0.4, _normalPush.y * normalSpeed * 0.65);
-      normZ = _normalPush.z * normalSpeed;
-    }
-
-    const impulse = {
-      x: (_dir.x * radialSpeed + normX + (Math.random() - 0.5) * 1.6) * mass,
-      y: Math.min(5.8, upSpeed + normY) * mass,
-      z: (_dir.z * radialSpeed + normZ + (Math.random() - 0.5) * 1.6) * mass,
-    };
-    const spinScale = Math.min(3.5, Math.max(0.12, mass * 0.65));
-    const torqueImpulse = {
-      x: (Math.random() - 0.5) * 2.2 * spinScale,
-      y: (Math.random() - 0.5) * 2.2 * spinScale,
-      z: (Math.random() - 0.5) * 2.2 * spinScale,
-    };
-
-    const friction = material === 'stone' ? 0.88 : 0.76;
-    const restitution = material === 'wood' ? 0.24 : material === 'roof_tile' ? 0.2 : 0.14;
+    const response = computeDebrisBlastResponse({
+      pieceCenter: _boxCenter,
+      impactOrigin,
+      halfExtents,
+      upwardBoost,
+      material,
+      normalImpulseDir,
+      blastRadius: opts?.blastRadius,
+      impulseForce: opts?.impulseForce,
+      gravityDropOnly: opts?.gravityDropOnly,
+      isStructuralSection: opts?.isStructuralSection,
+      jitterValues,
+    });
 
     const body = this.physics.createDynamicBoxBody(
       { x: _boxCenter.x, y: _boxCenter.y, z: _boxCenter.z },
       { x: _worldQuat.x, y: _worldQuat.y, z: _worldQuat.z, w: _worldQuat.w },
       { x: halfExtents.x, y: halfExtents.y, z: halfExtents.z },
-      impulse,
-      torqueImpulse,
-      { friction, restitution, density }
+      response.impulse,
+      response.torqueImpulse,
+      {
+        friction: response.profile.friction,
+        restitution: response.profile.restitution,
+        density: response.profile.density,
+        linearDamping: response.profile.linearDamping,
+        angularDamping: response.profile.angularDamping,
+        canSleep: true,
+        noSelfCollision: opts?.noSelfCollision,
+      }
     );
 
     this.activeDebris.push({
@@ -391,6 +877,13 @@ export class DebrisManager {
       body,
       age: 0,
       maxAge: GAME_CONFIG.destruction.debrisLifetimeSec + Math.random() * 3,
+      halfY: Math.max(0.06, halfExtents.y),
+      material,
+      persistAsRubble: Boolean(opts?.persistAsRubble),
+      isStructuralSection: Boolean(opts?.isStructuralSection),
+      settledTimer: 0,
+      lastVelY: 0,
+      impactDustEmitted: false,
     });
     return true;
   }
@@ -400,26 +893,57 @@ export class DebrisManager {
     normal: THREE.Vector3,
     material: SurfaceMaterial,
     powerScale = 1,
-    allowScorch = true
+    allowScorch = true,
+    opts?: ImpactFXOptions
   ): void {
-    // 1. Impact Flash Light
-    this.triggerFlash(point, normal, material === 'metal' ? 0xfef08a : 0xff7b29, 6.4 * powerScale);
+    // Stage 1: Initial Contact Flash & Light
+    this.triggerFlash(
+      point,
+      normal,
+      material === 'metal' ? 0xfef08a : 0xff7b29,
+      6.4 * powerScale
+    );
+    this.spawnContactFlare(point, normal, powerScale);
 
-    // 2. Fiery White-Gold & Orange Explosion Core + Additive Flame Plumes
+    // Stage 2: Fiery White-Gold & Orange Explosion Core + Additive Flame Plumes
     this.spawnExplosionBurst(point, normal, powerScale);
 
-    // 3. Scorch Mark Decal aligned to surface normal (broad surfaces only)
+    // Scorch Mark Decal aligned to surface normal (broad surfaces only)
     if (allowScorch && material !== 'foliage') {
       this.spawnScorchDecal(point, normal, 0.78 + powerScale * 0.28);
     }
 
-    // 4. Expanding Blast & Dust Rings (per-ring material opacity fade)
+    // Expanding Blast Ring + Ground-Hugging Shockwave Pressure Wave
     this.spawnRing(point, normal, this.fireRingMat, 0.32, 2.3 * powerScale);
     if (material === 'stone' || material === 'ground' || material === 'wood') {
-      this.spawnRing(point, normal, this.dustRingMat, 0.42, 2.9 * powerScale);
+      this.spawnRing(point, normal, this.dustRingMat, 0.44, 2.9 * powerScale);
     }
 
-    // 5. Fire Sparks (always present, independent fading opacity)
+    const blastRadius = opts?.blastRadius ?? (2.8 + powerScale * 2.1);
+    const isNearGround = point.y <= 3.8;
+    const isStrongBlast = Boolean(opts?.isCharged) || powerScale >= 1.18 || blastRadius >= 5.2;
+    if (isNearGround || isStrongBlast) {
+      _dustOrigin.set(point.x, 0.06, point.z);
+      const shockScale = Math.min(11.5, Math.max(2.6, blastRadius * (isStrongBlast ? 1.5 : 1.1)));
+      this.spawnRing(
+        _dustOrigin,
+        _dustNormal,
+        this.shockwaveRingMat,
+        isStrongBlast ? 0.5 : 0.34,
+        shockScale,
+        this.shockwaveGeo
+      );
+      if (isNearGround) {
+        this.spawnRadialGroundDustWave(point.x, point.z, powerScale, isStrongBlast ? 6 : 3);
+      }
+    }
+
+    // Optional Stage 4: Lingering ground fire strictly for powerful blasts / collapses
+    if (opts?.spawnGroundFire) {
+      this.spawnGroundFire(point, powerScale);
+    }
+
+    // Fire Sparks (always present, independent fading opacity)
     const sparkCount = Math.round(12 * powerScale);
     const baseSparkMat = material === 'metal' ? this.metalSparkMat : this.sparkMat;
     for (let i = 0; i < sparkCount; i++) {
@@ -531,6 +1055,176 @@ export class DebrisManager {
       true,
       true
     );
+  }
+
+  public spawnEmberPuff(origin: THREE.Vector3): void {
+    if (this.particles.length >= MAX_IMPACT_DUST_PARTICLES) return;
+    _emberNormal.set((Math.random() - 0.5) * 0.4, 1, (Math.random() - 0.5) * 0.4).normalize();
+    this.spawnParticle(
+      origin,
+      _emberNormal,
+      this.sparkGeo,
+      this.sparkMat,
+      0.9 + Math.random() * 1.1,
+      0.9 + Math.random() * 0.6,
+      -1.8,
+      0.34 + Math.random() * 0.22,
+      true,
+      true,
+      false
+    );
+  }
+
+  public spawnGroundDustRing(point: THREE.Vector3, maxScale = 2.6): void {
+    _dustOrigin.set(point.x, 0.08, point.z);
+    this.spawnRing(_dustOrigin, _dustNormal, this.dustRingMat, 0.46, maxScale);
+  }
+
+  public spawnRadialGroundDustWave(
+    cx: number,
+    cz: number,
+    powerScale = 1.0,
+    count = 5
+  ): void {
+    for (let i = 0; i < count; i++) {
+      if (this.particles.length >= 165) break;
+      const angle = (i / Math.max(1, count)) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
+      const dirX = Math.cos(angle);
+      const dirZ = Math.sin(angle);
+      _dustOrigin.set(cx + dirX * (0.45 + Math.random() * 0.45), 0.14, cz + dirZ * (0.45 + Math.random() * 0.45));
+      const outDir = new THREE.Vector3(dirX * 1.15, 0.28 + Math.random() * 0.22, dirZ * 1.15).normalize();
+      this.spawnParticle(
+        _dustOrigin,
+        outDir,
+        this.smokeGeo,
+        this.heavyDustMat,
+        2.6 + powerScale * 1.45 + Math.random() * 1.1,
+        0.65 + Math.random() * 0.35,
+        0.4,
+        0.52 + powerScale * 0.22 + Math.random() * 0.2,
+        false,
+        true,
+        true
+      );
+    }
+  }
+
+  private spawnContactFlare(point: THREE.Vector3, normal: THREE.Vector3, powerScale: number): void {
+    _dustOrigin.copy(point).addScaledVector(normal, 0.12);
+    this.spawnParticle(
+      _dustOrigin,
+      normal,
+      this.sparkGeo,
+      this.flareMat,
+      0.2,
+      0.13,
+      0,
+      1.15 * Math.min(1.65, powerScale),
+      true,
+      true,
+      false
+    );
+  }
+
+  /**
+   * Spawns a bounded, flickering aftermath ground fire pocket for high-power
+   * explosions (charged Fireballs, powder keg blasts, or full structural collapses).
+   */
+  public spawnGroundFire(origin: THREE.Vector3, powerScale = 1.25): void {
+    while (this.groundFires.length >= MAX_GROUND_FIRES) {
+      const oldest = this.groundFires.shift();
+      if (oldest) {
+        oldest.group.removeFromParent();
+        oldest.flameMat.dispose();
+        oldest.glowMat.dispose();
+      }
+    }
+
+    const group = new THREE.Group();
+    const ox = origin.x + (Math.random() - 0.5) * 0.8;
+    const oz = origin.z + (Math.random() - 0.5) * 0.8;
+    group.position.set(ox, 0.04, oz);
+
+    const flameMat = this.groundFireMat.clone();
+    const flameMesh = new THREE.Mesh(this.groundFireGeo, flameMat);
+    flameMesh.position.y = 0.42;
+    group.add(flameMesh);
+
+    const glowMat = this.groundFireGlowMat.clone();
+    const glowMesh = new THREE.Mesh(this.groundFireGlowGeo, glowMat);
+    glowMesh.rotation.x = -Math.PI / 2;
+    glowMesh.position.y = 0.03;
+    group.add(glowMesh);
+
+    const baseScale = THREE.MathUtils.clamp(0.75 + powerScale * 0.35, 0.8, 1.55);
+    group.scale.setScalar(baseScale);
+    this.fxGroup.add(group);
+
+    this.groundFires.push({
+      group,
+      flameMesh,
+      flameMat,
+      glowMesh,
+      glowMat,
+      age: 0,
+      maxAge: 5.5 + Math.random() * 4.0,
+      baseScale,
+      flickerPhase: Math.random() * Math.PI * 2,
+      puffTimer: 0.35 + Math.random() * 0.4,
+    });
+  }
+
+  private emitMaterialImpactFeedback(
+    x: number,
+    y: number,
+    z: number,
+    material: SurfaceMaterial,
+    isStructuralSection: boolean,
+    impactSpeed: number
+  ): void {
+    const dist = Math.hypot(x - this.listenerPos.x, y - this.listenerPos.y, z - this.listenerPos.z);
+    this.audio?.playDebrisLanding(material, impactSpeed, dist, isStructuralSection);
+
+    if (isStructuralSection && impactSpeed > 2.2) {
+      const tNow = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (tNow - this.lastLandingShakeMs > 180) {
+        this.lastLandingShakeMs = tNow;
+        this.addCameraShake(Math.min(0.24, 0.08 + impactSpeed * 0.018));
+      }
+      _dustOrigin.set(x, 0.07, z);
+      this.spawnRing(_dustOrigin, _dustNormal, this.dustRingMat, 0.42, Math.min(4.2, 1.8 + impactSpeed * 0.25));
+    }
+
+    if (this.particles.length >= MAX_IMPACT_DUST_PARTICLES) return;
+    _dustOrigin.set(x, Math.max(0.08, y), z);
+    const puffMat = material === 'stone' || material === 'ground' ? this.heavyDustMat : this.smokeMat;
+    const dustCount = isStructuralSection ? 3 : 2;
+    for (let i = 0; i < dustCount; i++) {
+      this.spawnParticle(
+        _dustOrigin,
+        _dustNormal,
+        this.smokeGeo,
+        puffMat,
+        1.1 + Math.random() * 1.3,
+        0.68 + Math.random() * 0.28,
+        -0.75,
+        (isStructuralSection ? 0.62 : 0.44) + Math.random() * 0.28,
+        false,
+        true,
+        true
+      );
+    }
+
+    // Material-specific secondary impact flecks (kept tightly capped)
+    if (this.particles.length < MAX_IMPACT_DUST_PARTICLES - 2) {
+      if (material === 'wood') {
+        this.spawnParticle(_dustOrigin, _dustNormal, this.splinterGeo, this.woodSplinterMat, 2.4 + Math.random() * 1.8, 0.48, 15, 0.55, true);
+      } else if (material === 'roof_tile') {
+        this.spawnParticle(_dustOrigin, _dustNormal, this.tileShardGeo, this.tileShardMat, 2.8 + Math.random() * 2.0, 0.46, 16, 0.58, true);
+      } else if (material === 'metal') {
+        this.spawnParticle(_dustOrigin, _dustNormal, this.sparkGeo, this.metalSparkMat, 4.2 + Math.random() * 2.4, 0.28, 12, 0.42, true, true);
+      }
+    }
   }
 
   public spawnAetherstepBurst(
@@ -763,10 +1457,16 @@ export class DebrisManager {
     normal: THREE.Vector3,
     baseMat: THREE.MeshBasicMaterial,
     maxAge: number,
-    maxScale: number
+    maxScale: number,
+    geometry: THREE.BufferGeometry = this.ringGeo
   ): void {
+    while (this.rings.length >= MAX_RINGS) {
+      const oldest = this.rings.shift();
+      oldest?.mesh.removeFromParent();
+      oldest?.mat.dispose();
+    }
     const mat = baseMat.clone();
-    const ring = new THREE.Mesh(this.ringGeo, mat);
+    const ring = new THREE.Mesh(geometry, mat);
     const n = _scorchNormal.copy(normal);
     if (n.lengthSq() < 0.0001) n.set(0, 1, 0);
     else n.normalize();
@@ -851,27 +1551,90 @@ export class DebrisManager {
   }
 
   public update(delta: number): void {
-    // 1. Sync Rapier Dynamic Debris Bodies -> Three.js Meshes
+    // 1. Sync Rapier Dynamic Debris Bodies -> Three.js Meshes + Impact Dust + Settled Static Rubble
     for (let i = this.activeDebris.length - 1; i >= 0; i--) {
       const item = this.activeDebris[i];
       item.age += delta;
-      if (item.age >= item.maxAge) {
+
+      const t = item.body.body.translation();
+      const r = item.body.body.rotation();
+      const lv = item.body.body.linvel();
+      const av = item.body.body.angvel();
+      item.mesh.position.set(t.x, t.y, t.z);
+      item.mesh.quaternion.set(r.x, r.y, r.z, r.w);
+
+      const profile = MATERIAL_PHYSICS_PROFILES[item.material] ?? MATERIAL_PHYSICS_PROFILES.wood;
+      // Secondary material-specific ground-impact dust/shards/audio when falling fragment strikes ground/plinth
+      if (
+        !item.impactDustEmitted &&
+        item.lastVelY < -profile.minBounceDustSpeed &&
+        lv.y > item.lastVelY * 0.35 &&
+        t.y <= item.halfY + 0.65
+      ) {
+        item.impactDustEmitted = true;
+        this.emitMaterialImpactFeedback(
+          t.x,
+          Math.max(0.1, t.y - item.halfY * 0.6),
+          t.z,
+          item.material,
+          item.isStructuralSection,
+          Math.abs(item.lastVelY)
+        );
+      }
+      item.lastVelY = lv.y;
+
+      // Track grounded settled structural debris for cheap static rubble persistence.
+      // Never freeze pieces resting high up on still-intact static walls (bottomY > SETTLE_MAX_BOTTOM_Y).
+      const bottomY = t.y - item.halfY;
+      const linSq = lv.x * lv.x + lv.y * lv.y + lv.z * lv.z;
+      const angSq = av.x * av.x + av.y * av.y + av.z * av.z;
+      const isGroundedSettled =
+        bottomY <= SETTLE_MAX_BOTTOM_Y &&
+        (item.body.body.isSleeping() || (linSq <= SETTLE_LINVEL_SQ && angSq <= SETTLE_ANGVEL_SQ));
+      if (isGroundedSettled) {
+        item.settledTimer += delta;
+      } else {
+        item.settledTimer = 0;
+      }
+
+      if (
+        item.persistAsRubble &&
+        item.age >= SETTLE_MIN_AGE_SEC &&
+        item.settledTimer >= SETTLE_HOLD_SEC
+      ) {
         this.physics.removeDynamicBody(item.body);
-        item.mesh.removeFromParent();
+        this.enqueueStaticRubble(item.mesh, item.isStructuralSection);
         this.activeDebris.splice(i, 1);
         continue;
       }
 
-      const t = item.body.body.translation();
-      const r = item.body.body.rotation();
-      item.mesh.position.set(t.x, t.y, t.z);
-      item.mesh.quaternion.set(r.x, r.y, r.z, r.w);
-
-      // Gentle scale-down during final 1.2s before cleanup
-      const remaining = item.maxAge - item.age;
-      if (remaining < 1.2) {
-        item.mesh.scale.setScalar(Math.max(0.05, remaining / 1.2));
+      if (item.age >= item.maxAge) {
+        // Keep still-elevated structural sections active under Rapier gravity until grounded
+        if (item.isStructuralSection && bottomY > SETTLE_MAX_BOTTOM_Y) {
+          item.body.body.wakeUp();
+          continue;
+        }
+        this.physics.removeDynamicBody(item.body);
+        if (item.persistAsRubble && (bottomY <= 2.8 || item.isStructuralSection)) {
+          this.enqueueStaticRubble(item.mesh, item.isStructuralSection);
+        } else {
+          item.mesh.removeFromParent();
+        }
+        this.activeDebris.splice(i, 1);
+        continue;
       }
+
+      // Gentle scale-down during final 1.2s only for transient non-persistent chunks
+      if (!item.persistAsRubble) {
+        const remaining = item.maxAge - item.age;
+        if (remaining < 1.2) {
+          item.mesh.scale.setScalar(Math.max(0.05, remaining / 1.2));
+        }
+      }
+    }
+
+    for (let i = 0; i < this.staticRubble.length; i++) {
+      this.staticRubble[i].age += delta;
     }
 
     // 2. Update Explosion Fireball Bursts
@@ -977,7 +1740,38 @@ export class DebrisManager {
       decal.material.opacity = this.scorchMat.opacity * fade;
     }
 
-    // 6. Update Impact Flash Lights
+    // 6. Update Lingering Ground Fires (fade out gracefully after powerful blasts)
+    for (let i = this.groundFires.length - 1; i >= 0; i--) {
+      const gf = this.groundFires[i];
+      gf.age += delta;
+      const t = gf.age / gf.maxAge;
+      if (t >= 1) {
+        gf.group.removeFromParent();
+        gf.flameMat.dispose();
+        gf.glowMat.dispose();
+        this.groundFires.splice(i, 1);
+        continue;
+      }
+      const fade = t < 0.7 ? 1 : Math.max(0, (1 - t) / 0.3);
+      const flicker = 0.88 + Math.sin(gf.age * 16 + gf.flickerPhase) * 0.14;
+      gf.flameMesh.rotation.y += delta * 2.4;
+      gf.group.scale.set(
+        gf.baseScale * (0.94 + flicker * 0.08),
+        gf.baseScale * flicker * (0.55 + fade * 0.45),
+        gf.baseScale * (0.94 + flicker * 0.08)
+      );
+      gf.flameMat.opacity = 0.78 * fade * (0.85 + Math.sin(gf.age * 22 + gf.flickerPhase) * 0.15);
+      gf.glowMat.opacity = 0.42 * fade;
+
+      gf.puffTimer -= delta;
+      if (gf.puffTimer <= 0 && fade > 0.25) {
+        gf.puffTimer = 0.65 + Math.random() * 0.55;
+        _smokeOrigin.set(gf.group.position.x, 0.55, gf.group.position.z);
+        this.spawnEmberPuff(_smokeOrigin);
+      }
+    }
+
+    // 7. Update Impact Flash Lights
     for (const slot of this.flashSlots) {
       if (!slot.light.visible) continue;
       slot.age += delta;
@@ -991,10 +1785,17 @@ export class DebrisManager {
     }
   }
 
-  public dispose(): void {
+  /**
+   * Clears all active debris, rubble, fire, smoke, scorch decals, rings, and flashes
+   * without disposing shared geometries/materials (safe for scene resets).
+   */
+  public clearAllEffects(): void {
     for (const d of this.activeDebris) {
       this.physics.removeDynamicBody(d.body);
       d.mesh.removeFromParent();
+    }
+    for (const sr of this.staticRubble) {
+      sr.mesh.removeFromParent();
     }
     for (const p of this.particles) {
       p.mesh.removeFromParent();
@@ -1014,13 +1815,29 @@ export class DebrisManager {
       decal.mesh.removeFromParent();
       decal.material.dispose();
     }
+    for (const gf of this.groundFires) {
+      gf.group.removeFromParent();
+      gf.flameMat.dispose();
+      gf.glowMat.dispose();
+    }
+    for (const slot of this.flashSlots) {
+      slot.light.visible = false;
+      slot.light.intensity = 0;
+      slot.age = 0;
+    }
     this.activeDebris = [];
+    this.staticRubble = [];
     this.particles = [];
     this.rings = [];
     this.bursts = [];
     this.scorchDecals = [];
+    this.groundFires = [];
+    this.shakeTrauma = 0;
+  }
 
-    this.scene.remove(this.debrisGroup, this.fxGroup, this.scorchGroup);
+  public dispose(): void {
+    this.clearAllEffects();
+    this.scene.remove(this.debrisGroup, this.staticRubbleGroup, this.fxGroup, this.scorchGroup);
 
     this.explosionCoreGeo.dispose();
     this.explosionShellGeo.dispose();
@@ -1031,7 +1848,10 @@ export class DebrisManager {
     this.tileShardGeo.dispose();
     this.smokeGeo.dispose();
     this.ringGeo.dispose();
+    this.shockwaveGeo.dispose();
     this.scorchGeo.dispose();
+    this.groundFireGeo.dispose();
+    this.groundFireGlowGeo.dispose();
     this.scorchTex.dispose();
     this.scorchMat.dispose();
     this.sparkMat.dispose();
@@ -1040,8 +1860,13 @@ export class DebrisManager {
     this.stoneChunkMat.dispose();
     this.tileShardMat.dispose();
     this.smokeMat.dispose();
+    this.heavyDustMat.dispose();
     this.dustRingMat.dispose();
+    this.shockwaveRingMat.dispose();
     this.fireRingMat.dispose();
+    this.flareMat.dispose();
+    this.groundFireMat.dispose();
+    this.groundFireGlowMat.dispose();
     this.aetherRingMat.dispose();
     this.aetherMoteMat.dispose();
     this.aetherDustMat.dispose();

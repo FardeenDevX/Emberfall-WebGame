@@ -4,6 +4,9 @@ import { GAME_CONFIG } from './GameConfig';
 // Collision group bitmasks: high 16 bits = membership, low 16 bits = filter
 const GROUP_STATIC_WORLD = (0x0001 << 16) | 0xffff;
 const GROUP_DEBRIS = (0x0002 << 16) | (0x0001 | 0x0002);
+// Large pre-split GLB sections collide against static world/terrain without
+// depenetration-slingshotting against overlapping sibling section bounding boxes.
+const GROUP_STRUCTURAL_DEBRIS = (0x0008 << 16) | 0x0001;
 const PLAYER_FILTER_GROUPS = (0x0004 << 16) | 0x0001;
 
 export interface StaticColliderTag {
@@ -173,13 +176,22 @@ export class PhysicsWorld {
     halfExtents: { x: number; y: number; z: number },
     impulse: { x: number; y: number; z: number },
     torqueImpulse: { x: number; y: number; z: number },
-    options?: { friction?: number; restitution?: number; density?: number }
+    options?: {
+      friction?: number;
+      restitution?: number;
+      density?: number;
+      linearDamping?: number;
+      angularDamping?: number;
+      canSleep?: boolean;
+      noSelfCollision?: boolean;
+    }
   ): DynamicDebrisBody {
     const bodyDesc = RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(position.x, position.y, position.z)
       .setRotation(rotation)
-      .setLinearDamping(0.24)
-      .setAngularDamping(0.36);
+      .setLinearDamping(options?.linearDamping ?? 0.24)
+      .setAngularDamping(options?.angularDamping ?? 0.36)
+      .setCanSleep(options?.canSleep ?? true);
 
     const body = this.world.createRigidBody(bodyDesc);
     const colDesc = RAPIER.ColliderDesc.cuboid(
@@ -187,7 +199,7 @@ export class PhysicsWorld {
       Math.max(0.05, halfExtents.y),
       Math.max(0.06, halfExtents.z)
     )
-      .setCollisionGroups(GROUP_DEBRIS)
+      .setCollisionGroups(options?.noSelfCollision ? GROUP_STRUCTURAL_DEBRIS : GROUP_DEBRIS)
       .setFriction(options?.friction ?? 0.78)
       .setRestitution(options?.restitution ?? 0.24)
       .setDensity(options?.density ?? 1.2);

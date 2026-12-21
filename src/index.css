@@ -55,6 +55,7 @@
   }
 }
 
+@layer components {
 .font-display {
   font-family: var(--font-display);
 }
@@ -130,10 +131,10 @@
 }
 
 .rpg-button {
-  border-width: 9px 12px;
+  border-width: 6px 9px;
   border-image-source: url('/assets/ui/buttons/btn_primary_normal.png');
   border-image-slice: 18 24 fill;
-  border-image-width: 9px 12px;
+  border-image-width: 6px 9px;
   border-image-repeat: stretch;
 }
 
@@ -162,10 +163,10 @@
 .rpg-square-button {
   padding: 0;
   line-height: 1;
-  border-width: 9px;
+  border-width: 6px;
   border-image-source: url('/assets/ui/buttons/btn_square_normal.png');
   border-image-slice: 18 fill;
-  border-image-width: 9px;
+  border-image-width: 6px;
   border-image-repeat: stretch;
 }
 
@@ -198,10 +199,10 @@
   align-items: center;
   justify-content: center;
   padding: 0;
-  border: 9px solid transparent;
+  border: 6px solid transparent;
   border-image-source: url('/assets/ui/slots/slot_normal.png');
   border-image-slice: 18 fill;
-  border-image-width: 9px;
+  border-image-width: 6px;
   border-image-repeat: stretch;
   background: transparent;
   color: #f3ead2;
@@ -240,7 +241,7 @@
 .spell-cooldown {
   position: absolute;
   z-index: 1;
-  inset: 9px 9px 22px;
+  inset: 2px 2px 14px;
   overflow: hidden;
   border-radius: 50%;
   background: conic-gradient(
@@ -258,6 +259,11 @@
   height: 100%;
   object-fit: contain;
   opacity: 0.42;
+  -webkit-mask-image: conic-gradient(
+    from -90deg,
+    #000 0 var(--cooldown-progress),
+    transparent var(--cooldown-progress) 100%
+  );
   mask-image: conic-gradient(
     from -90deg,
     #000 0 var(--cooldown-progress),
@@ -289,8 +295,8 @@
 .spell-icon {
   position: relative;
   z-index: 0;
-  width: 38px;
-  height: 38px;
+  width: clamp(26px, 2.3vw, 34px);
+  height: clamp(26px, 2.3vw, 34px);
   object-fit: contain;
   mix-blend-mode: screen;
   filter: sepia(1) saturate(3) hue-rotate(var(--spell-hue, 0deg))
@@ -319,14 +325,14 @@
   }
 
   .spell-icon {
-    width: 32px;
-    height: 32px;
+    width: 24px;
+    height: 24px;
   }
 }
 
 @media (max-height: 500px) {
   #webcam-preview-panel {
-    top: 5rem;
+    top: 4.5rem;
     bottom: auto;
     right: 0.5rem;
     left: auto;
@@ -1372,22 +1378,24 @@
 
 .spell-slot__key {
   position: absolute;
-  left: 7px;
-  top: 5px;
+  left: 4px;
+  top: 3px;
   z-index: 2;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
 }
 
 .spell-slot__cost {
   position: absolute;
-  right: 7px;
-  top: 6px;
+  right: 4px;
+  top: 3px;
   z-index: 2;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
 }
 
 .spell-slot__name {
-  margin-top: 1px;
+  position: relative;
+  z-index: 2;
+  margin-top: 2px;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95);
 }
 
@@ -1445,6 +1453,13 @@
   }
 }
 
+@media (max-width: 480px) {
+  .hud-status-cluster {
+    min-width: 148px;
+    max-width: calc(100vw - 11.5rem);
+  }
+}
+
 @media (max-width: 680px) {
   .hud-webcam-panel {
     bottom: 5.5rem;
@@ -1487,6 +1502,7 @@
   .spell-slot.is-selected {
     transform: none !important;
   }
+}
 }
 
 
