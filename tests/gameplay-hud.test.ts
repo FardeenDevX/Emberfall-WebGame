@@ -120,5 +120,5 @@ test('Gameplay HUD CSS defines responsive rules, clip-path mana fill, and reduce
   assert.ok(indexCss.includes('@media (max-width: 760px)'));
   assert.ok(indexCss.includes('@media (max-width: 680px)'));
   assert.ok(indexCss.includes('@media (max-height: 500px)'));
-  assert.ok(indexCss.includes('.hud-status-cluster,\n  .hud-mana-orb'));
+  assert.ok(/\.hud-status-cluster,\r?\n\s*\.hud-mana-orb/.test(indexCss));
 });
