@@ -672,6 +672,7 @@ export function createVillageWorld(
   group.add(oTrunks, oCanopies);
 
   const natureSwayNodes: Array<{ object: THREE.Object3D; phase: number }> = [];
+  const NATURE_EXPANSION_BASE = '/assets/environment/quaternius-stylized-nature-expansion';
   const hideInstance = (
     mesh: THREE.InstancedMesh,
     index: number,
@@ -700,6 +701,59 @@ export function createVillageWorld(
       });
     });
   };
+  const addNatureTree = (
+    model: THREE.Object3D,
+    coordinates: [number, number, number],
+    phase: number,
+    material: 'wood' | 'foliage',
+    name: string
+  ) => {
+    const [x, z, scale] = coordinates;
+    const tree = model.clone(true);
+    tree.position.set(x, groundHeightAt(x, z), z);
+    tree.rotation.y = phase * 1.7;
+    tree.scale.setScalar(scale);
+    tree.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      object.castShadow = !isSoftwareGl;
+      object.receiveShadow = !isSoftwareGl;
+    });
+    trackObjectResources(tree, track, maxAniso);
+    tagObj(
+      tree,
+      { kind: 'tree', propName: name, surfaceMaterial: material },
+      collidableTargets
+    );
+    group.add(tree);
+    natureSwayNodes.push({ object: tree, phase });
+  };
+  const pickUnusedIndex = (length: number, ratio: number, used: Set<number>): number => {
+    if (length <= 0) return -1;
+    const start = Math.floor(length * ratio);
+    for (let offset = 0; offset < length; offset += 1) {
+      const candidate = (start + offset) % length;
+      if (!used.has(candidate)) {
+        used.add(candidate);
+        return candidate;
+      }
+    }
+    return -1;
+  };
+  const hidePineInstance = (index: number) => {
+    const [x, z, scale] = pineCoords[index];
+    hideInstance(pTrunks, index, x, 1.6 * scale, z, index * 1.1);
+    hideInstance(pT1, index, x, 2.85 * scale, z, index * 1.1);
+    hideInstance(pT2, index, x, 4.15 * scale, z, index * 1.1 + 0.4);
+    hideInstance(pT3, index, x, 5.35 * scale, z, index * 1.1 + 0.8);
+  };
+  const hideOakInstance = (index: number) => {
+    const [x, z, scale] = oakCoords[index];
+    hideInstance(oTrunks, index, x, 1.5 * scale, z, index * 0.8);
+    for (let canopy = 0; canopy < 4; canopy += 1) {
+      hideInstance(oCanopies, index * 4 + canopy, x, 3.5 * scale, z, index + canopy);
+    }
+  };
+
   const loader = new GLTFLoader();
   const treeModelsReady = Promise.allSettled([
     loader.loadAsync(assetUrl('/assets/environment/quaternius-stylized-nature/Pine_1.gltf')),
@@ -720,57 +774,12 @@ export function createVillageWorld(
       return;
     }
 
-    const addNatureTree = (
-      model: THREE.Object3D,
-      coordinates: [number, number, number],
-      phase: number,
-      material: 'wood' | 'foliage',
-      name: string
-    ) => {
-      const [x, z, scale] = coordinates;
-      const tree = model.clone(true);
-      tree.position.set(x, groundHeightAt(x, z), z);
-      tree.rotation.y = phase * 1.7;
-      tree.scale.setScalar(scale);
-      tree.traverse((object) => {
-        if (!(object instanceof THREE.Mesh)) return;
-        object.castShadow = !isSoftwareGl;
-        object.receiveShadow = !isSoftwareGl;
-        track(object.geometry);
-        const materials = Array.isArray(object.material) ? object.material : [object.material];
-        materials.forEach((item) => {
-          track(item);
-          Object.values(item).forEach((value) => {
-            if (value instanceof THREE.Texture) {
-              value.anisotropy = maxAniso;
-              track(value);
-            }
-          });
-        });
-      });
-      tagObj(
-        tree,
-        { kind: 'tree', propName: name, surfaceMaterial: material },
-        collidableTargets
-      );
-      group.add(tree);
-      natureSwayNodes.push({ object: tree, phase });
-    };
-
     pineReplacementIndexes.forEach((index) => {
-      const [x, z, scale] = pineCoords[index];
-      hideInstance(pTrunks, index, x, 1.6 * scale, z, index * 1.1);
-      hideInstance(pT1, index, x, 2.85 * scale, z, index * 1.1);
-      hideInstance(pT2, index, x, 4.15 * scale, z, index * 1.1 + 0.4);
-      hideInstance(pT3, index, x, 5.35 * scale, z, index * 1.1 + 0.8);
+      hidePineInstance(index);
       addNatureTree(pineResult.value.scene, pineCoords[index], index, 'foliage', 'Pine Tree');
     });
     oakReplacementIndexes.forEach((index) => {
-      const [x, z, scale] = oakCoords[index];
-      hideInstance(oTrunks, index, x, 1.5 * scale, z, index * 0.8);
-      for (let canopy = 0; canopy < 4; canopy += 1) {
-        hideInstance(oCanopies, index * 4 + canopy, x, 3.5 * scale, z, index + canopy);
-      }
+      hideOakInstance(index);
       addNatureTree(
         oakResult.value.scene,
         oakCoords[index],
@@ -781,6 +790,87 @@ export function createVillageWorld(
     });
   }).catch((error: unknown) => {
     console.error('Failed to load selected nature assets; keeping procedural trees.', error);
+  });
+
+  // Optional nature expansion trees: non-overlapping indexes, procedural fallback preserved per model
+  const usedPineIndexes = new Set(pineReplacementIndexes);
+  const usedOakIndexes = new Set(oakReplacementIndexes);
+  const deadTreePineIndex = pickUnusedIndex(pineCoords.length, 0.46, usedPineIndexes);
+  const birchOakIndex = pickUnusedIndex(oakCoords.length, 0.16, usedOakIndexes);
+  const mapleOakIndex = pickUnusedIndex(oakCoords.length, 0.52, usedOakIndexes);
+
+  const expansionTreeSpecs: ReadonlyArray<{
+    url: string;
+    species: 'pine' | 'oak';
+    index: number;
+    phaseOffset: number;
+    material: 'wood' | 'foliage';
+    label: string;
+  }> = [
+    {
+      url: assetUrl(`${NATURE_EXPANSION_BASE}/DeadTree_1.gltf`),
+      species: 'pine',
+      index: deadTreePineIndex,
+      phaseOffset: 0,
+      material: 'wood',
+      label: 'Dead Tree',
+    },
+    {
+      url: assetUrl(`${NATURE_EXPANSION_BASE}/BirchTree_1.gltf`),
+      species: 'oak',
+      index: birchOakIndex,
+      phaseOffset: 24,
+      material: 'foliage',
+      label: 'Birch Tree',
+    },
+    {
+      url: assetUrl(`${NATURE_EXPANSION_BASE}/MapleTree_1.gltf`),
+      species: 'oak',
+      index: mapleOakIndex,
+      phaseOffset: 36,
+      material: 'foliage',
+      label: 'Maple Tree',
+    },
+  ];
+
+  const expansionTreeModelsReady = Promise.allSettled(
+    expansionTreeSpecs.map(async (spec) => {
+      if (spec.index < 0) return null;
+      const gltf = await loader.loadAsync(spec.url);
+      if (disposed) {
+        disposeLoadedScene(gltf.scene);
+        return null;
+      }
+      if (spec.species === 'pine') {
+        hidePineInstance(spec.index);
+        addNatureTree(
+          gltf.scene,
+          pineCoords[spec.index],
+          spec.index + spec.phaseOffset,
+          spec.material,
+          spec.label
+        );
+      } else {
+        hideOakInstance(spec.index);
+        addNatureTree(
+          gltf.scene,
+          oakCoords[spec.index],
+          spec.index + spec.phaseOffset,
+          spec.material,
+          spec.label
+        );
+      }
+      return spec.label;
+    })
+  ).then((results) => {
+    results.forEach((result, i) => {
+      if (result.status === 'rejected') {
+        console.warn(
+          `Optional nature expansion tree ${expansionTreeSpecs[i].label} unavailable; keeping procedural tree.`,
+          result.reason
+        );
+      }
+    });
   });
 
   // 11. Bushes, Mossy Boulders, Grass Tufts & Wildflowers (InstancedMesh)
@@ -815,7 +905,8 @@ export function createVillageWorld(
   bushInst.computeBoundingSphere();
   group.add(bushInst);
 
-  const bushReplacementIndexes = new Set([4, 12, 20, 30, 40]);
+  const bushReplacementIndexes = new Set([4, 20, 30]);
+  const largeFlowerBushIndexes = [12, 40].filter((i) => i >= 0 && i < bushCoords.length);
   const bushModelsReady = Promise.allSettled([
     loader.loadAsync(assetUrl('/assets/environment/quaternius-stylized-nature/Bush_Common.gltf')),
     loader.loadAsync(assetUrl('/assets/environment/quaternius-stylized-nature/Bush_Common_Flowers.gltf')),
@@ -865,6 +956,39 @@ export function createVillageWorld(
   }).catch((error: unknown) => {
     console.error('Failed to load selected bush assets; keeping procedural foliage.', error);
   });
+
+  // Optional large flowering bush expansion (isolated so failure keeps procedural fallback at 12 & 40)
+  const largeFlowerBushReady = loader
+    .loadAsync(assetUrl(`${NATURE_EXPANSION_BASE}/Bush_Large_Flowers.gltf`))
+    .then((gltf) => {
+      if (disposed) {
+        disposeLoadedScene(gltf.scene);
+        return;
+      }
+
+      largeFlowerBushIndexes.forEach((index) => {
+        const [x, z, scale, rotation] = bushCoords[index];
+        hideInstance(bushInst, index, x, groundHeightAt(x, z) + 0.35, z, rotation);
+        const bush = gltf.scene.clone(true);
+        bush.position.set(x, groundHeightAt(x, z) + 0.15 * scale, z);
+        bush.rotation.y = rotation;
+        bush.scale.setScalar(scale * 0.72);
+        bush.traverse((object) => {
+          if (!(object instanceof THREE.Mesh)) return;
+          object.castShadow = !isSoftwareGl;
+          object.receiveShadow = !isSoftwareGl;
+        });
+        trackObjectResources(bush, track, maxAniso);
+        group.add(bush);
+        natureSwayNodes.push({ object: bush, phase: index * 0.6 });
+      });
+    })
+    .catch((error: unknown) => {
+      console.warn(
+        'Optional Bush_Large_Flowers asset unavailable; keeping procedural bushes at indexes 12 & 40.',
+        error
+      );
+    });
 
   // Mossy Boulders (procedural fallback, upgraded to authored Rock_1..3 GLBs on load)
   const rockGeo = track(new THREE.DodecahedronGeometry(0.7, 0));
@@ -1490,16 +1614,31 @@ export function createVillageWorld(
   const tuftGeo = track(new THREE.ConeGeometry(0.14, 0.44, 4));
   const tuftCount = 320;
   const tuftInst = new THREE.InstancedMesh(tuftGeo, bushMat, tuftCount);
+  const validGrassPlacements: Array<{
+    index: number;
+    x: number;
+    y: number;
+    z: number;
+    rotationY: number;
+  }> = [];
   for (let i = 0; i < tuftCount; i++) {
     const gx = (Math.sin(i * 12.9898) * 43758.5453 % 1) * 84;
     const gz = (Math.cos(i * 78.233) * 24634.6345 % 1) * 84;
-    if (Math.hypot(gx, gz) < 14.5 || Math.abs(gx) < 3.4 || Math.abs(gz) < 3.2 || isPointNearAnyStructure(gx, gz, 0.8)) {
+    const gy = groundHeightAt(gx, gz);
+    const rotY = i * 0.9;
+    const cleared =
+      Math.hypot(gx, gz) < 14.5 ||
+      Math.abs(gx) < 3.4 ||
+      Math.abs(gz) < 3.2 ||
+      isPointNearAnyStructure(gx, gz, 0.8);
+    if (cleared) {
       dummy.scale.setScalar(0.001);
     } else {
       dummy.scale.setScalar(0.85 + (i % 3) * 0.35);
+      validGrassPlacements.push({ index: i, x: gx, y: gy, z: gz, rotationY: rotY });
     }
-    dummy.position.set(gx, groundHeightAt(gx, gz) + 0.18, gz);
-    dummy.rotation.set(0, i * 0.9, 0);
+    dummy.position.set(gx, gy + 0.18, gz);
+    dummy.rotation.set(0, rotY, 0);
     dummy.updateMatrix();
     tuftInst.setMatrixAt(i, dummy.matrix);
 
@@ -1512,6 +1651,94 @@ export function createVillageWorld(
   if (tuftInst.instanceColor) tuftInst.instanceColor.needsUpdate = true;
   tuftInst.computeBoundingSphere();
   group.add(tuftInst);
+
+  // Optional Grass_Large expansion: upgrade up to 36 deterministically distributed meadow positions
+  const GRASS_EXPANSION_COUNT = 36;
+  const selectedGrassPlacements: typeof validGrassPlacements = [];
+  if (validGrassPlacements.length > 0) {
+    const count = Math.min(GRASS_EXPANSION_COUNT, validGrassPlacements.length);
+    for (let k = 0; k < count; k += 1) {
+      const pick = Math.floor((k * validGrassPlacements.length) / count);
+      selectedGrassPlacements.push(validGrassPlacements[pick]);
+    }
+  }
+
+  const grassExpansionReady =
+    selectedGrassPlacements.length === 0
+      ? Promise.resolve()
+      : loader
+          .loadAsync(assetUrl(`${NATURE_EXPANSION_BASE}/Grass_Large.gltf`))
+          .then((gltf) => {
+            if (disposed) {
+              disposeLoadedScene(gltf.scene);
+              return;
+            }
+
+            gltf.scene.updateMatrixWorld(true);
+            let sourceMesh: THREE.Mesh | null = null;
+            gltf.scene.traverse((obj) => {
+              if (!sourceMesh && obj instanceof THREE.Mesh && obj.geometry) {
+                sourceMesh = obj;
+              }
+            });
+            if (!sourceMesh) {
+              disposeLoadedScene(gltf.scene);
+              return;
+            }
+
+            const mesh = sourceMesh as THREE.Mesh;
+            const grassGeo = track(mesh.geometry.clone());
+            grassGeo.applyMatrix4(mesh.matrixWorld);
+            const rawMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+            if (!rawMat) {
+              disposeLoadedScene(gltf.scene);
+              return;
+            }
+            const grassMat = track(rawMat);
+            if ('side' in grassMat) {
+              grassMat.side = THREE.DoubleSide;
+            }
+            Object.values(grassMat).forEach((value) => {
+              if (value instanceof THREE.Texture) {
+                value.anisotropy = maxAniso;
+                track(value);
+              }
+            });
+            // Free unbaked template geometry after cloning baked instance geometry
+            mesh.geometry.dispose();
+
+            const grassInst = new THREE.InstancedMesh(
+              grassGeo,
+              grassMat,
+              selectedGrassPlacements.length
+            );
+            grassInst.castShadow = false;
+            grassInst.receiveShadow = false;
+
+            for (let k = 0; k < selectedGrassPlacements.length; k += 1) {
+              const p = selectedGrassPlacements[k];
+              hideInstance(tuftInst, p.index, p.x, p.y + 0.18, p.z, p.rotationY);
+              const baseScale = 0.85 + ((p.index * 7) % 5) * 0.08;
+              dummy.position.set(p.x, p.y, p.z);
+              dummy.rotation.set(0, p.rotationY + k * 0.37, 0);
+              dummy.scale.set(
+                baseScale * (0.94 + (k % 3) * 0.06),
+                baseScale * (0.92 + (k % 4) * 0.05),
+                baseScale
+              );
+              dummy.updateMatrix();
+              grassInst.setMatrixAt(k, dummy.matrix);
+            }
+            grassInst.instanceMatrix.needsUpdate = true;
+            grassInst.computeBoundingSphere();
+            group.add(grassInst);
+          })
+          .catch((error: unknown) => {
+            console.warn(
+              'Optional Grass_Large asset unavailable; keeping procedural meadow grass tufts.',
+              error
+            );
+          });
 
   // 12. Distant Layered Mountain & Foothill Silhouettes framing the 220m world
   const hillGeo = track(new THREE.ConeGeometry(28, 22, 7));
@@ -1720,7 +1947,15 @@ export function createVillageWorld(
     group,
     buildings,
     collidableTargets,
-    ready: Promise.all([treeModelsReady, bushModelsReady, medievalReady, fantasyReady]).then(() => undefined),
+    ready: Promise.all([
+      treeModelsReady,
+      expansionTreeModelsReady,
+      bushModelsReady,
+      largeFlowerBushReady,
+      grassExpansionReady,
+      medievalReady,
+      fantasyReady,
+    ]).then(() => undefined),
     getZoneName,
     setQuality,
     update,
