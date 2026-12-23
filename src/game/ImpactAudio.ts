@@ -505,7 +505,8 @@ export class ImpactAudioManager {
       const gain = this.chargeGain;
       gain.gain.cancelScheduledValues(now);
       gain.gain.setTargetAtTime(0.0001, now, 0.03);
-      setTimeout(() => {
+      const timerId = setTimeout(() => {
+        this.cleanupTimers.delete(timerId);
         try {
           subOsc?.stop();
           subOsc?.disconnect();
@@ -519,6 +520,7 @@ export class ImpactAudioManager {
           // ignore cleanup
         }
       }, 85);
+      this.cleanupTimers.add(timerId);
     }
     this.chargeSubOsc = null;
     this.chargeHarmonicOsc = null;
@@ -611,7 +613,8 @@ export class ImpactAudioManager {
       const gain = this.lightningChargeGain;
       gain.gain.cancelScheduledValues(now);
       gain.gain.setTargetAtTime(0.0001, now, 0.025);
-      setTimeout(() => {
+      const timerId = setTimeout(() => {
+        this.cleanupTimers.delete(timerId);
         try {
           osc?.stop();
           osc?.disconnect();
@@ -626,6 +629,7 @@ export class ImpactAudioManager {
           // ignore cleanup
         }
       }, 75);
+      this.cleanupTimers.add(timerId);
     }
     this.lightningChargeOsc = null;
     this.lightningCrackleNoise = null;
@@ -1012,9 +1016,15 @@ export class ImpactAudioManager {
     osc.stop(startTime + duration + 0.02);
   }
 
+  private cleanupTimers = new Set<ReturnType<typeof setTimeout>>();
+
   public dispose(): void {
     this.stopChargeHum();
     this.stopLightningCharge();
+    for (const timerId of this.cleanupTimers) {
+      clearTimeout(timerId);
+    }
+    this.cleanupTimers.clear();
     this.stopEnvironment();
     if (this.ctx) {
       void this.ctx.close();

@@ -17,13 +17,13 @@ import {
 } from './VillageWorld';
 import { PlayableWizardRig } from './Wizard';
 import type { ExplosionContext, ExplosionSystem } from './ExplosionSystem';
+import { raycastCollidableTargets } from './SpatialRaycast';
 
 interface FireballSlot {
   active: boolean;
   group: THREE.Group;
   core: THREE.Mesh;
   corona: THREE.Mesh;
-  light: THREE.PointLight;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   damage: number;
@@ -100,11 +100,13 @@ export class FireballSystem {
   private upperBodyAimTimer = 0;
   private firstPersonMode = false;
 
-  // Charging orb attached in world space at staff tip
+  // Charging orb attached in world space at staff tip.
+  // Always-visible fixed light pool keeps NUM_POINT_LIGHTS constant (prevents shader recompiles).
   private chargeGroup = new THREE.Group();
   private chargeCore: THREE.Mesh;
   private chargeCorona: THREE.Mesh;
   private chargeLight: THREE.PointLight;
+  private activeLights: THREE.PointLight[] = [];
 
   // Shared geometries & materials
   private coreGeo = new THREE.SphereGeometry(0.22, 14, 12);
@@ -142,21 +144,29 @@ export class FireballSystem {
 
     this.aimRaycaster.far = 90;
 
-    // Charging visual orb
+    // Charging visual orb (light lives directly on scene so hiding chargeGroup never flips NUM_POINT_LIGHTS)
     this.chargeCore = new THREE.Mesh(this.coreGeo, this.coreMat);
     this.chargeCorona = new THREE.Mesh(this.coronaGeo, this.coronaMat);
-    this.chargeLight = new THREE.PointLight(0xff8a2b, 1.8, 6.5, 2);
-    this.chargeGroup.add(this.chargeCore, this.chargeCorona, this.chargeLight);
+    this.chargeLight = new THREE.PointLight(0xff8a2b, 0, 6.5, 2);
+    this.chargeLight.visible = true;
+    this.chargeGroup.add(this.chargeCore, this.chargeCorona);
     this.chargeGroup.visible = false;
-    this.scene.add(this.chargeGroup);
+    this.scene.add(this.chargeGroup, this.chargeLight);
 
-    // Pre-allocate 10 reusable fireball projectiles
+    // Fixed pool of 2 always-visible lights shared by active airborne fireballs
+    for (let i = 0; i < 2; i++) {
+      const light = new THREE.PointLight(0xff7b29, 0, 8.5, 2);
+      light.visible = true;
+      this.scene.add(light);
+      this.activeLights.push(light);
+    }
+
+    // Pre-allocate 10 reusable fireball projectiles (no per-slot PointLight)
     for (let i = 0; i < 10; i++) {
       const group = new THREE.Group();
       const core = new THREE.Mesh(this.coreGeo, this.coreMat);
       const corona = new THREE.Mesh(this.coronaGeo, this.coronaMat);
-      const light = new THREE.PointLight(0xff7b29, 2.3, 8.5, 2);
-      group.add(core, corona, light);
+      group.add(core, corona);
       group.visible = false;
       this.scene.add(group);
 
@@ -165,7 +175,6 @@ export class FireballSystem {
         group,
         core,
         corona,
-        light,
         pos: new THREE.Vector3(),
         vel: new THREE.Vector3(),
         damage: GAME_CONFIG.spells.fireball.damage,
@@ -250,6 +259,7 @@ export class FireballSystem {
     this.charging = false;
     this.chargeMs = 0;
     this.chargeGroup.visible = false;
+    this.chargeLight.intensity = 0;
     this.audio.stopChargeHum();
   }
 
@@ -259,7 +269,7 @@ export class FireballSystem {
     outTarget: THREE.Vector3
   ): THREE.Vector3 {
     this.aimRaycaster.setFromCamera(_centerNDC, camera);
-    const hits = this.aimRaycaster.intersectObjects(world.collidableTargets, true);
+    const hits = raycastCollidableTargets(this.aimRaycaster, world.collidableTargets, true);
 
     // Third-person camera sits ~5.4m behind wizard; first-person camera sits at eyes (0.35m clears wand tip)
     const minAimDist = this.firstPersonMode ? 0.35 : 4.2;
@@ -286,6 +296,7 @@ export class FireballSystem {
     const ratio = this.chargeRatio;
     this.charging = false;
     this.chargeGroup.visible = false;
+    this.chargeLight.intensity = 0;
     this.chargeMs = 0;
 
     if (!consumeMana(GAME_CONFIG.spells.fireball.manaCost)) {
@@ -366,15 +377,19 @@ export class FireballSystem {
       this.chargeGroup.scale.setScalar((0.42 + r * 0.72) * pulse * fpChargeScale);
       this.chargeCorona.rotation.y += delta * 5.2;
       this.chargeCorona.rotation.x += delta * 3.1;
+      this.chargeLight.position.copy(_staffPos);
       this.chargeLight.intensity = (1.4 + r * 2.0) * (this.firstPersonMode ? 0.5 : 1.0);
       this.audio.updateChargeHum(r);
 
       if (!this.firstPersonMode && Math.random() < 0.45) {
         this.spawnTrailEmber(_staffPos, 0.55 + r * 0.5);
       }
+    } else if (this.chargeLight.intensity !== 0) {
+      this.chargeLight.intensity = 0;
     }
 
     // 2. Advance Active Projectiles with Swept Collision Detection
+    let activeLightIdx = 0;
     for (const fb of this.pool) {
       if (!fb.active) continue;
 
@@ -406,7 +421,11 @@ export class FireballSystem {
         this.sweepRaycaster.near = 0;
         this.sweepRaycaster.far = stepDist + fb.radius;
 
-        const meshHits = this.sweepRaycaster.intersectObjects(world.collidableTargets, true);
+        const meshHits = raycastCollidableTargets(
+          this.sweepRaycaster,
+          world.collidableTargets,
+          true
+        );
         let chosenHit: THREE.Intersection | null = null;
         for (const h of meshHits) {
           if (isEffectivelyVisible(h.object)) {
@@ -490,6 +509,12 @@ export class FireballSystem {
       fb.corona.rotation.y += delta * 9.0;
       fb.corona.rotation.z += delta * 6.5;
 
+      if (activeLightIdx < this.activeLights.length) {
+        const light = this.activeLights[activeLightIdx++];
+        light.position.copy(fb.pos);
+        light.intensity = 2.1 + fb.chargeRatio * 1.1;
+      }
+
       fb.trailTimer += delta;
       if (fb.trailTimer >= 0.018) {
         fb.trailTimer = 0;
@@ -497,6 +522,10 @@ export class FireballSystem {
           this.spawnTrailEmber(fb.pos, 0.85 * fb.power);
         }
       }
+    }
+
+    for (let i = activeLightIdx; i < this.activeLights.length; i++) {
+      this.activeLights[i].intensity = 0;
     }
 
     // 3. Update Trail Ember Particles
@@ -648,7 +677,8 @@ export class FireballSystem {
 
   public dispose(): void {
     this.audio.stopChargeHum();
-    this.scene.remove(this.chargeGroup);
+    this.scene.remove(this.chargeGroup, this.chargeLight);
+    for (const light of this.activeLights) this.scene.remove(light);
     for (const fb of this.pool) this.scene.remove(fb.group);
     for (const e of this.trailPool) this.scene.remove(e.mesh);
     this.coreGeo.dispose();

@@ -153,6 +153,7 @@ interface ExplosionBurst {
 
 interface FlashLightSlot {
   light: THREE.PointLight;
+  active: boolean;
   age: number;
   maxAge: number;
   peakIntensity: number;
@@ -428,6 +429,8 @@ export class DebrisManager {
   private scorchDecals: ScorchDecal[] = [];
   private groundFires: GroundFirePocket[] = [];
   private flashSlots: FlashLightSlot[] = [];
+  private particleMatPool: THREE.MeshBasicMaterial[] = [];
+  private ringMatPool: THREE.MeshBasicMaterial[] = [];
   private audio: ImpactAudioManager | null = null;
   private listenerPos = new THREE.Vector3(0, 1, 18.5);
   private lastLandingShakeMs = 0;
@@ -580,12 +583,12 @@ export class DebrisManager {
       depthWrite: false,
     });
 
-    // Pool 3 reusable impact flash point lights
+    // Pool 3 reusable impact flash point lights (always visible so NUM_POINT_LIGHTS stays constant)
     for (let i = 0; i < 3; i++) {
       const light = new THREE.PointLight(0xff8c2b, 0, 14, 1.7);
-      light.visible = false;
+      light.visible = true;
       this.fxGroup.add(light);
-      this.flashSlots.push({ light, age: 0, maxAge: 0.28, peakIntensity: 9.5 });
+      this.flashSlots.push({ light, active: false, age: 0, maxAge: 0.28, peakIntensity: 9.5 });
     }
 
     this.scene.add(this.debrisGroup, this.staticRubbleGroup, this.fxGroup, this.scorchGroup);
@@ -713,7 +716,9 @@ export class DebrisManager {
       const [evicted] = this.staticRubble.splice(evictIdx, 1);
       if (evicted) evicted.mesh.removeFromParent();
     }
-    mesh.scale.setScalar(1);
+    if (isStructuralSection) {
+      mesh.scale.setScalar(1);
+    }
     mesh.visible = true;
     this.staticRubbleGroup.add(mesh);
     this.staticRubble.push({ mesh, age: 0, isStructuralSection });
@@ -1409,7 +1414,7 @@ export class DebrisManager {
     colorHex: number,
     intensity: number
   ): void {
-    let slot = this.flashSlots.find((s) => !s.light.visible);
+    let slot = this.flashSlots.find((s) => !s.active);
     if (!slot) {
       slot = this.flashSlots.reduce((oldest, cur) =>
         cur.age / cur.maxAge > oldest.age / oldest.maxAge ? cur : oldest
@@ -1426,7 +1431,7 @@ export class DebrisManager {
     slot.light.color.setHex(colorHex);
     slot.light.intensity = intensity;
     slot.peakIntensity = intensity;
-    slot.light.visible = true;
+    slot.active = true;
     slot.age = 0;
   }
 
@@ -1452,6 +1457,37 @@ export class DebrisManager {
     }
   }
 
+  private acquirePooledBasicMat(
+    pool: THREE.MeshBasicMaterial[],
+    baseMat: THREE.MeshBasicMaterial
+  ): THREE.MeshBasicMaterial {
+    const recycled = pool.pop();
+    if (!recycled) {
+      return baseMat.clone();
+    }
+    recycled.color.copy(baseMat.color);
+    recycled.map = baseMat.map;
+    recycled.transparent = baseMat.transparent;
+    recycled.opacity = baseMat.opacity;
+    recycled.blending = baseMat.blending;
+    recycled.depthWrite = baseMat.depthWrite;
+    recycled.side = baseMat.side;
+    return recycled;
+  }
+
+  private releasePooledBasicMat(
+    pool: THREE.MeshBasicMaterial[],
+    mat: THREE.MeshBasicMaterial | undefined,
+    maxPoolSize: number
+  ): void {
+    if (!mat) return;
+    if (pool.length < maxPoolSize) {
+      pool.push(mat);
+    } else {
+      mat.dispose();
+    }
+  }
+
   private spawnRing(
     point: THREE.Vector3,
     normal: THREE.Vector3,
@@ -1463,9 +1499,9 @@ export class DebrisManager {
     while (this.rings.length >= MAX_RINGS) {
       const oldest = this.rings.shift();
       oldest?.mesh.removeFromParent();
-      oldest?.mat.dispose();
+      this.releasePooledBasicMat(this.ringMatPool, oldest?.mat, MAX_RINGS * 2);
     }
-    const mat = baseMat.clone();
+    const mat = this.acquirePooledBasicMat(this.ringMatPool, baseMat);
     const ring = new THREE.Mesh(geometry, mat);
     const n = _scorchNormal.copy(normal);
     if (n.lengthSq() < 0.0001) n.set(0, 1, 0);
@@ -1499,14 +1535,14 @@ export class DebrisManager {
     if (this.particles.length >= 180) {
       const oldest = this.particles.shift();
       oldest?.mesh.removeFromParent();
-      oldest?.mat?.dispose();
+      this.releasePooledBasicMat(this.particleMatPool, oldest?.mat, 96);
     }
 
     let instanceMat: THREE.MeshBasicMaterial | undefined;
     let initialOpacity = 1;
     let appliedMat: THREE.Material = mat;
     if (fadeOpacity && mat instanceof THREE.MeshBasicMaterial) {
-      instanceMat = mat.clone();
+      instanceMat = this.acquirePooledBasicMat(this.particleMatPool, mat);
       initialOpacity = mat.opacity;
       if (fadeIn) {
         instanceMat.opacity = 0;
@@ -1679,7 +1715,7 @@ export class DebrisManager {
       const t = p.age / p.maxAge;
       if (t >= 1) {
         p.mesh.removeFromParent();
-        p.mat?.dispose();
+        this.releasePooledBasicMat(this.particleMatPool, p.mat, 96);
         this.particles.splice(i, 1);
         continue;
       }
@@ -1712,7 +1748,7 @@ export class DebrisManager {
       const t = r.age / r.maxAge;
       if (t >= 1) {
         r.mesh.removeFromParent();
-        r.mat.dispose();
+        this.releasePooledBasicMat(this.ringMatPool, r.mat, MAX_RINGS * 2);
         this.rings.splice(i, 1);
         continue;
       }
@@ -1773,11 +1809,11 @@ export class DebrisManager {
 
     // 7. Update Impact Flash Lights
     for (const slot of this.flashSlots) {
-      if (!slot.light.visible) continue;
+      if (!slot.active) continue;
       slot.age += delta;
       const t = slot.age / slot.maxAge;
       if (t >= 1) {
-        slot.light.visible = false;
+        slot.active = false;
         slot.light.intensity = 0;
       } else {
         slot.light.intensity = (1 - t) * (1 - t) * slot.peakIntensity;
@@ -1821,7 +1857,7 @@ export class DebrisManager {
       gf.glowMat.dispose();
     }
     for (const slot of this.flashSlots) {
-      slot.light.visible = false;
+      slot.active = false;
       slot.light.intensity = 0;
       slot.age = 0;
     }
@@ -1837,6 +1873,10 @@ export class DebrisManager {
 
   public dispose(): void {
     this.clearAllEffects();
+    for (const m of this.particleMatPool) m.dispose();
+    for (const m of this.ringMatPool) m.dispose();
+    this.particleMatPool = [];
+    this.ringMatPool = [];
     this.scene.remove(this.debrisGroup, this.staticRubbleGroup, this.fxGroup, this.scorchGroup);
 
     this.explosionCoreGeo.dispose();

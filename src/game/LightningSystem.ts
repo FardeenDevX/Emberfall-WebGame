@@ -13,6 +13,7 @@ import {
 } from './VillageBuildings';
 import { VillageWorldHandles } from './VillageWorld';
 import { PlayableWizardRig } from './Wizard';
+import { raycastCollidableTargets } from './SpatialRaycast';
 
 const LIGHTNING_COLOR = 0x67e8f9;
 const LIGHTNING_WHITE = 0xe0fbff;
@@ -130,7 +131,8 @@ export class LightningSystem {
     this.chargeHalo = new THREE.Mesh(this.chargeHaloGeometry, this.chargeHaloMaterial);
     this.chargeHalo.rotation.x = Math.PI * 0.5;
     this.chargeLight = new THREE.PointLight(LIGHTNING_COLOR, 0, 2.4, 2);
-    this.chargeGroup.add(this.chargeCore, this.chargeHalo, this.chargeLight);
+    this.chargeLight.visible = true;
+    this.chargeGroup.add(this.chargeCore, this.chargeHalo);
 
     for (let i = 0; i < SPARK_COUNT; i++) {
       const spark = new THREE.Mesh(this.chargeSparkGeometry, this.chargeSparkMaterial);
@@ -139,7 +141,7 @@ export class LightningSystem {
     }
 
     this.chargeGroup.visible = false;
-    this.scene.add(this.chargeGroup);
+    this.scene.add(this.chargeGroup, this.chargeLight);
   }
 
   public get isCharging(): boolean {
@@ -203,6 +205,7 @@ export class LightningSystem {
     this.charging = false;
     this.chargeMs = 0;
     this.chargeGroup.visible = false;
+    this.chargeLight.intensity = 0;
     this.audio.stopLightningCharge();
   }
 
@@ -325,7 +328,11 @@ export class LightningSystem {
     const minAimDist = this.firstPersonMode ? 0.35 : 4.2;
     this.aimRaycaster.far = config.maxRange + camera.position.distanceTo(_origin);
     this.aimRaycaster.setFromCamera(_centerNdc, camera);
-    const crosshairHits = this.aimRaycaster.intersectObjects(world.collidableTargets, true);
+    const crosshairHits = raycastCollidableTargets(
+      this.aimRaycaster,
+      world.collidableTargets,
+      true
+    );
     const crosshairHit = crosshairHits.find(
       (hit) => hit.distance >= minAimDist && isEffectivelyVisible(hit.object)
     );
@@ -349,7 +356,11 @@ export class LightningSystem {
     this.beamRaycaster.far = boundedBeamDistance + IMPACT_EPSILON * 2;
     this.beamRaycaster.set(_origin, _beamDirection);
 
-    const beamHits = this.beamRaycaster.intersectObjects(world.collidableTargets, true);
+    const beamHits = raycastCollidableTargets(
+      this.beamRaycaster,
+      world.collidableTargets,
+      true
+    );
     const beamHit = beamHits.find((hit) => isEffectivelyVisible(hit.object));
     let targetTag =
       crosshairHitInRange && crosshairHit ? resolveDestructibleTag(crosshairHit.object) : undefined;
@@ -443,6 +454,7 @@ export class LightningSystem {
       this.chargeHalo.rotation.z += delta * (2.1 + ratio * 2.6);
       this.chargeCoreMaterial.opacity = 0.78 + ratio * 0.2;
       this.chargeHaloMaterial.opacity = 0.36 + ratio * 0.45;
+      this.chargeLight.position.copy(_origin);
       this.chargeLight.intensity = (0.75 + ratio * 2.4) * (this.firstPersonMode ? 0.55 : 1);
       for (let i = 0; i < this.chargeSparks.length; i++) {
         const angle = elapsed * (3.4 + ratio * 2.2) + (i / SPARK_COUNT) * Math.PI * 2;
@@ -455,6 +467,8 @@ export class LightningSystem {
         this.chargeSparks[i].scale.setScalar(0.55 + ratio * 0.8);
       }
       this.audio.updateLightningCharge(ratio);
+    } else if (this.chargeLight.intensity !== 0) {
+      this.chargeLight.intensity = 0;
     }
 
     this.effects.update(delta);
@@ -468,7 +482,7 @@ export class LightningSystem {
   public dispose(): void {
     this.cancelCharge();
     this.effects.dispose();
-    this.scene.remove(this.chargeGroup);
+    this.scene.remove(this.chargeGroup, this.chargeLight);
     this.chargeCoreGeometry.dispose();
     this.chargeHaloGeometry.dispose();
     this.chargeSparkGeometry.dispose();

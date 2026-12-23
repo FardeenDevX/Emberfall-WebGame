@@ -6,6 +6,7 @@ import { PhysicsWorld } from './PhysicsWorld';
 import { buildRuneGeometry, BuiltRuneGeometry, RunePoint2D } from './RuneGeometry';
 import { applyRuneGlyphBlast, DestructibleTag, resolveDestructibleTag, RuneBlastOutcome } from './VillageBuildings';
 import { getGroundSurfaceMaterial, VillageWorldHandles } from './VillageWorld';
+import { raycastCollidableTargets } from './SpatialRaycast';
 
 interface BurstPerimeterParticle {
   mesh: THREE.Mesh;
@@ -28,7 +29,7 @@ interface ActiveGlyphBurst {
   shockMat2: THREE.MeshBasicMaterial;
   particleMat: THREE.MeshBasicMaterial;
   particles: BurstPerimeterParticle[];
-  light: THREE.PointLight;
+  lightIntensity: number;
   geometry: BuiltRuneGeometry;
   worldScale: number;
   world: VillageWorldHandles;
@@ -112,7 +113,9 @@ export class ArcaneRuneSystem {
   private previewTipGroup = new THREE.Group();
   private previewTipCore: THREE.Mesh;
   private previewTipHalo: THREE.Mesh;
+  // Always-visible scene-level lights keep NUM_POINT_LIGHTS constant (prevents shader recompiles).
   private previewTipLight: THREE.PointLight;
+  private burstLight: THREE.PointLight;
 
   private trailCoreGeo: THREE.BufferGeometry;
   private trailHaloGeo: THREE.BufferGeometry;
@@ -161,8 +164,12 @@ export class ArcaneRuneSystem {
     this.previewTipHalo = new THREE.Mesh(tipHaloGeo, tipHaloMat);
     this.previewTipCore.renderOrder = 22;
     this.previewTipHalo.renderOrder = 21;
-    this.previewTipLight = new THREE.PointLight(0x38bdf8, 1.4, 4.0, 2);
-    this.previewTipGroup.add(this.previewTipCore, this.previewTipHalo, this.previewTipLight);
+    this.previewTipLight = new THREE.PointLight(0x38bdf8, 0, 4.0, 2);
+    this.previewTipLight.visible = true;
+    this.burstLight = new THREE.PointLight(0x38bdf8, 0, 16, 1.6);
+    this.burstLight.visible = true;
+    this.previewTipGroup.add(this.previewTipCore, this.previewTipHalo);
+    this.scene.add(this.previewTipLight, this.burstLight);
 
     // Pre-allocated ribbon geometries for smooth zero-GC drawing trails
     this.trailCoreGeo = this.createRibbonGeometry();
@@ -401,7 +408,7 @@ export class ArcaneRuneSystem {
       GAME_CONFIG.spells.arcaneRune.maxRange +
       (this.firstPersonMode ? 0.5 : GAME_CONFIG.camera.followDistance + 0.5);
     this.aimRaycaster.setFromCamera(_centerNDC, camera);
-    const hits = this.aimRaycaster.intersectObjects(world.collidableTargets, true);
+    const hits = raycastCollidableTargets(this.aimRaycaster, world.collidableTargets, true);
     const minAimDist = this.firstPersonMode ? 0.35 : 4.2;
     let chosenHit: THREE.Intersection | null = null;
     for (const h of hits) {
@@ -559,10 +566,6 @@ export class ArcaneRuneSystem {
       particles.push({ mesh, vel, baseScale });
     }
 
-    const light = new THREE.PointLight(0x38bdf8, 5.2, 16, 1.6);
-    light.position.set(0, 0, 0.45);
-    group.add(light);
-
     const directHitTag = chosenHit
       ? (resolveDestructibleTag(chosenHit.object) ?? {
           kind: 'ground',
@@ -587,7 +590,7 @@ export class ArcaneRuneSystem {
       shockMat2,
       particleMat,
       particles,
-      light,
+      lightIntensity: 5.2,
       geometry,
       worldScale,
       world,
@@ -699,6 +702,11 @@ export class ArcaneRuneSystem {
     this.previewTipGroup.position.set(tipLocalX, tipLocalY, 0);
     const pulse = 1 + Math.sin(elapsed * 18) * 0.14;
     this.previewTipGroup.scale.setScalar(pulse);
+    this.previewTipLight.position
+      .set(tipLocalX, tipLocalY, 0)
+      .applyQuaternion(camera.quaternion)
+      .add(this.previewGroup.position);
+    this.previewTipLight.intensity = 1.4;
 
     const pts: Array<{ x: number; y: number }> = this.rawPoints.map((p) => ({
       x: (p.x - 0.5) * 2 * halfW,
@@ -776,23 +784,29 @@ export class ArcaneRuneSystem {
 
     if (this.drawing) {
       this.updatePreviewTrails(camera, elapsed);
-    } else if (this.cancelFadeTimer > 0) {
-      this.cancelFadeTimer = Math.max(0, this.cancelFadeTimer - delta);
-      const t = this.cancelFadeTimer / 0.16;
-      camera.getWorldDirection(_camForward);
-      this.previewGroup.position.copy(camera.position).addScaledVector(_camForward, PREVIEW_DIST);
-      this.previewGroup.quaternion.copy(camera.quaternion);
-      this.trailCoreMat.opacity = 0.95 * t;
-      this.trailHaloMat.opacity = 0.36 * t;
-      if (this.cancelFadeTimer <= 0) {
-        this.previewGroup.visible = false;
-        this.trailCoreGeo.setDrawRange(0, 0);
-        this.trailHaloGeo.setDrawRange(0, 0);
-        this.trailCoreMat.opacity = 0.95;
-        this.trailHaloMat.opacity = 0.36;
+    } else {
+      if (this.previewTipLight.intensity !== 0) {
+        this.previewTipLight.intensity = 0;
+      }
+      if (this.cancelFadeTimer > 0) {
+        this.cancelFadeTimer = Math.max(0, this.cancelFadeTimer - delta);
+        const t = this.cancelFadeTimer / 0.16;
+        camera.getWorldDirection(_camForward);
+        this.previewGroup.position.copy(camera.position).addScaledVector(_camForward, PREVIEW_DIST);
+        this.previewGroup.quaternion.copy(camera.quaternion);
+        this.trailCoreMat.opacity = 0.95 * t;
+        this.trailHaloMat.opacity = 0.36 * t;
+        if (this.cancelFadeTimer <= 0) {
+          this.previewGroup.visible = false;
+          this.trailCoreGeo.setDrawRange(0, 0);
+          this.trailHaloGeo.setDrawRange(0, 0);
+          this.trailCoreMat.opacity = 0.95;
+          this.trailHaloMat.opacity = 0.36;
+        }
       }
     }
 
+    let strongestBurst: ActiveGlyphBurst | null = null;
     for (let i = this.activeBursts.length - 1; i >= 0; i--) {
       const b = this.activeBursts[i];
       b.age += delta;
@@ -806,7 +820,10 @@ export class ArcaneRuneSystem {
         if (b.fillMat) b.fillMat.opacity = 0.28 + t * 0.34;
         b.outlineMat.opacity = 0.78 + t * 0.22;
         b.haloMat.opacity = 0.52 + t * 0.34;
-        b.light.intensity = 3.8 + t * 4.5;
+        b.lightIntensity = 3.8 + t * 4.5;
+        if (!strongestBurst || b.lightIntensity > strongestBurst.lightIntensity) {
+          strongestBurst = b;
+        }
         continue;
       }
 
@@ -861,7 +878,19 @@ export class ArcaneRuneSystem {
         p.mesh.scale.setScalar(Math.max(0.06, p.baseScale * (1 - tBurst * 0.72)));
       }
 
-      b.light.intensity = Math.max(0, 8.2 * Math.pow(1 - tBurst, 1.6));
+      b.lightIntensity = Math.max(0, 8.2 * Math.pow(1 - tBurst, 1.6));
+      if (!strongestBurst || b.lightIntensity > strongestBurst.lightIntensity) {
+        strongestBurst = b;
+      }
+    }
+
+    if (strongestBurst) {
+      this.burstLight.position
+        .copy(strongestBurst.anchorPos)
+        .addScaledVector(strongestBurst.normal, 0.45);
+      this.burstLight.intensity = strongestBurst.lightIntensity;
+    } else if (this.burstLight.intensity !== 0) {
+      this.burstLight.intensity = 0;
     }
   }
 
@@ -883,7 +912,7 @@ export class ArcaneRuneSystem {
       this.disposeBurst(b);
     }
     this.activeBursts = [];
-    this.scene.remove(this.previewGroup);
+    this.scene.remove(this.previewGroup, this.previewTipLight, this.burstLight);
     this.previewTipCore.geometry.dispose();
     (this.previewTipCore.material as THREE.Material).dispose();
     this.previewTipHalo.geometry.dispose();

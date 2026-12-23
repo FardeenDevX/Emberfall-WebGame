@@ -49,6 +49,7 @@ interface DynamicPropEntry {
   bumpCooldown: number;
   baseY: number;
   detonated: boolean;
+  lastPos: { x: number; y: number; z: number };
 }
 
 export interface InteractivePropSnapshot {
@@ -222,6 +223,7 @@ export class InteractivePropsSystem {
         bumpCooldown: 0,
         baseY: startY,
         detonated: false,
+        lastPos: { x: spec.x, y: startY, z: spec.z },
       });
     }
   }
@@ -251,11 +253,10 @@ export class InteractivePropsSystem {
     if (!entry || entry.detonated) return null;
     entry.detonated = true;
     const t = entry.body.body.translation();
+    entry.lastPos = { x: t.x, y: t.y, z: t.z };
     const pos = new THREE.Vector3(t.x, t.y, t.z);
     entry.mesh.visible = false;
-    entry.body.body.setTranslation({ x: 0, y: -50, z: 0 }, false);
-    entry.body.body.setLinvel({ x: 0, y: 0, z: 0 }, false);
-    entry.body.body.setAngvel({ x: 0, y: 0, z: 0 }, false);
+    this.physics.removeDynamicBody(entry.body);
     return pos;
   }
 
@@ -345,6 +346,18 @@ export class InteractivePropsSystem {
 
   public getSnapshots(): InteractivePropSnapshot[] {
     return this.props.map((p) => {
+      if (p.detonated) {
+        return {
+          id: p.spec.id,
+          kind: p.spec.kind,
+          position: {
+            x: Number(p.lastPos.x.toFixed(2)),
+            y: Number(p.lastPos.y.toFixed(2)),
+            z: Number(p.lastPos.z.toFixed(2)),
+          },
+          speed: 0,
+        };
+      }
       const t = p.body.body.translation();
       const v = p.body.body.linvel();
       return {
@@ -362,7 +375,9 @@ export class InteractivePropsSystem {
 
   public dispose(): void {
     for (const p of this.props) {
-      this.physics.removeDynamicBody(p.body);
+      if (!p.detonated) {
+        this.physics.removeDynamicBody(p.body);
+      }
     }
     this.props = [];
     this.group.removeFromParent();

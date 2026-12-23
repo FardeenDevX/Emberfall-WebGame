@@ -9,6 +9,7 @@ import { EmberfallSettings, GAME_CONFIG, GestureType } from './GameConfig';
 import { ImpactAudioManager } from './ImpactAudio';
 import { LightningSystem } from './LightningSystem';
 import { ParticleTextureLibrary } from './ParticleTextureLibrary';
+import { perfMonitor } from './PerfMonitor';
 import { PhysicsWorld } from './PhysicsWorld';
 import { SpellInputController, SpellInputSource, SpellSlotId } from './SpellInput';
 import { buildDestructionRegistrySnapshot } from './BuildingDestructionRegistry';
@@ -133,6 +134,9 @@ export class SandboxEngine {
   private clock = new THREE.Clock();
   private rafId = 0;
   private timeoutId = 0;
+  private frameScheduled = false;
+  private consecutiveFrameErrors = 0;
+  private lastErrorLogMs = 0;
   private disposed = false;
 
   // Game & control state
@@ -603,6 +607,12 @@ export class SandboxEngine {
     void this.particleTextures.loadAll().then(() => {
       if (!this.disposed && this.particleTextures && this.debris) {
         this.debris.attachParticleTextures(this.particleTextures);
+        if (!this.isSoftwareGl) {
+          const stripA = this.particleTextures.textures.fireballBurstStrip;
+          const stripB = this.particleTextures.textures.spellsparkExplosionStrip;
+          if (stripA) this.renderer.initTexture(stripA);
+          if (stripB) this.renderer.initTexture(stripB);
+        }
       }
     });
     this.explosions = new ExplosionSystem(
@@ -678,10 +688,17 @@ export class SandboxEngine {
     this.applyCameraModeVisuals();
 
     if (!this.isSoftwareGl) {
-      this.renderer.compile(this.scene, this.camera);
-      void this.renderer.compileAsync(this.scene, this.camera).catch((error: unknown) => {
-        console.warn('Three.js asynchronous shader precompilation did not finish.', error);
-      });
+      // Precompile once AFTER all always-visible pooled spell/flash lights are attached.
+      if (typeof this.renderer.compileAsync === 'function') {
+        void this.renderer.compileAsync(this.scene, this.camera).catch((error: unknown) => {
+          console.warn('Three.js asynchronous shader precompilation failed; falling back to sync compile.', error);
+          if (!this.disposed) {
+            this.renderer.compile(this.scene, this.camera);
+          }
+        });
+      } else {
+        this.renderer.compile(this.scene, this.camera);
+      }
     }
 
     window.addEventListener('resize', this.handleResize);
@@ -755,6 +772,11 @@ export class SandboxEngine {
         guards: this.guards?.getSnapshots() ?? [],
         dynamicPropsCount: this.interactiveProps?.count ?? 0,
       });
+
+    if (perfMonitor.enabled) {
+      (window as unknown as { __emberfallPerf?: () => unknown }).__emberfallPerf = () =>
+        perfMonitor.snapshot();
+    }
 
     this.emitTelemetry();
     this.tick();
@@ -1269,17 +1291,30 @@ export class SandboxEngine {
     e.preventDefault();
   };
 
+  private scheduleNextFrame(): void {
+    if (this.disposed || this.frameScheduled) return;
+    this.frameScheduled = true;
+    if (this.isSoftwareGl) {
+      this.afterDraw(this.tick);
+    } else {
+      this.rafId = requestAnimationFrame(this.tick);
+    }
+  }
+
   private tick = () => {
+    this.frameScheduled = false;
     if (this.disposed) return;
 
+    const frameStartMs = perfMonitor.startTimer();
     const delta = Math.min(0.05, this.clock.getDelta());
     const elapsed = this.clock.elapsedTime;
 
     let speedRatio = 0;
     let grounded = true;
 
-    if (this.physics && this.wizard && this.world) {
-      if (this.playing) {
+    try {
+      if (this.physics && this.wizard && this.world) {
+        if (this.playing) {
         // Camera-relative horizontal forward & right vectors from camYaw
         const forwardX = -Math.sin(this.camYaw);
         const forwardZ = -Math.cos(this.camYaw);
@@ -1541,12 +1576,20 @@ export class SandboxEngine {
         this.wizard.update(elapsed, delta);
 
         // Update spells, debris, smoke & K3 village life using synced camera and wand transforms
+        const spellsStartMs = perfMonitor.startTimer();
         this.fireballs?.update(delta, elapsed, this.wizard, this.world);
         this.lightning?.update(delta, elapsed, this.wizard);
         this.arcaneRune?.update(delta, elapsed, this.camera);
+        perfMonitor.endTimer('spellsMs', spellsStartMs);
+
+        const expStartMs = perfMonitor.startTimer();
         this.explosions?.update(delta, this.buildExplosionContext());
+        perfMonitor.endTimer('explosionUpdateMs', expStartMs);
+
+        const debrisStartMs = perfMonitor.startTimer();
         this.debris?.update(delta);
         updateDamagedBuildingsSmoke(this.world.buildings, delta, this.debris!);
+        perfMonitor.endTimer('debrisMs', debrisStartMs);
 
         this.gatesAndDoors?.update(delta);
         this.villagers?.update(delta, elapsed);
@@ -1591,26 +1634,52 @@ export class SandboxEngine {
         this.wizard.update(elapsed, delta);
       }
 
-      this.world.update(elapsed, delta);
-    }
+        const worldStartMs = perfMonitor.startTimer();
+        this.world.update(elapsed, delta);
+        perfMonitor.endTimer('worldMs', worldStartMs);
+      }
 
-    this.renderer.render(this.scene, this.camera);
+      const renderStartMs = perfMonitor.startTimer();
+      this.renderer.render(this.scene, this.camera);
+      perfMonitor.endTimer('renderMs', renderStartMs);
 
-    const hudInterval =
-      this.arcaneRune?.isDrawing ||
-      this.lightning?.isCharging ||
-      this.aetherstep.phase !== 'ready'
-        ? 0.033
-        : 0.08;
-    if (elapsed - this.lastHudPush > hudInterval) {
-      this.lastHudPush = elapsed;
-      this.emitTelemetry(speedRatio, grounded);
-    }
+      if (perfMonitor.enabled) {
+        const physStats = this.physics?.getStats();
+        if (physStats) {
+          perfMonitor.setCount('rigidBodies', physStats.rigidBodies);
+          perfMonitor.setCount('colliders', physStats.colliders);
+        }
+        perfMonitor.setCount('activeDebris', this.debris?.activeDebrisCount ?? 0);
+        perfMonitor.setCount('activeParticles', this.debris?.activeParticleCount ?? 0);
+        perfMonitor.setCount('pendingChains', this.explosions?.pendingChainCount ?? 0);
+        perfMonitor.setCount('pendingCollapses', this.explosions?.pendingCollapseCount ?? 0);
+      }
 
-    if (this.isSoftwareGl) {
-      this.afterDraw(this.tick);
-    } else {
-      this.rafId = requestAnimationFrame(this.tick);
+      const hudInterval =
+        this.arcaneRune?.isDrawing ||
+        this.lightning?.isCharging ||
+        this.aetherstep.phase !== 'ready'
+          ? 0.033
+          : 0.08;
+      if (elapsed - this.lastHudPush > hudInterval) {
+        this.lastHudPush = elapsed;
+        this.emitTelemetry(speedRatio, grounded);
+      }
+      this.consecutiveFrameErrors = 0;
+    } catch (error) {
+      this.consecutiveFrameErrors += 1;
+      perfMonitor.recordError();
+      const now = performance.now();
+      if (this.consecutiveFrameErrors <= 5 || now - this.lastErrorLogMs >= 2000) {
+        this.lastErrorLogMs = now;
+        console.error(
+          `[SandboxEngine] Frame error #${this.consecutiveFrameErrors} (loop kept alive):`,
+          error
+        );
+      }
+    } finally {
+      perfMonitor.endFrame(perfMonitor.enabled ? performance.now() - frameStartMs : 0);
+      this.scheduleNextFrame();
     }
   };
 
@@ -1742,6 +1811,7 @@ export class SandboxEngine {
 
   public dispose(): void {
     this.disposed = true;
+    this.frameScheduled = false;
     cancelAnimationFrame(this.rafId);
     window.clearTimeout(this.timeoutId);
     window.removeEventListener('resize', this.handleResize);
@@ -1754,6 +1824,7 @@ export class SandboxEngine {
     document.removeEventListener('mousemove', this.handleMouseMove);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     delete (window as unknown as { render_game_to_text?: () => string }).render_game_to_text;
+    delete (window as unknown as { __emberfallPerf?: () => unknown }).__emberfallPerf;
 
     this.handTracker.dispose();
     this.arcaneRune?.dispose();

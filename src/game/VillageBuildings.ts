@@ -1045,15 +1045,21 @@ export function applyBuildingImpact(
   const ratio = b.health / Math.max(1, b.maxHealth);
   const spec = getBuildingDestructionSpec(b.id, b.modelName);
 
-  // Also apply localized health wear to nearest intact structural sections
+  // Compute intact section distances ONCE per impact (avoids 7x redundant Box3.setFromObject passes)
+  const sectionDistances = new Map<string, number>();
   for (const s of b.sections) {
     if (s.detached) continue;
     const dist = getBoxDistanceToPoint(s.mesh, impactPoint);
+    sectionDistances.set(s.key, dist);
     if (dist <= 4.5) {
       const localFactor = 1 - Math.min(1, dist / 4.5) * 0.6;
       s.health = Math.max(0, s.health - damage * localFactor);
     }
   }
+  const cachedDist = (s: { key: string; mesh: THREE.Object3D }): number => {
+    const d = sectionDistances.get(s.key);
+    return d !== undefined ? d : getBoxDistanceToPoint(s.mesh, impactPoint);
+  };
 
   const nextStage = computeBuildingStageFromRatio(ratio, prevStage, spec.thresholds);
   b.damageStage = nextStage;
@@ -1126,7 +1132,7 @@ export function applyBuildingImpact(
       // Stage 2: Loose roof tile clusters / minor trim nearest the blast detach
       b.sections
         .filter((s) => !s.detached && s.priority === 3)
-        .map((s) => ({ s, dist: getBoxDistanceToPoint(s.mesh, impactPoint) }))
+        .map((s) => ({ s, dist: cachedDist(s) }))
         .sort((a, b2) => a.dist - b2.dist)
         .slice(0, 2)
         .forEach(({ s }) => {
@@ -1139,7 +1145,7 @@ export function applyBuildingImpact(
       // Stage 3: Major structural breach — nearest wall panel (opens collider!) + nearest roof slope
       const intactWalls = b.sections
         .filter((s) => !s.detached && s.key.startsWith('wall_'))
-        .map((s) => ({ s, dist: getBoxDistanceToPoint(s.mesh, impactPoint) }))
+        .map((s) => ({ s, dist: cachedDist(s) }))
         .sort((a, b2) => a.dist - b2.dist);
 
       if (intactWalls[0]) {
@@ -1153,7 +1159,7 @@ export function applyBuildingImpact(
             !s.detached &&
             (s.key.startsWith('roof_front') || s.key.startsWith('roof_back'))
         )
-        .map((s) => ({ s, dist: getBoxDistanceToPoint(s.mesh, impactPoint) }))
+        .map((s) => ({ s, dist: cachedDist(s) }))
         .sort((a, b2) => a.dist - b2.dist);
 
       if (intactRoofs[0]) {
@@ -1166,7 +1172,7 @@ export function applyBuildingImpact(
       // Stage 4: Partial collapse — nearest upper story wall + opposite roof slope + 2 beams/chimney
       const intactUppers = b.sections
         .filter((s) => !s.detached && s.key.startsWith('upper_'))
-        .map((s) => ({ s, dist: getBoxDistanceToPoint(s.mesh, impactPoint) }))
+        .map((s) => ({ s, dist: cachedDist(s) }))
         .sort((a, b2) => a.dist - b2.dist);
 
       if (intactUppers[0]) {
@@ -1180,7 +1186,7 @@ export function applyBuildingImpact(
             !s.detached &&
             (s.key.startsWith('roof_front') || s.key.startsWith('roof_back'))
         )
-        .map((s) => ({ s, dist: getBoxDistanceToPoint(s.mesh, impactPoint) }))
+        .map((s) => ({ s, dist: cachedDist(s) }))
         .sort((a, b2) => a.dist - b2.dist);
 
       if (intactOppositeRoof[0]) {
@@ -1190,7 +1196,7 @@ export function applyBuildingImpact(
 
       b.sections
         .filter((s) => !s.detached && s.priority === 2)
-        .map((s) => ({ s, dist: getBoxDistanceToPoint(s.mesh, impactPoint) }))
+        .map((s) => ({ s, dist: cachedDist(s) }))
         .sort((a, b2) => a.dist - b2.dist)
         .slice(0, 2)
         .forEach(({ s }) => {

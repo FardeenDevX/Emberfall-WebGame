@@ -36,7 +36,9 @@ export class PhysicsWorld {
   private controller: RAPIER.KinematicCharacterController;
   private colliders = new Map<number, RAPIER.Collider>();
   private colliderTags = new Map<number, StaticColliderTag>();
+  private scratchRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
   private grounded = true;
+  private disposed = false;
 
   private constructor(world: RAPIER.World) {
     this.world = world;
@@ -221,7 +223,13 @@ export class PhysicsWorld {
     dir: { x: number; y: number; z: number },
     maxToi: number
   ): RaycastHitResult | null {
-    const ray = new RAPIER.Ray(origin, dir);
+    const ray = this.scratchRay;
+    ray.origin.x = origin.x;
+    ray.origin.y = origin.y;
+    ray.origin.z = origin.z;
+    ray.dir.x = dir.x;
+    ray.dir.y = dir.y;
+    ray.dir.z = dir.z;
     const hit = this.world.castRayAndGetNormal(
       ray,
       maxToi,
@@ -237,6 +245,16 @@ export class PhysicsWorld {
       point: { x: pt.x, y: pt.y, z: pt.z },
       normal: { x: hit.normal.x, y: hit.normal.y, z: hit.normal.z },
       colliderHandle: hit.collider.handle,
+    };
+  }
+
+  public getStats(): { rigidBodies: number; colliders: number } {
+    if (this.disposed) {
+      return { rigidBodies: 0, colliders: 0 };
+    }
+    return {
+      rigidBodies: this.world.bodies.len(),
+      colliders: this.world.colliders.len(),
     };
   }
 
@@ -292,6 +310,8 @@ export class PhysicsWorld {
   }
 
   public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.colliders.clear();
     this.colliderTags.clear();
     this.world.free();

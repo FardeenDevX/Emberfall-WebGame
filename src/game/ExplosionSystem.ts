@@ -18,6 +18,7 @@ import {
   isStructuralDestructionBuilding,
   PendingStructuralCollapse,
 } from './StructuralSupportGraph';
+import { perfMonitor } from './PerfMonitor';
 
 export interface ExplosionSpec {
   origin: THREE.Vector3;
@@ -170,6 +171,10 @@ export class ExplosionSystem {
   private masonryMat = new THREE.MeshStandardMaterial({ color: 0x676a70, roughness: 0.92 });
   private timberMat = new THREE.MeshStandardMaterial({ color: 0x5c3c24, roughness: 0.86 });
   private tileMat = new THREE.MeshStandardMaterial({ color: 0x8d3524, roughness: 0.82 });
+  // Cached static building world bounds invalidated whenever sections detach
+  private buildingBoundsCache = new WeakMap<BuildingStructure, { box: THREE.Box3; dirty: boolean }>();
+  private readonly maxChainBlastsPerFrame = 1;
+  private readonly maxCollapsesPerFrame = 2;
 
   constructor(
     scene: THREE.Scene,
@@ -212,6 +217,24 @@ export class ExplosionSystem {
     return estimateObstructionFactor(Boolean(hit), hit?.distance, dist - 0.55);
   }
 
+  private getBuildingWorldBox(b: BuildingStructure): THREE.Box3 {
+    let entry = this.buildingBoundsCache.get(b);
+    if (!entry) {
+      entry = { box: new THREE.Box3(), dirty: true };
+      this.buildingBoundsCache.set(b, entry);
+    }
+    if (entry.dirty) {
+      entry.box.setFromObject(b.group);
+      entry.dirty = false;
+    }
+    return entry.box;
+  }
+
+  private invalidateBuildingBox(b: BuildingStructure): void {
+    const entry = this.buildingBoundsCache.get(b);
+    if (entry) entry.dirty = true;
+  }
+
   private spawnStripFlipbook(
     baseTex: THREE.Texture,
     origin: THREE.Vector3,
@@ -222,13 +245,32 @@ export class ExplosionSystem {
     yOffsetScale: number,
     baseSpriteScale: number
   ): void {
-    // Clone texture handle per active burst so UV offset animates independently
+    // Ensure baseTex uses ClampToEdgeWrapping once so cloned handles share the exact GPU cacheKey.
+    if (
+      baseTex.wrapS !== THREE.ClampToEdgeWrapping ||
+      baseTex.wrapT !== THREE.ClampToEdgeWrapping
+    ) {
+      baseTex.wrapS = THREE.ClampToEdgeWrapping;
+      baseTex.wrapT = THREE.ClampToEdgeWrapping;
+    }
+
+    // Clone only the lightweight UV/transform wrapper sharing `baseTex.source`.
+    // CRITICAL: In Three.js r187, `Texture.prototype.clone()` calls `copy()` which internally
+    // sets `this.needsUpdate = true`, bumping the SHARED `baseTex.source.version` and forcing
+    // a full `gl.texImage2D` GPU re-upload on every single burst! Restore `source.version`
+    // when the base image is already uploaded so Three.js binds the cached GPU texture handle.
+    const prevSourceVersion = baseTex.source.version;
     const tex = baseTex.clone();
+    if (prevSourceVersion > 0) {
+      tex.source.version = prevSourceVersion;
+    }
     tex.wrapS = THREE.ClampToEdgeWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.repeat.set(1 / frameCount, 1);
     tex.offset.set(0, 0);
-    tex.needsUpdate = true;
+    if (tex.version === 0 && baseTex.version > 0) {
+      tex.version = baseTex.version;
+    }
 
     const mat = new THREE.SpriteMaterial({
       map: tex,
@@ -325,6 +367,7 @@ export class ExplosionSystem {
   }
 
   public triggerExplosion(spec: ExplosionSpec, ctx: ExplosionContext): ExplosionResult {
+    const startMs = perfMonitor.startTimer();
     const origin = spec.origin.clone();
     const normal = spec.normal ? spec.normal.clone().normalize() : _up.clone();
     const powerScale = spec.powerScale ?? 1.0;
@@ -408,7 +451,7 @@ export class ExplosionSystem {
         continue;
       }
 
-      _box.setFromObject(b.group);
+      _box.copy(this.getBuildingWorldBox(b));
       const dist = _box.isEmpty()
         ? b.center.distanceTo(origin)
         : _box.distanceToPoint(origin);
@@ -441,6 +484,9 @@ export class ExplosionSystem {
           obstruction,
         }
       );
+      if (result.stageChanged || result.collapsedNow) {
+        this.invalidateBuildingBox(b);
+      }
       affectedBuildings.push({
         buildingId: b.id,
         result,
@@ -550,6 +596,7 @@ export class ExplosionSystem {
       }
     }
 
+    perfMonitor.endTimer('explosionMs', startMs);
     return {
       origin,
       affectedBuildings,
@@ -563,12 +610,14 @@ export class ExplosionSystem {
   }
 
   public update(delta: number, ctx: ExplosionContext): void {
-    // Advance pending TNT chain-reaction blasts
+    // Advance pending TNT chain-reaction blasts (frame-budgeted to prevent multi-blast stalls)
+    let chainsTriggeredThisFrame = 0;
     for (let i = this.pendingChains.length - 1; i >= 0; i--) {
       const item = this.pendingChains[i];
       item.delaySec -= delta;
-      if (item.delaySec <= 0) {
+      if (item.delaySec <= 0 && chainsTriggeredThisFrame < this.maxChainBlastsPerFrame) {
         this.pendingChains.splice(i, 1);
+        chainsTriggeredThisFrame += 1;
         this.triggerExplosion(
           {
             origin: item.origin,
@@ -593,7 +642,8 @@ export class ExplosionSystem {
       this.debris.setListenerPosition(ctx.playerPosition);
     }
 
-    // Advance staggered structural support-graph collapse cascades across all modular houses
+    // Advance staggered structural support-graph collapse cascades (frame-budgeted)
+    let collapsesThisFrame = 0;
     for (let i = this.pendingCollapses.length - 1; i >= 0; i--) {
       const pc = this.pendingCollapses[i];
       pc.delaySec -= delta;
@@ -617,8 +667,9 @@ export class ExplosionSystem {
         }
       }
 
-      if (pc.delaySec <= 0) {
+      if (pc.delaySec <= 0 && collapsesThisFrame < this.maxCollapsesPerFrame) {
         this.pendingCollapses.splice(i, 1);
+        collapsesThisFrame += 1;
         _cascadeOrigin.set(pc.sourceImpactPoint.x, pc.sourceImpactPoint.y, pc.sourceImpactPoint.z);
         const detached = detachBuildingSectionByKey(
           ctx.buildings,
@@ -634,6 +685,7 @@ export class ExplosionSystem {
           }
         );
         if (detached) {
+          this.invalidateBuildingBox(b);
           this.debris.addCameraShake(pc.tier === 2 ? 0.18 : 0.1);
         }
       }

@@ -5,14 +5,19 @@ interface BurstEffect {
   velocities: THREE.Vector3[];
   meshes: THREE.Mesh[];
   ring?: THREE.Mesh;
-  light?: THREE.PointLight;
+  lightPos: THREE.Vector3;
+  lightIntensity: number;
+  lightColor: number;
   age: number;
   maxAge: number;
 }
 
 interface LightningBoltEffect {
   group: THREE.Group;
-  light: THREE.PointLight;
+  materials: Array<THREE.Material & { opacity: number }>;
+  lightPos: THREE.Vector3;
+  lightIntensity: number;
+  lightColor: number;
   age: number;
   maxAge: number;
 }
@@ -24,37 +29,24 @@ export class EffectsManager {
 
   private particleGeo: THREE.OctahedronGeometry;
   private ringGeo: THREE.RingGeometry;
+  // Fixed always-visible pooled lights keep NUM_POINT_LIGHTS constant forever.
+  private burstLight: THREE.PointLight;
+  private boltLight: THREE.PointLight;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
     this.particleGeo = new THREE.OctahedronGeometry(0.11, 0);
     this.ringGeo = new THREE.RingGeometry(0.25, 0.42, 24);
+    this.burstLight = new THREE.PointLight(0x67e8f9, 0, 8, 2);
+    this.burstLight.visible = true;
+    this.boltLight = new THREE.PointLight(0x67e8f9, 0, 13, 1.6);
+    this.boltLight.visible = true;
+    this.scene.add(this.burstLight, this.boltLight);
   }
 
   public warmup(): void {
-    const points = [
-      new THREE.Vector3(0, 0, 0),
-      new THREE.Vector3(0, 0.1, 0),
-      new THREE.Vector3(0, 0.2, 0),
-    ];
-    const curve = new THREE.CatmullRomCurve3(points);
-    const core = new THREE.TubeGeometry(curve, 8, 0.055, 6, false);
-    const aura = new THREE.TubeGeometry(curve, 8, 0.13, 6, false);
-    core.dispose();
-    aura.dispose();
-
-    const sampleMat = new THREE.MeshBasicMaterial({
-      color: 0x67e8f9,
-      transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const sample = new THREE.Mesh(this.particleGeo, sampleMat);
-    sample.visible = false;
-    this.scene.add(sample);
-    this.scene.remove(sample);
-    sampleMat.dispose();
+    // Pooled lights are permanently attached to the scene (visible=true, intensity=0)
+    // so renderer.compileAsync compiles their shaders during initial scene setup.
   }
 
   public spawnImpactBurst(position: THREE.Vector3, colorHex: number, count = 14): void {
@@ -100,16 +92,15 @@ export class EffectsManager {
     ring.lookAt(0, 1, 5);
     group.add(ring);
 
-    const light = new THREE.PointLight(colorHex, 3.6, 8, 2);
-    group.add(light);
-
     this.scene.add(group);
     this.bursts.push({
       group,
       velocities,
       meshes,
       ring,
-      light,
+      lightPos: position.clone(),
+      lightIntensity: 3.6,
+      lightColor: colorHex,
       age: 0,
       maxAge: 0.48,
     });
@@ -191,14 +182,13 @@ export class EffectsManager {
     }
 
     const mid = new THREE.Vector3().lerpVectors(start, end, 0.5);
-    const light = new THREE.PointLight(colorHex, 5.2, 13, 1.6);
-    light.position.copy(mid);
-    group.add(light);
-
     this.scene.add(group);
     this.bolts.push({
       group,
-      light,
+      materials: [tubeMat, auraMat, branchMat],
+      lightPos: mid,
+      lightIntensity: 5.2,
+      lightColor: colorHex,
       age: 0,
       maxAge: lifetimeSec,
     });
@@ -217,6 +207,7 @@ export class EffectsManager {
 
   public update(delta: number): void {
     // Update burst particles
+    let strongestBurst: BurstEffect | null = null;
     for (let i = this.bursts.length - 1; i >= 0; i--) {
       const b = this.bursts[i];
       b.age += delta;
@@ -244,12 +235,22 @@ export class EffectsManager {
         b.ring.scale.setScalar(1 + t * 3.8);
         (b.ring.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.85;
       }
-      if (b.light) {
-        b.light.intensity = 3.6 * (1 - t);
+      b.lightIntensity = 3.6 * (1 - t);
+      if (!strongestBurst || b.lightIntensity > strongestBurst.lightIntensity) {
+        strongestBurst = b;
       }
     }
 
+    if (strongestBurst) {
+      this.burstLight.position.copy(strongestBurst.lightPos);
+      this.burstLight.color.setHex(strongestBurst.lightColor);
+      this.burstLight.intensity = strongestBurst.lightIntensity;
+    } else if (this.burstLight.intensity !== 0) {
+      this.burstLight.intensity = 0;
+    }
+
     // Update lightning bolts
+    let strongestBolt: LightningBoltEffect | null = null;
     for (let i = this.bolts.length - 1; i >= 0; i--) {
       const bolt = this.bolts[i];
       bolt.age += delta;
@@ -263,15 +264,22 @@ export class EffectsManager {
       }
 
       const flicker = Math.random() > 0.25 ? 1 - t : (1 - t) * 0.35;
-      bolt.light.intensity = 5.2 * flicker;
-      bolt.group.traverse((child) => {
-        if ('material' in child && child.material) {
-          const mat = child.material as THREE.Material & { opacity?: number };
-          if (typeof mat.opacity === 'number') {
-            mat.opacity = Math.max(0, flicker);
-          }
-        }
-      });
+      bolt.lightIntensity = 5.2 * flicker;
+      const opacity = Math.max(0, flicker);
+      for (let m = 0; m < bolt.materials.length; m++) {
+        bolt.materials[m].opacity = opacity;
+      }
+      if (!strongestBolt || bolt.lightIntensity > strongestBolt.lightIntensity) {
+        strongestBolt = bolt;
+      }
+    }
+
+    if (strongestBolt) {
+      this.boltLight.position.copy(strongestBolt.lightPos);
+      this.boltLight.color.setHex(strongestBolt.lightColor);
+      this.boltLight.intensity = strongestBolt.lightIntensity;
+    } else if (this.boltLight.intensity !== 0) {
+      this.boltLight.intensity = 0;
     }
   }
 
@@ -302,10 +310,13 @@ export class EffectsManager {
     }
     this.bursts = [];
     this.bolts = [];
+    this.burstLight.intensity = 0;
+    this.boltLight.intensity = 0;
   }
 
   public dispose(): void {
     this.clearAll();
+    this.scene.remove(this.burstLight, this.boltLight);
     this.particleGeo.dispose();
     this.ringGeo.dispose();
   }
