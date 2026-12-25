@@ -54,6 +54,7 @@ export const WORLD_LAYOUT = {
   sawmillSaw: { x: 39.0, z: -13.0, rotY: 0.35 },
   merchantCart: { x: 6.2, z: 21.5, rotY: -0.42 },
   stableCart: { x: 36.2, z: 28.0, rotY: 0.38 },
+  millCart: { x: 8.6, z: -34.2, rotY: 0.45 },
 } as const;
 
 /**
@@ -265,10 +266,15 @@ export function isPointNearAnyStructure(x: number, z: number, extraPadding = 2.5
 }
 
 export type FantasyPropModelName =
+  | 'Anvil'
   | 'Anvil_Log'
   | 'Workbench'
   | 'Workbench_Drawers'
   | 'Bucket_Metal'
+  | 'Bucket_Wooden_1'
+  | 'BookStand'
+  | 'BookGroup_Medium_1'
+  | 'BookGroup_Medium_2'
   | 'FarmCrate_Apple'
   | 'FarmCrate_Carrot'
   | 'Chest_Wood'
@@ -276,7 +282,10 @@ export type FantasyPropModelName =
   | 'Chair_1'
   | 'Potion_1'
   | 'Potion_2'
+  | 'Potion_4'
   | 'Book_Stack_1';
+
+export type FantasyBannerModelName = 'Banner_1' | 'Banner_2';
 
 export interface FantasyPropChildSpec {
   model: FantasyPropModelName;
@@ -505,6 +514,15 @@ export const FANTASY_PROP_VIGNETTES: ReadonlyArray<FantasyPropPlacementSpec> = [
         localZ: -0.05,
         localRotY: 0.4,
       },
+      {
+        model: 'BookGroup_Medium_1',
+        label: 'Merchant Records',
+        surfaceMaterial: 'wood',
+        localX: -0.58,
+        localY: 0.815,
+        localZ: -0.10,
+        localRotY: 0.08,
+      },
     ],
   },
   {
@@ -563,6 +581,23 @@ export const FANTASY_PROP_VIGNETTES: ReadonlyArray<FantasyPropPlacementSpec> = [
         localZ: -0.06,
       },
       {
+        model: 'Potion_4',
+        label: 'Elixir Bottle',
+        surfaceMaterial: 'stone',
+        localX: -0.96,
+        localY: 0.815,
+        localZ: -0.12,
+      },
+      {
+        model: 'BookGroup_Medium_2',
+        label: 'Apothecary Volumes',
+        surfaceMaterial: 'wood',
+        localX: 0.10,
+        localY: 0.815,
+        localZ: -0.18,
+        localRotY: 0.05,
+      },
+      {
         model: 'Book_Stack_1',
         label: 'Herbology Tomes',
         surfaceMaterial: 'wood',
@@ -607,6 +642,107 @@ export const FANTASY_PROP_VIGNETTES: ReadonlyArray<FantasyPropPlacementSpec> = [
     x: 38.0,
     z: 25.0,
     rotY: -0.7,
+  },
+
+  // 6. Phase 2 District Dressing (spare anvil, lecterns, and instanced wooden buckets)
+  {
+    id: 'bs-spare-anvil',
+    vignette: 'blacksmith-yard',
+    model: 'Anvil',
+    label: 'Forging Anvil',
+    surfaceMaterial: 'metal',
+    x: 15.8,
+    z: -26.2,
+    rotY: -0.55,
+    shadowScale: 1.25,
+    colliderHalfExtents: [0.54, 0.28, 0.2],
+    colliderCenterY: 0.28,
+  },
+  {
+    id: 'bell-bookstand',
+    vignette: 'workyard-support',
+    model: 'BookStand',
+    label: 'Town Notice Lectern',
+    surfaceMaterial: 'wood',
+    x: -8.6,
+    z: -25.4,
+    rotY: 0.45,
+    shadowScale: 0.9,
+    colliderHalfExtents: [0.26, 0.72, 0.26],
+    colliderCenterY: 0.72,
+  },
+  {
+    id: 'herbalist-bookstand',
+    vignette: 'herbalist-apothecary',
+    model: 'BookStand',
+    label: 'Herbalist Lectern',
+    surfaceMaterial: 'wood',
+    x: 31.8,
+    z: -8.0,
+    rotY: -0.65,
+    shadowScale: 0.9,
+    colliderHalfExtents: [0.26, 0.72, 0.26],
+    colliderCenterY: 0.72,
+  },
+  {
+    id: 'well-bucket',
+    vignette: 'plaza-market',
+    model: 'Bucket_Wooden_1',
+    label: 'Well Bucket',
+    surfaceMaterial: 'wood',
+    x: -1.85,
+    z: 1.05,
+    rotY: 0.4,
+  },
+  {
+    id: 'bakery-bucket',
+    vignette: 'workyard-support',
+    model: 'Bucket_Wooden_1',
+    label: 'Bakery Water Bucket',
+    surfaceMaterial: 'wood',
+    x: -14.4,
+    z: 17.2,
+    rotY: 1.2,
+  },
+  {
+    id: 'alderman-bucket',
+    vignette: 'workyard-support',
+    model: 'Bucket_Wooden_1',
+    label: 'Courtyard Bucket',
+    surfaceMaterial: 'wood',
+    x: -32.2,
+    z: 22.6,
+    rotY: -0.5,
+  },
+  {
+    id: 'weaver-bucket',
+    vignette: 'workyard-support',
+    model: 'Bucket_Wooden_1',
+    label: 'Dye Bucket',
+    surfaceMaterial: 'wood',
+    x: 17.6,
+    z: 17.4,
+    rotY: 0.85,
+  },
+  {
+    id: 'mill-bucket',
+    vignette: 'workyard-support',
+    model: 'Bucket_Wooden_1',
+    label: 'Grain Bucket',
+    surfaceMaterial: 'wood',
+    x: 5.8,
+    z: -40.8,
+    rotY: -1.1,
+  },
+  {
+    id: 'tavern-bucket',
+    vignette: 'tavern-courtyard',
+    model: 'Bucket_Wooden_1',
+    label: 'Wash Bucket',
+    surfaceMaterial: 'wood',
+    x: -15.6,
+    z: -11.4,
+    rotY: 0.25,
   },
 ];
 

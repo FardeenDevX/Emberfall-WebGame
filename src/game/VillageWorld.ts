@@ -23,6 +23,7 @@ import {
   WORLD_LAYOUT,
   getWorldZoneName,
   isPointNearAnyStructure,
+  type FantasyBannerModelName,
   type FantasyPropModelName,
 } from './VillageLayout';
 
@@ -42,15 +43,22 @@ export interface VillageWorldHandles {
 export function groundHeightAt(x: number, z: number): number {
   const dist = Math.hypot(x, z);
   if (dist <= WORLD_LAYOUT.flatPlateauRadius) return 0;
-  const t = Math.min(1, (dist - WORLD_LAYOUT.flatPlateauRadius) / 36);
-  return t * t * (4.2 + Math.sin(x * 0.085) * 1.6 + Math.cos(z * 0.075) * 1.5);
+  // Smoothstep ramp with gentle domain-warped variation so the plateau rim never looks circular or abrupt
+  const rimWarp = Math.sin(x * 0.045 + z * 0.032) * 3.5 + Math.cos(z * 0.052 - x * 0.028) * 2.5;
+  const effectiveDist = Math.max(0, dist - WORLD_LAYOUT.flatPlateauRadius - Math.max(0, rimWarp));
+  const raw = Math.min(1, effectiveDist / 38);
+  const smooth = raw * raw * (3 - 2 * raw);
+  const ridgeA = Math.sin(x * 0.072 + z * 0.021) * 1.45;
+  const ridgeB = Math.cos(z * 0.068 - x * 0.019) * 1.35;
+  const undulation = Math.sin((x + z) * 0.038) * 0.75;
+  return Math.max(0, smooth * (4.8 + ridgeA + ridgeB + undulation));
 }
 
 export function getGroundSurfaceMaterial(x: number, z: number): 'stone' | 'ground' {
   // Concentric cobblestone plaza around the village well at (0, 0)
   if (Math.hypot(x, z) < WORLD_LAYOUT.plazaRadius + 0.2) return 'stone';
-  // North-South & East-West cobblestone avenues
-  if (Math.abs(x) < 2.6 && z > -30 && z < 34) return 'stone';
+  // North-South & East-West cobblestone avenues (synced with grand south cobblestone entrance)
+  if (Math.abs(x) < 2.6 && z > -30 && z < 36) return 'stone';
   if (Math.abs(z) < 2.4 && x > -26 && x < 26) return 'stone';
   return 'ground';
 }
@@ -108,20 +116,18 @@ export function createVillageWorld(
     })
   );
   group.add(new THREE.Mesh(skyGeo, skyMat));
-  scene.fog = new THREE.FogExp2(0x4a2d26, 0.0056);
+  const fog = new THREE.FogExp2(0x5d3b2e, 0.0044);
+  scene.fog = fog;
 
-  // 2. Ground Plane with Procedural PBR Cobblestones, Dirt Roads & Meadow Grass
-  // Keep inner 58m flat (y=0) for exact Rapier collision parity; sculpt gentle countryside hills outside
-  const groundGeo = track(new THREE.PlaneGeometry(WORLD_LAYOUT.groundSize, WORLD_LAYOUT.groundSize, 64, 64));
+  // 2. Ground Plane with Deterministic PBR Cobblestones, Curved Dirt Roads, Biome Zones & Meadow Grass
+  // Inner 58m stays strictly flat (y=0) for exact Rapier collision parity; smooth rolling hills outside
+  const groundGeo = track(new THREE.PlaneGeometry(WORLD_LAYOUT.groundSize, WORLD_LAYOUT.groundSize, 96, 96));
   groundGeo.rotateX(-Math.PI / 2);
   const posAttr = groundGeo.attributes.position;
   for (let i = 0; i < posAttr.count; i++) {
     const gx = posAttr.getX(i);
     const gz = posAttr.getZ(i);
-    const hillH = groundHeightAt(gx, gz);
-    if (hillH > 0) {
-      posAttr.setY(i, hillH);
-    }
+    posAttr.setY(i, groundHeightAt(gx, gz));
   }
   groundGeo.computeVertexNormals();
 
@@ -129,6 +135,8 @@ export function createVillageWorld(
     new THREE.MeshStandardMaterial({
       map: textures.groundMap,
       roughnessMap: textures.groundRoughness,
+      bumpMap: textures.groundBump ?? null,
+      bumpScale: textures.groundBump ? 0.065 : 0,
       roughness: 0.94,
       metalness: 0.04,
     })
@@ -210,31 +218,168 @@ export function createVillageWorld(
     collidableTargets.push(b.group);
   });
 
-  // 4. Cobblestone Curbs & Plaza Ring Stones around Village Square
+  // 4. Weathered Cobblestone Curbs & Plaza Ring Stones around Village Square
   const curbGeo = track(new THREE.BoxGeometry(1.15, 0.16, 0.36));
   const curbCount = 40;
   const curbInst = new THREE.InstancedMesh(curbGeo, stoneMat, curbCount);
   const dummy = new THREE.Object3D();
+  const curbTint = new THREE.Color();
   for (let i = 0; i < curbCount; i++) {
     const a = (i / curbCount) * Math.PI * 2;
-    // Leave wide gaps at N, S, E, W avenues
-    if (Math.abs(Math.sin(a)) < 0.24 || Math.abs(Math.cos(a)) < 0.24) {
+    const isGateGap = Math.abs(Math.sin(a)) < 0.24 || Math.abs(Math.cos(a)) < 0.24;
+    if (isGateGap) {
       dummy.scale.setScalar(0.001);
     } else {
-      dummy.scale.setScalar(1);
+      const hVar = 0.85 + ((i * 17) % 5) * 0.08;
+      dummy.scale.set(0.95 + ((i * 7) % 3) * 0.06, hVar, 0.96 + ((i * 11) % 3) * 0.07);
     }
+    const rJitter = ((i * 13) % 7 - 3) * 0.025;
     dummy.position.set(
-      Math.cos(a) * WORLD_LAYOUT.plazaRadius,
-      0.06,
-      Math.sin(a) * WORLD_LAYOUT.plazaRadius
+      Math.cos(a) * (WORLD_LAYOUT.plazaRadius + rJitter),
+      0.055,
+      Math.sin(a) * (WORLD_LAYOUT.plazaRadius + rJitter)
     );
-    dummy.rotation.set(0, -a + Math.PI / 2, 0);
+    dummy.rotation.set(((i % 3) - 1) * 0.025, -a + Math.PI / 2 + ((i % 5) - 2) * 0.03, ((i % 2) - 0.5) * 0.02);
     dummy.updateMatrix();
     curbInst.setMatrixAt(i, dummy.matrix);
+
+    const tone = 0.88 + ((i * 19) % 5) * 0.045;
+    curbTint.setRGB(tone, tone * 0.97, tone * 0.92);
+    curbInst.setColorAt(i, curbTint);
   }
   curbInst.instanceMatrix.needsUpdate = true;
+  if (curbInst.instanceColor) curbInst.instanceColor.needsUpdate = true;
   curbInst.computeBoundingSphere();
+  curbInst.receiveShadow = !isSoftwareGl;
   group.add(curbInst);
+
+  // 4b. Phase 3 Roadside Edging Stones & Stepping Pebbles (low-profile, 0 colliders, 1 draw call)
+  const edgeStoneGeo = track(new THREE.DodecahedronGeometry(0.24, 0));
+  edgeStoneGeo.scale(1.25, 0.48, 0.95);
+  const edgeStoneMat = track(
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.91, metalness: 0.04 })
+  );
+  const roadEdgeSpots: Array<{ x: number; z: number; sx: number; sy: number; sz: number; rotY: number; shade: number }> = [];
+  const pushEdgeStone = (x: number, z: number, seed: number) => {
+    if (Math.hypot(x, z) < WORLD_LAYOUT.plazaRadius + 0.55) return;
+    if (Math.hypot(x - WORLD_LAYOUT.spawnPosition.x, z - WORLD_LAYOUT.spawnPosition.z) < 2.2) return;
+    if (isPointNearAnyStructure(x, z, 0.55)) return;
+    const scaleBase = 0.65 + ((seed * 17) % 10) * 0.075;
+    roadEdgeSpots.push({
+      x,
+      z,
+      sx: scaleBase * (0.85 + (seed % 3) * 0.14),
+      sy: scaleBase * (0.72 + ((seed + 1) % 3) * 0.18),
+      sz: scaleBase * (0.85 + ((seed + 2) % 3) * 0.12),
+      rotY: seed * 1.73,
+      shade: 0.36 + ((seed * 13) % 7) * 0.032,
+    });
+  };
+  // Grand South Entrance & North Avenue shoulder stones
+  for (let i = 0; i < 34; i++) {
+    const zSouth = 15.2 + i * 1.4;
+    const side = i % 2 === 0 ? -1 : 1;
+    const lat = 2.65 + ((i * 7) % 5) * 0.24;
+    pushEdgeStone(side * lat, zSouth, i + 11);
+  }
+  for (let i = 0; i < 20; i++) {
+    const zNorth = -15.4 - i * 1.5;
+    const side = i % 2 === 0 ? -1 : 1;
+    const lat = 2.6 + ((i * 9) % 5) * 0.25;
+    pushEdgeStone(side * lat, zNorth, i + 73);
+  }
+  // East-West Avenue shoulders
+  for (let i = 0; i < 24; i++) {
+    const xPos = -32 + i * 2.8;
+    if (Math.abs(xPos) < 14.8) continue;
+    const side = i % 2 === 0 ? -1 : 1;
+    pushEdgeStone(xPos, side * (2.55 + ((i * 5) % 4) * 0.26), i + 141);
+  }
+  // District spur pebbles (residential SW/SE, industrial NE, windmill ridge, stable lane)
+  const spurWaypoints: Array<[number, number, number]> = [
+    [-10, 17.5, 2.3], [-16, 18.0, 2.2], [-25, 20.5, 2.3], [-32, 22.0, 2.2],
+    [8, 18.0, 2.2], [14, 17.2, 2.2], [19, 15.8, 2.2],
+    [8, -20.0, 2.5], [16, -21.8, 2.5], [26, -22.2, 2.6], [34, -21.6, 2.5],
+    [6, -29.5, 2.1], [9, -34.5, 2.1],
+    [28, 19.8, 2.3], [35, 23.8, 2.3], [40, 26.2, 2.3],
+  ];
+  spurWaypoints.forEach(([sx, sz, offset], idx) => {
+    pushEdgeStone(sx + ((idx % 2) ? 0.5 : -0.5), sz + offset, idx + 221);
+    pushEdgeStone(sx - ((idx % 2) ? 0.4 : -0.4), sz - offset, idx + 281);
+  });
+
+  if (roadEdgeSpots.length > 0) {
+    const roadStoneInst = new THREE.InstancedMesh(edgeStoneGeo, edgeStoneMat, roadEdgeSpots.length);
+    roadStoneInst.castShadow = false;
+    roadStoneInst.receiveShadow = !isSoftwareGl;
+    const stoneColor = new THREE.Color();
+    roadEdgeSpots.forEach((s, i) => {
+      const gy = groundHeightAt(s.x, s.z);
+      dummy.position.set(s.x, gy + 0.03, s.z);
+      dummy.rotation.set(0.04, s.rotY, 0.03);
+      dummy.scale.set(s.sx, s.sy, s.sz);
+      dummy.updateMatrix();
+      roadStoneInst.setMatrixAt(i, dummy.matrix);
+      // Warm weathered limestone/moss variation
+      const mossMix = i % 5 === 0;
+      stoneColor.setRGB(
+        s.shade * (mossMix ? 0.92 : 1.04),
+        s.shade * (mossMix ? 1.04 : 0.99),
+        s.shade * (mossMix ? 0.86 : 0.91)
+      );
+      roadStoneInst.setColorAt(i, stoneColor);
+    });
+    roadStoneInst.instanceMatrix.needsUpdate = true;
+    if (roadStoneInst.instanceColor) roadStoneInst.instanceColor.needsUpdate = true;
+    roadStoneInst.computeBoundingSphere();
+    group.add(roadStoneInst);
+  }
+
+  // 4c. Phase 3 Meadow Wildflower Accents along Road Edges & Residential Borders (0 colliders, 1 draw call)
+  const flowerGeo = track(new THREE.OctahedronGeometry(0.14, 0));
+  const flowerMat = track(
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78, metalness: 0.02 })
+  );
+  const flowerSpots: Array<{ x: number; z: number; scale: number; hex: number }> = [];
+  const flowerPalette = [0xf5b041, 0xe8d474, 0xc084fc, 0xf87171, 0xfef3c7];
+  for (let i = 0; i < 240; i++) {
+    const angle = (i * 2.399963) % (Math.PI * 2); // golden-angle distribution for organic clusters
+    const radius = 15.6 + ((i * 37) % 100) * 0.56;
+    const fx = Math.cos(angle) * radius + Math.sin(i * 1.9) * 1.6;
+    const fz = Math.sin(angle) * radius + Math.cos(i * 2.3) * 1.6;
+    // Keep off main roads, spawn, plaza, Blacksmith soot yard, and inside structures
+    if (Math.abs(fx) < 3.55 && fz > -40 && fz < 64) continue;
+    if (Math.abs(fz) < 3.35 && fx > -42 && fx < 36) continue;
+    if (Math.hypot(fx - 21, fz + 22) < 9.5) continue; // Blacksmith cinder yard
+    if (Math.hypot(fx, fz - 18.5) < 3.2) continue;
+    if (isPointNearAnyStructure(fx, fz, 1.0)) continue;
+    flowerSpots.push({
+      x: fx,
+      z: fz,
+      scale: 0.72 + (i % 4) * 0.22,
+      hex: flowerPalette[i % flowerPalette.length],
+    });
+  }
+  if (flowerSpots.length > 0) {
+    const flowerInst = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerSpots.length);
+    flowerInst.castShadow = false;
+    flowerInst.receiveShadow = false;
+    const flowerColor = new THREE.Color();
+    flowerSpots.forEach((f, i) => {
+      const gy = groundHeightAt(f.x, f.z);
+      dummy.position.set(f.x, gy + 0.11 * f.scale, f.z);
+      dummy.rotation.set((i % 3) * 0.15, i * 1.1, 0);
+      dummy.scale.set(f.scale * 1.1, f.scale * 0.72, f.scale * 1.1);
+      dummy.updateMatrix();
+      flowerInst.setMatrixAt(i, dummy.matrix);
+      flowerColor.setHex(f.hex);
+      flowerInst.setColorAt(i, flowerColor);
+    });
+    flowerInst.instanceMatrix.needsUpdate = true;
+    if (flowerInst.instanceColor) flowerInst.instanceColor.needsUpdate = true;
+    flowerInst.computeBoundingSphere();
+    group.add(flowerInst);
+  }
 
   // 5. Detailed Stone Village Well at (0, 0)
   const wellGroup = new THREE.Group();
@@ -392,6 +537,17 @@ export function createVillageWorld(
     [33.5, -28.0, 0.1],
     [-22.0, -24.0, 0.28],
     [-29.5, -10.5, Math.PI * 0.5],
+    // Phase 2 district yard, paddock, and farm framing
+    [-15.2, 23.2, -0.2],
+    [-28.8, 25.2, 0.28],
+    [-47.5, 20.5, Math.PI * 0.48],
+    [-42.5, 30.8, 0.18],
+    [31.5, 13.8, Math.PI * 0.48],
+    [44.5, 36.2, 0.08],
+    [54.4, 30.6, Math.PI * 0.52],
+    [6.0, -37.2, -0.28],
+    [18.2, -37.5, 0.22],
+    [38.5, -29.2, 0.05],
   ];
   const proceduralFences: THREE.Group[] = [];
   fenceConfigs.forEach(([fx, fz, fRot]) => {
@@ -433,6 +589,23 @@ export function createVillageWorld(
     [36.5, -16.8, false],
     [38.5, 23.0, true],
     [40.2, 23.8, false],
+    // Phase 2 district barrel & crate clusters
+    [-15.4, 15.0, true],
+    [-14.6, 15.8, false],
+    [-32.2, 20.4, true],
+    [-31.4, 21.4, false],
+    [16.8, 15.4, true],
+    [17.4, 16.4, false],
+    [16.9, -16.8, false],
+    [15.0, -19.2, true],
+    [-17.6, -11.6, true],
+    [-18.6, -12.4, true],
+    [5.8, -39.8, true],
+    [4.8, -39.0, false],
+    [35.6, -17.8, false],
+    [35.2, -16.6, true],
+    [38.8, 21.4, true],
+    [41.0, 21.6, false],
   ];
   const proceduralBarrelsAndCrates: THREE.Object3D[] = [];
   propCoords.forEach(([px, pz, isBarrel]) => {
@@ -507,7 +680,7 @@ export function createVillageWorld(
     group.add(lGroup);
 
     if (idx < 3) {
-      const pLight = new THREE.PointLight(0xffa947, 2.1, 12, 1.8);
+      const pLight = new THREE.PointLight(0xffad52, 2.25, 13, 1.75);
       pLight.position.set(lx, 3.0, lz);
       group.add(pLight);
       lanternLights.push(pLight);
@@ -562,14 +735,6 @@ export function createVillageWorld(
   const pT1 = new THREE.InstancedMesh(pineTier1Geo, pineLeafMat, pineCoords.length);
   const pT2 = new THREE.InstancedMesh(pineTier2Geo, pineLeafMat, pineCoords.length);
   const pT3 = new THREE.InstancedMesh(pineTier3Geo, pineLeafMat, pineCoords.length);
-  const pineReplacementIndexes = new Set([
-    Math.floor(pineCoords.length * 0.24),
-    Math.floor(pineCoords.length * 0.68),
-  ]);
-  const oakReplacementIndexes = new Set([
-    Math.floor(oakCoords.length * 0.31),
-    Math.floor(oakCoords.length * 0.72),
-  ]);
   [pTrunks, pT1, pT2, pT3].forEach((m) => {
     m.castShadow = !isSoftwareGl;
     m.receiveShadow = !isSoftwareGl;
@@ -577,27 +742,26 @@ export function createVillageWorld(
 
   const tint = new THREE.Color();
   pineCoords.forEach(([tx, tz, sc], i) => {
-    const visualScale = pineReplacementIndexes.has(i) ? 0.001 : sc;
-    dummy.position.set(tx, 1.6 * sc, tz);
+    dummy.position.set(tx, groundHeightAt(tx, tz) + 1.6 * sc, tz);
     dummy.rotation.set(0, i * 1.1, 0);
-    dummy.scale.setScalar(visualScale);
+    dummy.scale.setScalar(sc);
     dummy.updateMatrix();
     pTrunks.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(tx, 2.85 * sc, tz);
-    dummy.scale.setScalar(visualScale);
+    dummy.position.set(tx, groundHeightAt(tx, tz) + 2.85 * sc, tz);
+    dummy.scale.setScalar(sc);
     dummy.updateMatrix();
     pT1.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(tx, 4.15 * sc, tz);
+    dummy.position.set(tx, groundHeightAt(tx, tz) + 4.15 * sc, tz);
     dummy.rotation.y += 0.4;
-    dummy.scale.setScalar(visualScale);
+    dummy.scale.setScalar(sc);
     dummy.updateMatrix();
     pT2.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(tx, 5.35 * sc, tz);
+    dummy.position.set(tx, groundHeightAt(tx, tz) + 5.35 * sc, tz);
     dummy.rotation.y += 0.4;
-    dummy.scale.setScalar(visualScale);
+    dummy.scale.setScalar(sc);
     dummy.updateMatrix();
     pT3.setMatrixAt(i, dummy.matrix);
 
@@ -620,7 +784,7 @@ export function createVillageWorld(
     group.add(inst);
   });
 
-  // Broadleaf Oak Trees: Trunk + 4 rounded foliage clusters
+  // Broadleaf Oak Trees: Trunk + 4 rounded foliage clusters (fallback until GLTFs load)
   const oakTrunkGeo = track(new THREE.CylinderGeometry(0.24, 0.42, 3.0, 8));
   const oakCanopyGeo = track(new THREE.DodecahedronGeometry(1.35, 1));
   const oTrunks = new THREE.InstancedMesh(oakTrunkGeo, barkMat, oakCoords.length);
@@ -637,10 +801,10 @@ export function createVillageWorld(
   ];
 
   oakCoords.forEach(([tx, tz, sc], i) => {
-    const visualScale = oakReplacementIndexes.has(i) ? 0.001 : sc;
-    dummy.position.set(tx, 1.5 * sc, tz);
+    const gy = groundHeightAt(tx, tz);
+    dummy.position.set(tx, gy + 1.5 * sc, tz);
     dummy.rotation.set(0, i * 0.8, 0);
-    dummy.scale.setScalar(visualScale);
+    dummy.scale.setScalar(sc);
     dummy.updateMatrix();
     oTrunks.setMatrixAt(i, dummy.matrix);
 
@@ -650,9 +814,9 @@ export function createVillageWorld(
 
     canopyOffsets.forEach(([ox, oy, oz, cs], k) => {
       const idx = i * 4 + k;
-      dummy.position.set(tx + ox * sc, oy * sc, tz + oz * sc);
+      dummy.position.set(tx + ox * sc, gy + oy * sc, tz + oz * sc);
       dummy.rotation.set(k * 0.4, i + k, 0);
-      dummy.scale.setScalar(visualScale * cs);
+      dummy.scale.setScalar(sc * cs);
       dummy.updateMatrix();
       oCanopies.setMatrixAt(idx, dummy.matrix);
 
@@ -671,8 +835,15 @@ export function createVillageWorld(
   tagObj(oCanopies, { kind: 'tree', propName: 'Oak Canopy', surfaceMaterial: 'foliage' }, collidableTargets);
   group.add(oTrunks, oCanopies);
 
-  const natureSwayNodes: Array<{ object: THREE.Object3D; phase: number }> = [];
+  const NATURE_BASE = '/assets/environment/quaternius-stylized-nature';
   const NATURE_EXPANSION_BASE = '/assets/environment/quaternius-stylized-nature-expansion';
+
+  const detachReplacedProp = (obj: THREE.Object3D) => {
+    obj.removeFromParent();
+    const idx = collidableTargets.indexOf(obj);
+    if (idx !== -1) collidableTargets.splice(idx, 1);
+  };
+
   const hideInstance = (
     mesh: THREE.InstancedMesh,
     index: number,
@@ -688,190 +859,305 @@ export function createVillageWorld(
     mesh.setMatrixAt(index, dummy.matrix);
     mesh.instanceMatrix.needsUpdate = true;
   };
-  const disposeLoadedScene = (root: THREE.Object3D) => {
-    root.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return;
-      object.geometry.dispose();
-      const materials = Array.isArray(object.material) ? object.material : [object.material];
-      materials.forEach((material) => {
-        Object.values(material).forEach((value) => {
-          if (value instanceof THREE.Texture) value.dispose();
-        });
-        material.dispose();
-      });
-    });
-  };
-  const addNatureTree = (
-    model: THREE.Object3D,
-    coordinates: [number, number, number],
-    phase: number,
-    material: 'wood' | 'foliage',
-    name: string
-  ) => {
-    const [x, z, scale] = coordinates;
-    const tree = model.clone(true);
-    tree.position.set(x, groundHeightAt(x, z), z);
-    tree.rotation.y = phase * 1.7;
-    tree.scale.setScalar(scale);
-    tree.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return;
-      object.castShadow = !isSoftwareGl;
-      object.receiveShadow = !isSoftwareGl;
-    });
-    trackObjectResources(tree, track, maxAniso);
-    tagObj(
-      tree,
-      { kind: 'tree', propName: name, surfaceMaterial: material },
-      collidableTargets
-    );
-    group.add(tree);
-    natureSwayNodes.push({ object: tree, phase });
-  };
-  const pickUnusedIndex = (length: number, ratio: number, used: Set<number>): number => {
-    if (length <= 0) return -1;
-    const start = Math.floor(length * ratio);
-    for (let offset = 0; offset < length; offset += 1) {
-      const candidate = (start + offset) % length;
-      if (!used.has(candidate)) {
-        used.add(candidate);
-        return candidate;
-      }
-    }
-    return -1;
-  };
+
   const hidePineInstance = (index: number) => {
     const [x, z, scale] = pineCoords[index];
-    hideInstance(pTrunks, index, x, 1.6 * scale, z, index * 1.1);
-    hideInstance(pT1, index, x, 2.85 * scale, z, index * 1.1);
-    hideInstance(pT2, index, x, 4.15 * scale, z, index * 1.1 + 0.4);
-    hideInstance(pT3, index, x, 5.35 * scale, z, index * 1.1 + 0.8);
+    const gy = groundHeightAt(x, z);
+    hideInstance(pTrunks, index, x, gy + 1.6 * scale, z, index * 1.1);
+    hideInstance(pT1, index, x, gy + 2.85 * scale, z, index * 1.1);
+    hideInstance(pT2, index, x, gy + 4.15 * scale, z, index * 1.1 + 0.4);
+    hideInstance(pT3, index, x, gy + 5.35 * scale, z, index * 1.1 + 0.8);
   };
+
   const hideOakInstance = (index: number) => {
     const [x, z, scale] = oakCoords[index];
-    hideInstance(oTrunks, index, x, 1.5 * scale, z, index * 0.8);
+    const gy = groundHeightAt(x, z);
+    hideInstance(oTrunks, index, x, gy + 1.5 * scale, z, index * 0.8);
     for (let canopy = 0; canopy < 4; canopy += 1) {
-      hideInstance(oCanopies, index * 4 + canopy, x, 3.5 * scale, z, index + canopy);
+      hideInstance(oCanopies, index * 4 + canopy, x, gy + 3.5 * scale, z, index + canopy);
     }
   };
 
-  const loader = new GLTFLoader();
-  const treeModelsReady = Promise.allSettled([
-    loader.loadAsync(assetUrl('/assets/environment/quaternius-stylized-nature/Pine_1.gltf')),
-    loader.loadAsync(assetUrl('/assets/environment/quaternius-stylized-nature/CommonTree_1.gltf')),
-  ]).then((results) => {
-    const pineResult = results[0];
-    const oakResult = results[1];
-    if (pineResult.status !== 'fulfilled' || oakResult.status !== 'fulfilled') {
-      if (pineResult.status === 'fulfilled') disposeLoadedScene(pineResult.value.scene);
-      if (oakResult.status === 'fulfilled') disposeLoadedScene(oakResult.value.scene);
-      throw pineResult.status === 'rejected' ? pineResult.reason : oakResult.status === 'rejected'
-        ? oakResult.reason
-        : new Error('Could not load selected tree models.');
-    }
-    if (disposed) {
-      disposeLoadedScene(pineResult.value.scene);
-      disposeLoadedScene(oakResult.value.scene);
-      return;
-    }
-
-    pineReplacementIndexes.forEach((index) => {
-      hidePineInstance(index);
-      addNatureTree(pineResult.value.scene, pineCoords[index], index, 'foliage', 'Pine Tree');
-    });
-    oakReplacementIndexes.forEach((index) => {
-      hideOakInstance(index);
-      addNatureTree(
-        oakResult.value.scene,
-        oakCoords[index],
-        index + 12,
-        'foliage',
-        'Broadleaf Tree'
-      );
-    });
-  }).catch((error: unknown) => {
-    console.error('Failed to load selected nature assets; keeping procedural trees.', error);
-  });
-
-  // Optional nature expansion trees: non-overlapping indexes, procedural fallback preserved per model
-  const usedPineIndexes = new Set(pineReplacementIndexes);
-  const usedOakIndexes = new Set(oakReplacementIndexes);
-  const deadTreePineIndex = pickUnusedIndex(pineCoords.length, 0.46, usedPineIndexes);
-  const birchOakIndex = pickUnusedIndex(oakCoords.length, 0.16, usedOakIndexes);
-  const mapleOakIndex = pickUnusedIndex(oakCoords.length, 0.52, usedOakIndexes);
-
-  const expansionTreeSpecs: ReadonlyArray<{
-    url: string;
-    species: 'pine' | 'oak';
+  interface NatureInstancePlacement {
     index: number;
-    phaseOffset: number;
-    material: 'wood' | 'foliage';
-    label: string;
-  }> = [
-    {
-      url: assetUrl(`${NATURE_EXPANSION_BASE}/DeadTree_1.gltf`),
-      species: 'pine',
-      index: deadTreePineIndex,
-      phaseOffset: 0,
-      material: 'wood',
-      label: 'Dead Tree',
-    },
-    {
-      url: assetUrl(`${NATURE_EXPANSION_BASE}/BirchTree_1.gltf`),
-      species: 'oak',
-      index: birchOakIndex,
-      phaseOffset: 24,
-      material: 'foliage',
-      label: 'Birch Tree',
-    },
-    {
-      url: assetUrl(`${NATURE_EXPANSION_BASE}/MapleTree_1.gltf`),
-      species: 'oak',
-      index: mapleOakIndex,
-      phaseOffset: 36,
-      material: 'foliage',
-      label: 'Maple Tree',
-    },
-  ];
+    x: number;
+    y: number;
+    z: number;
+    rotY: number;
+    scaleX: number;
+    scaleY: number;
+    scaleZ: number;
+  }
 
-  const expansionTreeModelsReady = Promise.allSettled(
-    expansionTreeSpecs.map(async (spec) => {
-      if (spec.index < 0) return null;
-      const gltf = await loader.loadAsync(spec.url);
-      if (disposed) {
-        disposeLoadedScene(gltf.scene);
-        return null;
-      }
-      if (spec.species === 'pine') {
-        hidePineInstance(spec.index);
-        addNatureTree(
-          gltf.scene,
-          pineCoords[spec.index],
-          spec.index + spec.phaseOffset,
-          spec.material,
-          spec.label
-        );
-      } else {
-        hideOakInstance(spec.index);
-        addNatureTree(
-          gltf.scene,
-          oakCoords[spec.index],
-          spec.index + spec.phaseOffset,
-          spec.material,
-          spec.label
-        );
-      }
-      return spec.label;
-    })
-  ).then((results) => {
-    results.forEach((result, i) => {
-      if (result.status === 'rejected') {
-        console.warn(
-          `Optional nature expansion tree ${expansionTreeSpecs[i].label} unavailable; keeping procedural tree.`,
-          result.reason
-        );
+  const _natureTint = new THREE.Color();
+  const _natureBoundsBox = new THREE.Box3();
+  const _subBoundsBox = new THREE.Box3();
+
+  // Shared GPU-instanced GLTF builder for trees, bushes, and grass:
+  // bakes node transforms, aligns base if requested, converts BLEND leaf cards to crisp cutout,
+  // tracks geometry/material/textures once, and avoids per-object draw calls.
+  const createInstancedNatureMeshes = (
+    gltfScene: THREE.Object3D,
+    placements: NatureInstancePlacement[],
+    options: {
+      name: string;
+      castShadow: boolean;
+      receiveShadow: boolean;
+      tag?: DestructibleTag;
+      groundAlign?: 'preserve' | 'seatBase';
+      baseSink?: number;
+      cutoutFoliage?: boolean;
+      tintFn?: (placement: NatureInstancePlacement, out: THREE.Color, matName: string) => boolean;
+    }
+  ): THREE.Group | null => {
+    if (placements.length === 0) return null;
+
+    gltfScene.updateMatrixWorld(true);
+    const subMeshes: THREE.Mesh[] = [];
+    gltfScene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.geometry) {
+        const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+        if (mat) subMeshes.push(obj);
       }
     });
+    if (subMeshes.length === 0) return null;
+
+    let baseShiftY = 0;
+    if (options.groundAlign === 'seatBase') {
+      _natureBoundsBox.makeEmpty();
+      for (const sub of subMeshes) {
+        sub.geometry.computeBoundingBox();
+        if (sub.geometry.boundingBox) {
+          _subBoundsBox.copy(sub.geometry.boundingBox).applyMatrix4(sub.matrixWorld);
+          _natureBoundsBox.union(_subBoundsBox);
+        }
+      }
+      if (!_natureBoundsBox.isEmpty() && Number.isFinite(_natureBoundsBox.min.y)) {
+        baseShiftY = -_natureBoundsBox.min.y - (options.baseSink ?? 0.08);
+      }
+    }
+
+    const container = new THREE.Group();
+    container.name = options.name;
+
+    for (const sub of subMeshes) {
+      const geo = track(sub.geometry.clone());
+      geo.applyMatrix4(sub.matrixWorld);
+      if (baseShiftY !== 0) {
+        geo.translate(0, baseShiftY, 0);
+      }
+      // Release unbaked template geometry immediately after cloning
+      sub.geometry.dispose();
+
+      const srcMat = Array.isArray(sub.material) ? sub.material[0] : sub.material;
+      if (!srcMat) continue;
+      track(srcMat);
+      if ('side' in srcMat) {
+        srcMat.side = THREE.DoubleSide;
+      }
+      if (
+        options.cutoutFoliage &&
+        'transparent' in srcMat &&
+        srcMat.transparent &&
+        'map' in srcMat &&
+        srcMat.map
+      ) {
+        srcMat.transparent = false;
+        if ('alphaTest' in srcMat) srcMat.alphaTest = 0.35;
+        srcMat.depthWrite = true;
+        srcMat.needsUpdate = true;
+      }
+      Object.values(srcMat).forEach((value) => {
+        if (value instanceof THREE.Texture) {
+          value.anisotropy = maxAniso;
+          track(value);
+        }
+      });
+
+      const inst = new THREE.InstancedMesh(geo, srcMat, placements.length);
+      inst.name = `${options.name}_${sub.name || 'part'}`;
+      inst.castShadow = options.castShadow;
+      inst.receiveShadow = options.receiveShadow;
+
+      let tinted = false;
+      for (let k = 0; k < placements.length; k += 1) {
+        const p = placements[k];
+        dummy.position.set(p.x, p.y, p.z);
+        dummy.rotation.set(0, p.rotY, 0);
+        dummy.scale.set(p.scaleX, p.scaleY, p.scaleZ);
+        dummy.updateMatrix();
+        inst.setMatrixAt(k, dummy.matrix);
+        if (options.tintFn && options.tintFn(p, _natureTint, srcMat.name)) {
+          inst.setColorAt(k, _natureTint);
+          tinted = true;
+        }
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      if (tinted && inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.computeBoundingSphere();
+
+      if (options.tag) {
+        tagObj(inst, options.tag, collidableTargets);
+      }
+      container.add(inst);
+    }
+
+    return container.children.length > 0 ? container : null;
+  };
+
+  // Phase 1 Complete Tree Overhaul: 100% of pineCoords (75) and oakCoords (45) assigned across 5 authored species
+  type TreeSpeciesKey = 'Pine_1' | 'CommonTree_1' | 'BirchTree_1' | 'MapleTree_1' | 'DeadTree_1';
+  const TREE_SPECIES_CONFIG: Record<
+    TreeSpeciesKey,
+    { url: string; label: string; material: 'wood' | 'foliage'; scaleMult: number }
+  > = {
+    Pine_1: {
+      url: assetUrl(`${NATURE_BASE}/Pine_1.gltf`),
+      label: 'Pine Tree',
+      material: 'foliage',
+      scaleMult: 1.0,
+    },
+    CommonTree_1: {
+      url: assetUrl(`${NATURE_BASE}/CommonTree_1.gltf`),
+      label: 'Broadleaf Tree',
+      material: 'foliage',
+      scaleMult: 0.96,
+    },
+    BirchTree_1: {
+      url: assetUrl(`${NATURE_EXPANSION_BASE}/BirchTree_1.gltf`),
+      label: 'Birch Tree',
+      material: 'foliage',
+      scaleMult: 1.12,
+    },
+    MapleTree_1: {
+      url: assetUrl(`${NATURE_EXPANSION_BASE}/MapleTree_1.gltf`),
+      label: 'Maple Tree',
+      material: 'foliage',
+      scaleMult: 0.92,
+    },
+    DeadTree_1: {
+      url: assetUrl(`${NATURE_EXPANSION_BASE}/DeadTree_1.gltf`),
+      label: 'Dead Tree',
+      material: 'wood',
+      scaleMult: 0.96,
+    },
+  };
+
+  const treeAssignments = new Map<
+    TreeSpeciesKey,
+    Array<{ source: 'pine' | 'oak'; placement: NatureInstancePlacement }>
+  >();
+  const pushTreeAssignment = (
+    species: TreeSpeciesKey,
+    source: 'pine' | 'oak',
+    coords: [number, number, number],
+    index: number,
+    phaseOffset: number
+  ) => {
+    const [x, z, sc] = coords;
+    const base = sc * TREE_SPECIES_CONFIG[species].scaleMult;
+    const item = {
+      source,
+      placement: {
+        index,
+        x,
+        y: groundHeightAt(x, z),
+        z,
+        rotY: (index + phaseOffset) * 1.73,
+        scaleX: base * (0.93 + (index % 4) * 0.045),
+        scaleY: base * (0.95 + (index % 3) * 0.055),
+        scaleZ: base * (0.93 + ((index + 1) % 4) * 0.045),
+      },
+    };
+    const bucket = treeAssignments.get(species);
+    if (bucket) bucket.push(item);
+    else treeAssignments.set(species, [item]);
+  };
+
+  pineCoords.forEach((coords, i) => {
+    let species: TreeSpeciesKey = 'Pine_1';
+    if (i % 9 === 4) species = 'DeadTree_1';
+    else if (i % 8 === 2) species = 'BirchTree_1';
+    else if (i % 9 === 7) species = 'MapleTree_1';
+    pushTreeAssignment(species, 'pine', coords, i, 0);
   });
+
+  oakCoords.forEach((coords, i) => {
+    let species: TreeSpeciesKey = 'CommonTree_1';
+    if (i % 5 === 0) species = 'BirchTree_1';
+    else if (i % 5 === 1) species = 'MapleTree_1';
+    else if (i % 11 === 6) species = 'DeadTree_1';
+    pushTreeAssignment(species, 'oak', coords, i, 12);
+  });
+
+  const loader = new GLTFLoader();
+  let natureTreesMounted = false;
+  const treeAssetEntries = (Object.keys(TREE_SPECIES_CONFIG) as TreeSpeciesKey[]).map(
+    (key) => [key, TREE_SPECIES_CONFIG[key].url] as const
+  );
+
+  const treeModelsReady = loadMedievalAssetBatch(loader, treeAssetEntries)
+    .then((assets) => {
+      if (disposed || natureTreesMounted) {
+        assets.forEach((gltf) => disposeObjectResources(gltf.scene));
+        return;
+      }
+      natureTreesMounted = true;
+
+      let replacedPineCount = 0;
+      let replacedOakCount = 0;
+
+      for (const [species, entries] of treeAssignments.entries()) {
+        const gltf = assets.get(species);
+        if (!gltf || entries.length === 0) continue;
+
+        const cfg = TREE_SPECIES_CONFIG[species];
+        const instGroup = createInstancedNatureMeshes(
+          gltf.scene,
+          entries.map((e) => e.placement),
+          {
+            name: species,
+            castShadow: !isSoftwareGl,
+            receiveShadow: !isSoftwareGl,
+            tag: { kind: 'tree', propName: cfg.label, surfaceMaterial: cfg.material },
+            groundAlign: 'preserve',
+            cutoutFoliage: true,
+          }
+        );
+        if (!instGroup) {
+          disposeObjectResources(gltf.scene);
+          continue;
+        }
+
+        group.add(instGroup);
+        for (const entry of entries) {
+          if (entry.source === 'pine') {
+            hidePineInstance(entry.placement.index);
+            replacedPineCount += 1;
+          } else {
+            hideOakInstance(entry.placement.index);
+            replacedOakCount += 1;
+          }
+        }
+      }
+
+      // Hide fully replaced procedural tree batches so GPU skips 0.001-scaled cones
+      if (replacedPineCount === pineCoords.length) {
+        [pTrunks, pT1, pT2, pT3].forEach((m) => {
+          m.visible = false;
+          detachReplacedProp(m);
+        });
+      }
+      if (replacedOakCount === oakCoords.length) {
+        [oTrunks, oCanopies].forEach((m) => {
+          m.visible = false;
+          detachReplacedProp(m);
+        });
+      }
+    })
+    .catch((error: unknown) => {
+      console.error('Failed to load authored tree pack; keeping procedural trees.', error);
+    });
 
   // 11. Bushes, Mossy Boulders, Grass Tufts & Wildflowers (InstancedMesh)
   const bushGeo = track(new THREE.DodecahedronGeometry(0.65, 1));
@@ -879,6 +1165,7 @@ export function createVillageWorld(
   const bushCount = 92;
   const bushInst = new THREE.InstancedMesh(bushGeo, bushMat, bushCount);
   const bushCoords: Array<[number, number, number, number]> = [];
+  const validBushIndexes: number[] = [];
   for (let i = 0; i < bushCount; i++) {
     const a = (i / bushCount) * Math.PI * 2 + 0.2;
     const r = 20 + ((i * 13) % 48);
@@ -888,10 +1175,12 @@ export function createVillageWorld(
     const rotation = i * 0.7;
     bushCoords.push([bx, bz, scale, rotation]);
     // Avoid blocking main paths or structures
-    if (Math.abs(bx) < 4.2 || Math.abs(bz) < 4.0 || isPointNearAnyStructure(bx, bz, 1.5)) {
+    const cleared = Math.abs(bx) < 4.2 || Math.abs(bz) < 4.0 || isPointNearAnyStructure(bx, bz, 1.5);
+    if (cleared) {
       dummy.scale.setScalar(0.001);
     } else {
       dummy.scale.set(scale * 1.15, scale * 0.78, scale);
+      validBushIndexes.push(i);
     }
     dummy.position.set(bx, groundHeightAt(bx, bz) + 0.35, bz);
     dummy.rotation.set(0, rotation, 0);
@@ -905,100 +1194,109 @@ export function createVillageWorld(
   bushInst.computeBoundingSphere();
   group.add(bushInst);
 
-  const bushReplacementIndexes = new Set([4, 20, 30]);
-  const largeFlowerBushIndexes = [12, 40].filter((i) => i >= 0 && i < bushCoords.length);
-  const bushModelsReady = Promise.allSettled([
-    loader.loadAsync(assetUrl('/assets/environment/quaternius-stylized-nature/Bush_Common.gltf')),
-    loader.loadAsync(assetUrl('/assets/environment/quaternius-stylized-nature/Bush_Common_Flowers.gltf')),
-  ]).then((results) => {
-    const bushResult = results[0];
-    const flowerResult = results[1];
-    if (bushResult.status !== 'fulfilled' || flowerResult.status !== 'fulfilled') {
-      if (bushResult.status === 'fulfilled') disposeLoadedScene(bushResult.value.scene);
-      if (flowerResult.status === 'fulfilled') disposeLoadedScene(flowerResult.value.scene);
-      throw bushResult.status === 'rejected' ? bushResult.reason : flowerResult.status === 'rejected'
-        ? flowerResult.reason
-        : new Error('Could not load selected bush models.');
-    }
-    if (disposed) {
-      disposeLoadedScene(bushResult.value.scene);
-      disposeLoadedScene(flowerResult.value.scene);
-      return;
-    }
+  // Phase 1 Complete Bush Overhaul: all valid cleared bush positions upgraded across 3 authored models
+  type BushSpeciesKey = 'Bush_Common' | 'Bush_Common_Flowers' | 'Bush_Large_Flowers';
+  const BUSH_SPECIES_CONFIG: Record<
+    BushSpeciesKey,
+    { url: string; scaleMult: number; groundAlign: 'preserve' | 'seatBase'; baseSink: number }
+  > = {
+    Bush_Common: {
+      url: assetUrl(`${NATURE_BASE}/Bush_Common.gltf`),
+      scaleMult: 0.74,
+      groundAlign: 'preserve',
+      baseSink: 0,
+    },
+    Bush_Common_Flowers: {
+      url: assetUrl(`${NATURE_BASE}/Bush_Common_Flowers.gltf`),
+      scaleMult: 0.76,
+      groundAlign: 'preserve',
+      baseSink: 0,
+    },
+    Bush_Large_Flowers: {
+      url: assetUrl(`${NATURE_EXPANSION_BASE}/Bush_Large_Flowers.gltf`),
+      scaleMult: 0.56,
+      groundAlign: 'seatBase',
+      baseSink: 0.12,
+    },
+  };
 
-    bushReplacementIndexes.forEach((index) => {
-      const [x, z, scale, rotation] = bushCoords[index];
-      hideInstance(bushInst, index, x, 0.35, z, rotation);
-      const model = index % 2 === 0 ? flowerResult.value.scene : bushResult.value.scene;
-      const bush = model.clone(true);
-      bush.position.set(x, 0.15 * scale, z);
-      bush.rotation.y = rotation;
-      bush.scale.setScalar(scale * 0.72);
-      bush.traverse((object) => {
-        if (!(object instanceof THREE.Mesh)) return;
-        object.castShadow = !isSoftwareGl;
-        object.receiveShadow = !isSoftwareGl;
-        track(object.geometry);
-        const materials = Array.isArray(object.material) ? object.material : [object.material];
-        materials.forEach((item) => {
-          track(item);
-          Object.values(item).forEach((value) => {
-            if (value instanceof THREE.Texture) {
-              value.anisotropy = maxAniso;
-              track(value);
-            }
-          });
-        });
-      });
-      group.add(bush);
-      natureSwayNodes.push({ object: bush, phase: index * 0.6 });
-    });
-  }).catch((error: unknown) => {
-    console.error('Failed to load selected bush assets; keeping procedural foliage.', error);
+  const bushAssignments = new Map<BushSpeciesKey, NatureInstancePlacement[]>();
+  validBushIndexes.forEach((bushIndex, k) => {
+    const [bx, bz, scale, rotation] = bushCoords[bushIndex];
+    let species: BushSpeciesKey = 'Bush_Common';
+    if (k % 5 === 0) species = 'Bush_Large_Flowers';
+    else if (k % 3 === 0) species = 'Bush_Common_Flowers';
+    const base = scale * BUSH_SPECIES_CONFIG[species].scaleMult;
+    const placement: NatureInstancePlacement = {
+      index: bushIndex,
+      x: bx,
+      y: groundHeightAt(bx, bz) + (species === 'Bush_Large_Flowers' ? 0 : 0.1 * scale),
+      z: bz,
+      rotY: rotation + k * 0.41,
+      scaleX: base * (0.92 + (k % 3) * 0.08),
+      scaleY: base * (0.90 + (k % 4) * 0.06),
+      scaleZ: base * (0.92 + ((k + 1) % 3) * 0.08),
+    };
+    const bucket = bushAssignments.get(species);
+    if (bucket) bucket.push(placement);
+    else bushAssignments.set(species, [placement]);
   });
 
-  // Optional large flowering bush expansion (isolated so failure keeps procedural fallback at 12 & 40)
-  const largeFlowerBushReady = loader
-    .loadAsync(assetUrl(`${NATURE_EXPANSION_BASE}/Bush_Large_Flowers.gltf`))
-    .then((gltf) => {
-      if (disposed) {
-        disposeLoadedScene(gltf.scene);
+  let natureBushesMounted = false;
+  const bushAssetEntries = (Object.keys(BUSH_SPECIES_CONFIG) as BushSpeciesKey[]).map(
+    (key) => [key, BUSH_SPECIES_CONFIG[key].url] as const
+  );
+
+  const bushModelsReady = loadMedievalAssetBatch(loader, bushAssetEntries)
+    .then((assets) => {
+      if (disposed || natureBushesMounted) {
+        assets.forEach((gltf) => disposeObjectResources(gltf.scene));
         return;
       }
+      natureBushesMounted = true;
 
-      largeFlowerBushIndexes.forEach((index) => {
-        const [x, z, scale, rotation] = bushCoords[index];
-        hideInstance(bushInst, index, x, groundHeightAt(x, z) + 0.35, z, rotation);
-        const bush = gltf.scene.clone(true);
-        bush.position.set(x, groundHeightAt(x, z) + 0.15 * scale, z);
-        bush.rotation.y = rotation;
-        bush.scale.setScalar(scale * 0.72);
-        bush.traverse((object) => {
-          if (!(object instanceof THREE.Mesh)) return;
-          object.castShadow = !isSoftwareGl;
-          object.receiveShadow = !isSoftwareGl;
+      let replacedBushCount = 0;
+      for (const [species, placements] of bushAssignments.entries()) {
+        const gltf = assets.get(species);
+        if (!gltf || placements.length === 0) continue;
+        const cfg = BUSH_SPECIES_CONFIG[species];
+        const instGroup = createInstancedNatureMeshes(gltf.scene, placements, {
+          name: species,
+          castShadow: false,
+          receiveShadow: !isSoftwareGl,
+          groundAlign: cfg.groundAlign,
+          baseSink: cfg.baseSink,
+          cutoutFoliage: true,
         });
-        trackObjectResources(bush, track, maxAniso);
-        group.add(bush);
-        natureSwayNodes.push({ object: bush, phase: index * 0.6 });
-      });
+        if (!instGroup) {
+          disposeObjectResources(gltf.scene);
+          continue;
+        }
+        group.add(instGroup);
+        for (const p of placements) {
+          hideInstance(bushInst, p.index, p.x, groundHeightAt(p.x, p.z) + 0.35, p.z, p.rotY);
+          replacedBushCount += 1;
+        }
+      }
+
+      if (replacedBushCount === validBushIndexes.length) {
+        bushInst.visible = false;
+      }
     })
     .catch((error: unknown) => {
-      console.warn(
-        'Optional Bush_Large_Flowers asset unavailable; keeping procedural bushes at indexes 12 & 40.',
-        error
-      );
+      console.error('Failed to load authored bush assets; keeping procedural foliage.', error);
     });
 
   // Mossy Boulders (procedural fallback, upgraded to authored Rock_1..3 GLBs on load)
   const rockGeo = track(new THREE.DodecahedronGeometry(0.7, 0));
-  const rockPlacements: Array<{ x: number; z: number; rotY: number; scale: number; variant: 0 | 1 | 2 }> = [];
+  const rockPlacements: Array<{ x: number; y: number; z: number; rotY: number; scale: number; variant: 0 | 1 | 2 }> = [];
   const rockInst = new THREE.InstancedMesh(rockGeo, stoneMat, 44);
   for (let i = 0; i < 44; i++) {
     const a = (i / 44) * Math.PI * 2;
     const r = 28 + ((i * 17) % 44);
     const rx = Math.cos(a) * r;
     const rz = Math.sin(a) * r;
+    const gy = groundHeightAt(rx, rz);
     const tooClose =
       Math.abs(rx) < 4.5 ||
       Math.abs(rz) < 4.0 ||
@@ -1010,13 +1308,14 @@ export function createVillageWorld(
       dummy.scale.set(s * 1.25, s * 0.72, s);
       rockPlacements.push({
         x: rx,
+        y: gy,
         z: rz,
         rotY: i * 1.2,
         scale: 0.72 + (i % 4) * 0.22,
         variant: (i % 3) as 0 | 1 | 2,
       });
     }
-    dummy.position.set(rx, groundHeightAt(rx, rz) + 0.26, rz);
+    dummy.position.set(rx, gy + 0.26, rz);
     dummy.rotation.set(i * 0.3, i * 1.2, i * 0.2);
     dummy.updateMatrix();
     rockInst.setMatrixAt(i, dummy.matrix);
@@ -1083,6 +1382,7 @@ export function createVillageWorld(
   physics.addStaticCylinderCollider(WORLD_LAYOUT.tavernCauldron.x, 0.45, WORLD_LAYOUT.tavernCauldron.z, 0.45, 0.52);
   physics.addStaticBoxCollider(WORLD_LAYOUT.merchantCart.x, 0.95, WORLD_LAYOUT.merchantCart.z, 0.66, 0.95, 1.3, WORLD_LAYOUT.merchantCart.rotY);
   physics.addStaticBoxCollider(WORLD_LAYOUT.stableCart.x, 0.95, WORLD_LAYOUT.stableCart.z, 0.66, 0.95, 1.3, WORLD_LAYOUT.stableCart.rotY);
+  physics.addStaticBoxCollider(WORLD_LAYOUT.millCart.x, 0.95, WORLD_LAYOUT.millCart.z, 0.66, 0.95, 1.3, WORLD_LAYOUT.millCart.rotY);
   physics.addStaticBoxCollider(WORLD_LAYOUT.sawmillSaw.x, 0.75, WORLD_LAYOUT.sawmillSaw.z, 0.95, 0.75, 2.3, WORLD_LAYOUT.sawmillSaw.rotY);
 
   const benchCoords: Array<[number, number, number, 'Bench_1' | 'Bench_2']> = [
@@ -1090,13 +1390,25 @@ export function createVillageWorld(
     [5.2, 11.4, Math.PI, 'Bench_2'],
     [9.4, 20.6, Math.PI * 0.5, 'Bench_1'],
     [-4.2, -16.8, -0.35, 'Bench_2'],
+    // Phase 2 district seating
+    [-16.8, 22.4, -0.55, 'Bench_1'],
+    [-32.0, 24.4, 0.45, 'Bench_2'],
+    [-12.6, -14.8, 0.2, 'Bench_1'],
   ];
   benchCoords.forEach(([bx, bz, bRot]) => {
     physics.addStaticBoxCollider(bx, 0.45, bz, 0.9, 0.45, 0.33, bRot);
   });
 
-  // Wind-animated medieval village banners & pennants flanking gates & district entrances
+  // Wind-animated medieval village banners & pennants (procedural cloth replaced by Banner_1/Banner_2 GLTFs once loaded)
   const bannerPivots: Array<{ cloth: THREE.Mesh; phase: number }> = [];
+  const bannerAssemblies: Array<{
+    group: THREE.Group;
+    bar: THREE.Mesh;
+    cloth: THREE.Mesh;
+    x: number;
+    z: number;
+    rotY: number;
+  }> = [];
   const bannerPoleGeo = track(new THREE.CylinderGeometry(0.055, 0.075, 4.2, 6));
   const bannerBarGeo = track(new THREE.BoxGeometry(0.95, 0.08, 0.08));
   const bannerClothGeo = track(new THREE.PlaneGeometry(0.84, 1.9, 2, 4));
@@ -1122,6 +1434,7 @@ export function createVillageWorld(
     bGroup.add(pole, bar, cloth);
     group.add(bGroup);
     bannerPivots.push({ cloth, phase: i * 1.15 });
+    bannerAssemblies.push({ group: bGroup, bar, cloth, x: bp.x, z: bp.z, rotY: bp.rotY });
   });
 
   // Load authored Medieval Village GLB assets (6 houses, 4 landmarks, 21 curated props)
@@ -1230,12 +1543,6 @@ export function createVillageWorld(
         surfaceMaterial: 'wood',
       }, stableSpec.shadowScale);
 
-      const detachReplacedProp = (obj: THREE.Object3D) => {
-        obj.removeFromParent();
-        const idx = collidableTargets.indexOf(obj);
-        if (idx !== -1) collidableTargets.splice(idx, 1);
-      };
-
       // C. Upgrade Village Well
       const wellGltf = assets.get('Well');
       if (wellGltf) {
@@ -1282,7 +1589,7 @@ export function createVillageWorld(
         surfaceMaterial: 'wood',
       }, 2.4);
       if (tavernBonfire) {
-        bonfireLight = new THREE.PointLight(0xff842b, 2.4, 11, 1.7);
+        bonfireLight = new THREE.PointLight(0xff8c36, 2.55, 12, 1.65);
         bonfireLight.position.set(WORLD_LAYOUT.tavernBonfire.x, 1.35, WORLD_LAYOUT.tavernBonfire.z);
         group.add(bonfireLight);
         const flameA = new THREE.Mesh(flameGeo, flameMat);
@@ -1296,7 +1603,7 @@ export function createVillageWorld(
         surfaceMaterial: 'wood',
       }, 2.0);
       if (plazaBonfire) {
-        plazaBonfireLight = new THREE.PointLight(0xff8c32, 1.85, 9.5, 1.8);
+        plazaBonfireLight = new THREE.PointLight(0xff943d, 2.05, 10.5, 1.75);
         plazaBonfireLight.position.set(WORLD_LAYOUT.plazaBonfire.x, 1.25, WORLD_LAYOUT.plazaBonfire.z);
         group.add(plazaBonfireLight);
         const flameB = new THREE.Mesh(flameGeo, flameMat);
@@ -1326,13 +1633,33 @@ export function createVillageWorld(
         propName: 'Stable Cart',
         surfaceMaterial: 'wood',
       }, 3.2);
+      placePropModel('Cart', WORLD_LAYOUT.millCart.x, WORLD_LAYOUT.millCart.z, WORLD_LAYOUT.millCart.rotY, 1.0, {
+        kind: 'prop',
+        propName: 'Harvest Cart',
+        surfaceMaterial: 'wood',
+      }, 3.2);
 
-      benchCoords.forEach(([bx, bz, bRot, key]) => {
-        placePropModel(key, bx, bz, bRot, 1.0, {
-          kind: 'prop',
-          propName: 'Wooden Bench',
-          surfaceMaterial: 'wood',
-        }, 1.8);
+      // Instance Bench_1 & Bench_2 instead of individual clones to reduce draw calls while adding seating
+      (['Bench_1', 'Bench_2'] as const).forEach((benchKey) => {
+        const benchGltf = assets.get(benchKey);
+        if (!benchGltf) return;
+        const placements: PropPlacement[] = benchCoords
+          .filter(([, , , k]) => k === benchKey)
+          .map(([bx, bz, bRot]) => {
+            addContactShadow(bx, bz, 1.8);
+            return { x: bx, z: bz, rotY: bRot };
+          });
+        if (placements.length === 0) return;
+        group.add(
+          createInstancedPropMeshes(
+            benchGltf.scene,
+            placements,
+            isSoftwareGl,
+            track,
+            { kind: 'prop', propName: 'Wooden Bench', surfaceMaterial: 'wood' },
+            collidableTargets
+          )
+        );
       });
 
       placePropModel('Sawmill_saw', WORLD_LAYOUT.sawmillSaw.x, WORLD_LAYOUT.sawmillSaw.z, WORLD_LAYOUT.sawmillSaw.rotY, 1.0, {
@@ -1423,11 +1750,19 @@ export function createVillageWorld(
               { x: -8.1, z: -1.8, rotY: 0.4 },
               { x: 5.8, z: -18.5, rotY: 1.2 },
               { x: -18.8, z: -3.8, rotY: -0.5 },
+              // Phase 2 district grain & supply sacks
+              { x: 4.4, z: -41.4, rotY: 0.7 },
+              { x: 10.4, z: -35.6, rotY: -0.35 },
+              { x: -16.0, z: 14.0, rotY: 1.05 },
+              { x: 38.0, z: 24.0, rotY: -0.8 },
+              { x: -17.8, z: -13.4, rotY: 0.2 },
+              { x: -9.2, z: -6.2, rotY: 1.6 },
             ],
             isSoftwareGl,
             track,
             { kind: 'prop', propName: 'Grain Sack', surfaceMaterial: 'foliage' },
-            collidableTargets
+            collidableTargets,
+            false
           )
         );
       }
@@ -1441,11 +1776,18 @@ export function createVillageWorld(
               { x: 7.2, z: -18.0, rotY: -0.2 },
               { x: -5.5, z: 7.2, rotY: 0.7 },
               { x: 5.5, z: 7.0, rotY: 2.1 },
+              // Phase 2 district flour & feed stacks
+              { x: 5.4, z: -42.8, rotY: 0.35 },
+              { x: -14.2, z: 14.2, rotY: -0.6 },
+              { x: 38.0, z: 26.2, rotY: 1.15 },
+              { x: -31.0, z: 22.6, rotY: 0.25 },
+              { x: 16.8, z: 13.8, rotY: -0.95 },
             ],
             isSoftwareGl,
             track,
             { kind: 'prop', propName: 'Flour Sacks', surfaceMaterial: 'foliage' },
-            collidableTargets
+            collidableTargets,
+            false
           )
         );
       }
@@ -1460,11 +1802,20 @@ export function createVillageWorld(
               { x: 23.2, z: 18.8, rotY: 1.4 },
               { x: 27.6, z: 22.6, rotY: -0.7 },
               { x: 5.8, z: 17.8, rotY: 0.5 },
+              // Phase 2 agricultural hay clusters
+              { x: 41.4, z: 34.8, rotY: 0.3 },
+              { x: 43.0, z: 35.8, rotY: -0.45 },
+              { x: 49.8, z: 35.6, rotY: 1.1 },
+              { x: 50.8, z: 20.6, rotY: 0.85 },
+              { x: 17.4, z: -38.0, rotY: -0.25 },
+              { x: 18.8, z: -38.6, rotY: 0.6 },
+              { x: 30.2, z: 18.0, rotY: -0.8 },
             ],
             isSoftwareGl,
             track,
             { kind: 'prop', propName: 'Hay Bale', surfaceMaterial: 'foliage' },
-            collidableTargets
+            collidableTargets,
+            false
           )
         );
       }
@@ -1478,11 +1829,17 @@ export function createVillageWorld(
               { x: -6.1, z: -3.2, rotY: 0.5 },
               { x: 6.2, z: -3.1, rotY: -0.4 },
               { x: -24.2, z: 10.8, rotY: 0.9 },
+              // Phase 2 market & delivery bundles
+              { x: 4.2, z: 20.6, rotY: -0.25 },
+              { x: -15.0, z: -13.0, rotY: 0.65 },
+              { x: -31.2, z: 19.8, rotY: 1.15 },
+              { x: 16.8, z: 12.6, rotY: -0.7 },
             ],
             isSoftwareGl,
             track,
             { kind: 'prop', propName: 'Supply Bundle', surfaceMaterial: 'wood' },
-            collidableTargets
+            collidableTargets,
+            false
           )
         );
       }
@@ -1496,11 +1853,17 @@ export function createVillageWorld(
               { x: 7.4, z: 7.0, rotY: -0.6 },
               { x: -7.5, z: 8.2, rotY: 0.3 },
               { x: -23.5, z: 15.8, rotY: 1.4 },
+              // Phase 2 merchant & mill parcels
+              { x: 7.8, z: 23.0, rotY: 0.4 },
+              { x: -15.8, z: -14.0, rotY: -0.5 },
+              { x: -15.2, z: 13.4, rotY: 0.85 },
+              { x: 7.2, z: -35.8, rotY: 1.2 },
             ],
             isSoftwareGl,
             track,
             { kind: 'prop', propName: 'Merchant Parcel', surfaceMaterial: 'wood' },
-            collidableTargets
+            collidableTargets,
+            false
           )
         );
       }
@@ -1509,8 +1872,9 @@ export function createVillageWorld(
       console.error('Failed to load medieval village GLB pack; keeping procedural baseline.', error);
     });
 
-  // Load curated Fantasy Props MegaKit Batch 01 vignettes using the same GLTFLoader & batch helper
-  const fantasyModelNames = new Set<FantasyPropModelName>();
+  // Load curated Fantasy Props MegaKit glTF vignettes + authored hanging banners
+  const fantasyBannerModels: readonly FantasyBannerModelName[] = ['Banner_1', 'Banner_2'];
+  const fantasyModelNames = new Set<FantasyPropModelName | FantasyBannerModelName>(fantasyBannerModels);
   for (const spec of FANTASY_PROP_VIGNETTES) {
     fantasyModelNames.add(spec.model);
     if (spec.children) {
@@ -1528,25 +1892,64 @@ export function createVillageWorld(
         return;
       }
 
-      const configureMeshes = (root: THREE.Object3D) => {
+      const nonShadowCastingFantasyModels = new Set<FantasyPropModelName>([
+        'Bucket_Wooden_1',
+        'Bucket_Metal',
+        'FarmCrate_Apple',
+        'FarmCrate_Carrot',
+        'Potion_1',
+        'Potion_2',
+        'Potion_4',
+        'Book_Stack_1',
+        'BookGroup_Medium_1',
+        'BookGroup_Medium_2',
+      ]);
+      const configureMeshes = (root: THREE.Object3D, castShadow: boolean) => {
         root.traverse((obj) => {
           if (obj instanceof THREE.Mesh) {
-            obj.castShadow = !isSoftwareGl;
+            obj.castShadow = castShadow && !isSoftwareGl;
             obj.receiveShadow = !isSoftwareGl;
           }
         });
       };
 
+      const trackMaterialTextures = (root: THREE.Object3D) => {
+        root.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh)) return;
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (!m) continue;
+            for (const val of Object.values(m)) {
+              if (val instanceof THREE.Texture) {
+                val.anisotropy = maxAniso;
+                track(val);
+              }
+            }
+          }
+        });
+      };
+
+      // Group standalone repeated models without children into InstancedMesh to minimize draw calls
+      const instancedModels = new Set<FantasyPropModelName>(['Bucket_Wooden_1', 'BookStand']);
+      const groupedSpecs = new Map<FantasyPropModelName, Array<(typeof FANTASY_PROP_VIGNETTES)[number]>>();
+
       for (const spec of FANTASY_PROP_VIGNETTES) {
         const gltf = assets.get(spec.model);
         if (!gltf) continue;
+
+        if (instancedModels.has(spec.model) && (!spec.children || spec.children.length === 0)) {
+          const list = groupedSpecs.get(spec.model) ?? [];
+          list.push(spec);
+          groupedSpecs.set(spec.model, list);
+          continue;
+        }
 
         const baseY = groundHeightAt(spec.x, spec.z);
         const inst = gltf.scene.clone(true);
         inst.position.set(spec.x, baseY, spec.z);
         inst.rotation.y = spec.rotY;
         if (spec.scale && spec.scale !== 1) inst.scale.setScalar(spec.scale);
-        configureMeshes(inst);
+        configureMeshes(inst, !nonShadowCastingFantasyModels.has(spec.model));
         trackObjectResources(inst, track, maxAniso);
         tagObj(
           inst,
@@ -1579,7 +1982,7 @@ export function createVillageWorld(
             const childInst = childGltf.scene.clone(true);
             childInst.position.set(child.localX, child.localY, child.localZ);
             if (child.localRotY) childInst.rotation.y = child.localRotY;
-            configureMeshes(childInst);
+            configureMeshes(childInst, !nonShadowCastingFantasyModels.has(child.model));
             trackObjectResources(childInst, track, maxAniso);
             tagObj(
               childInst,
@@ -1604,6 +2007,83 @@ export function createVillageWorld(
             }
           }
         }
+      }
+
+      // Render instanced Fantasy Props (Bucket_Wooden_1, BookStand)
+      groupedSpecs.forEach((specs, modelName) => {
+        const gltf = assets.get(modelName);
+        if (!gltf || specs.length === 0) return;
+        trackMaterialTextures(gltf.scene);
+        const placements: PropPlacement[] = specs.map((spec) => {
+          const baseY = groundHeightAt(spec.x, spec.z);
+          if (spec.shadowScale) addContactShadow(spec.x, spec.z, spec.shadowScale);
+          if (spec.colliderHalfExtents) {
+            const [hx, hy, hz] = spec.colliderHalfExtents;
+            physics.addStaticBoxCollider(
+              spec.x,
+              baseY + (spec.colliderCenterY ?? hy),
+              spec.z,
+              hx,
+              hy,
+              hz,
+              spec.rotY
+            );
+          }
+          return { x: spec.x, y: baseY, z: spec.z, rotY: spec.rotY, scale: spec.scale ?? 1 };
+        });
+        group.add(
+          createInstancedPropMeshes(
+            gltf.scene,
+            placements,
+            isSoftwareGl,
+            track,
+            { kind: 'prop', propName: specs[0].label, surfaceMaterial: specs[0].surfaceMaterial },
+            collidableTargets,
+            !nonShadowCastingFantasyModels.has(modelName)
+          )
+        );
+      });
+
+      // Upgrade procedural banner cloths to authored Quaternius Banner_1 / Banner_2 glTFs
+      const banner1 = assets.get('Banner_1');
+      const banner2 = assets.get('Banner_2');
+      if (banner1 && banner2) {
+        bannerPivots.length = 0;
+        const bannerPlacementsByModel: Record<FantasyBannerModelName, PropPlacement[]> = {
+          Banner_1: [],
+          Banner_2: [],
+        };
+        bannerAssemblies.forEach((asm, idx) => {
+          asm.bar.removeFromParent();
+          asm.cloth.removeFromParent();
+          const modelKey: FantasyBannerModelName = idx % 2 === 0 ? 'Banner_1' : 'Banner_2';
+          // Gate banners flank ±X outside the road corridor symmetrically
+          const worldRotY = Math.abs(asm.x) === 3.2 ? (asm.x < 0 ? Math.PI : 0) : asm.rotY;
+          bannerPlacementsByModel[modelKey].push({
+            x: asm.x,
+            y: 3.25,
+            z: asm.z,
+            rotY: worldRotY,
+            scale: 0.72,
+          });
+        });
+
+        fantasyBannerModels.forEach((modelKey) => {
+          const gltf = assets.get(modelKey);
+          const placements = bannerPlacementsByModel[modelKey];
+          if (!gltf || placements.length === 0) return;
+          trackMaterialTextures(gltf.scene);
+          group.add(
+            createInstancedPropMeshes(
+              gltf.scene,
+              placements,
+              isSoftwareGl,
+              track,
+              { kind: 'prop', propName: 'Village Banner', surfaceMaterial: 'wood' },
+              collidableTargets
+            )
+          );
+        });
       }
     })
     .catch((error: unknown) => {
@@ -1652,110 +2132,108 @@ export function createVillageWorld(
   tuftInst.computeBoundingSphere();
   group.add(tuftInst);
 
-  // Optional Grass_Large expansion: upgrade up to 36 deterministically distributed meadow positions
-  const GRASS_EXPANSION_COUNT = 36;
-  const selectedGrassPlacements: typeof validGrassPlacements = [];
-  if (validGrassPlacements.length > 0) {
-    const count = Math.min(GRASS_EXPANSION_COUNT, validGrassPlacements.length);
-    for (let k = 0; k < count; k += 1) {
-      const pick = Math.floor((k * validGrassPlacements.length) / count);
-      selectedGrassPlacements.push(validGrassPlacements[pick]);
-    }
-  }
+  // Phase 1 Complete Grass Overhaul: upgrade ALL valid cleared meadow positions using 1 Grass_Large InstancedMesh
+  const grassPlacements: NatureInstancePlacement[] = validGrassPlacements.map((p, k) => {
+    const baseScale = 0.72 + ((p.index * 7) % 6) * 0.1;
+    return {
+      index: p.index,
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      rotY: p.rotationY + k * 0.37,
+      scaleX: baseScale * (0.9 + (k % 3) * 0.1),
+      scaleY: baseScale * (0.82 + (k % 4) * 0.12),
+      scaleZ: baseScale * (0.9 + ((k + 1) % 3) * 0.1),
+    };
+  });
 
+  let natureGrassMounted = false;
   const grassExpansionReady =
-    selectedGrassPlacements.length === 0
+    grassPlacements.length === 0
       ? Promise.resolve()
-      : loader
-          .loadAsync(assetUrl(`${NATURE_EXPANSION_BASE}/Grass_Large.gltf`))
-          .then((gltf) => {
-            if (disposed) {
-              disposeLoadedScene(gltf.scene);
+      : loadMedievalAssetBatch(loader, [
+          ['Grass_Large', assetUrl(`${NATURE_EXPANSION_BASE}/Grass_Large.gltf`)] as const,
+        ])
+          .then((assets) => {
+            const gltf = assets.get('Grass_Large');
+            if (!gltf) return;
+            if (disposed || natureGrassMounted) {
+              disposeObjectResources(gltf.scene);
               return;
             }
+            natureGrassMounted = true;
 
-            gltf.scene.updateMatrixWorld(true);
-            let sourceMesh: THREE.Mesh | null = null;
-            gltf.scene.traverse((obj) => {
-              if (!sourceMesh && obj instanceof THREE.Mesh && obj.geometry) {
-                sourceMesh = obj;
-              }
+            const grassGroup = createInstancedNatureMeshes(gltf.scene, grassPlacements, {
+              name: 'Grass_Large',
+              castShadow: false,
+              receiveShadow: false,
+              groundAlign: 'preserve',
+              tintFn: (p, out) => {
+                // Subtle organic luminance/warmth shift preserving authored grass texture hues
+                const warm = p.index % 7 === 0;
+                out.setHSL(warm ? 0.16 : 0.24, warm ? 0.18 : 0.1, 0.88 + (p.index % 5) * 0.045);
+                return true;
+              },
             });
-            if (!sourceMesh) {
-              disposeLoadedScene(gltf.scene);
+            if (!grassGroup) {
+              disposeObjectResources(gltf.scene);
               return;
             }
 
-            const mesh = sourceMesh as THREE.Mesh;
-            const grassGeo = track(mesh.geometry.clone());
-            grassGeo.applyMatrix4(mesh.matrixWorld);
-            const rawMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
-            if (!rawMat) {
-              disposeLoadedScene(gltf.scene);
-              return;
-            }
-            const grassMat = track(rawMat);
-            if ('side' in grassMat) {
-              grassMat.side = THREE.DoubleSide;
-            }
-            Object.values(grassMat).forEach((value) => {
-              if (value instanceof THREE.Texture) {
-                value.anisotropy = maxAniso;
-                track(value);
-              }
-            });
-            // Free unbaked template geometry after cloning baked instance geometry
-            mesh.geometry.dispose();
-
-            const grassInst = new THREE.InstancedMesh(
-              grassGeo,
-              grassMat,
-              selectedGrassPlacements.length
-            );
-            grassInst.castShadow = false;
-            grassInst.receiveShadow = false;
-
-            for (let k = 0; k < selectedGrassPlacements.length; k += 1) {
-              const p = selectedGrassPlacements[k];
+            group.add(grassGroup);
+            for (const p of validGrassPlacements) {
               hideInstance(tuftInst, p.index, p.x, p.y + 0.18, p.z, p.rotationY);
-              const baseScale = 0.85 + ((p.index * 7) % 5) * 0.08;
-              dummy.position.set(p.x, p.y, p.z);
-              dummy.rotation.set(0, p.rotationY + k * 0.37, 0);
-              dummy.scale.set(
-                baseScale * (0.94 + (k % 3) * 0.06),
-                baseScale * (0.92 + (k % 4) * 0.05),
-                baseScale
-              );
-              dummy.updateMatrix();
-              grassInst.setMatrixAt(k, dummy.matrix);
             }
-            grassInst.instanceMatrix.needsUpdate = true;
-            grassInst.computeBoundingSphere();
-            group.add(grassInst);
+            tuftInst.visible = false;
           })
           .catch((error: unknown) => {
             console.warn(
-              'Optional Grass_Large asset unavailable; keeping procedural meadow grass tufts.',
+              'Grass_Large asset unavailable; keeping procedural meadow grass tufts.',
               error
             );
           });
 
-  // 12. Distant Layered Mountain & Foothill Silhouettes framing the 220m world
-  const hillGeo = track(new THREE.ConeGeometry(28, 22, 7));
-  const hillMat = track(new THREE.MeshStandardMaterial({ color: 0x262c22, roughness: 0.96 }));
-  const hillCount = 24;
+  // 12. Distant Sculpted Rolling Foothills & Atmospheric Ridges framing the 220m world
+  const hillGeo = track(new THREE.SphereGeometry(1, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52));
+  const hPos = hillGeo.attributes.position;
+  for (let i = 0; i < hPos.count; i++) {
+    const vx = hPos.getX(i);
+    const vy = hPos.getY(i);
+    const vz = hPos.getZ(i);
+    const ridgeNoise = 1 + Math.sin(vx * 3.1 + vz * 2.4) * 0.12 + Math.cos(vz * 3.7 - vx * 1.9) * 0.09;
+    hPos.setXYZ(i, vx * ridgeNoise, vy * (0.9 + ridgeNoise * 0.12), vz * ridgeNoise);
+  }
+  hillGeo.computeVertexNormals();
+  const hillMat = track(
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.96, metalness: 0.02 })
+  );
+  const hillCount = 28;
   const hillInst = new THREE.InstancedMesh(hillGeo, hillMat, hillCount);
+  hillInst.castShadow = false;
+  hillInst.receiveShadow = false;
+  const hillColor = new THREE.Color();
   for (let i = 0; i < hillCount; i++) {
-    const a = (i / hillCount) * Math.PI * 2;
-    const dist = 108 + (i % 3) * 14;
-    const hs = 1.15 + (i % 3) * 0.48;
-    dummy.position.set(Math.cos(a) * dist, 6.2 * hs, Math.sin(a) * dist);
-    dummy.rotation.set(0, a + 0.4, 0);
-    dummy.scale.set(1.65, hs, 1.65);
+    const a = (i / hillCount) * Math.PI * 2 + Math.sin(i * 1.7) * 0.08;
+    const isOuterLayer = i % 2 === 1;
+    const dist = isOuterLayer ? 124 + (i % 3) * 10 : 104 + (i % 3) * 8;
+    const rx = (isOuterLayer ? 38 : 30) + (i % 4) * 6;
+    const rz = (isOuterLayer ? 32 : 25) + ((i + 1) % 3) * 5;
+    const ry = (isOuterLayer ? 20 : 12.5) + (i % 3) * 3.8;
+    const hx = Math.cos(a) * dist;
+    const hz = Math.sin(a) * dist;
+    // Sink base gently into the ground skirt so no rim edge ever floats
+    dummy.position.set(hx, -2.2, hz);
+    dummy.rotation.set(0, a + i * 0.5, 0);
+    dummy.scale.set(rx, ry, rz);
     dummy.updateMatrix();
     hillInst.setMatrixAt(i, dummy.matrix);
+    // Warm-cool atmospheric dusk gradient across inner vs outer foothills
+    if (isOuterLayer) hillColor.setHex(0x282730);
+    else hillColor.setHex(i % 4 === 0 ? 0x2d3524 : 0x262e21);
+    hillInst.setColorAt(i, hillColor);
   }
   hillInst.instanceMatrix.needsUpdate = true;
+  if (hillInst.instanceColor) hillInst.instanceColor.needsUpdate = true;
   hillInst.computeBoundingSphere();
   group.add(hillInst);
 
@@ -1845,11 +2323,11 @@ export function createVillageWorld(
     }
   });
 
-  // 14. Golden-Hour Dusk Three-Point Lighting Rig
-  const hemiLight = new THREE.HemisphereLight(0x7e94c8, 0x352216, 0.56);
+  // 14. Golden-Hour Dusk Three-Point Lighting Rig (calibrated for natural greens, readable interiors & crisp wizard silhouettes)
+  const hemiLight = new THREE.HemisphereLight(0x8ca6d6, 0x463222, 0.68);
   group.add(hemiLight);
 
-  const sunLight = new THREE.DirectionalLight(0xffad5e, 1.88);
+  const sunLight = new THREE.DirectionalLight(0xffb46a, 2.02);
   sunLight.position.set(-48, 28, -36);
   sunLight.castShadow = !isSoftwareGl;
   if (!isSoftwareGl) {
@@ -1860,20 +2338,28 @@ export function createVillageWorld(
     sunLight.shadow.camera.right = 62;
     sunLight.shadow.camera.top = 62;
     sunLight.shadow.camera.bottom = -62;
-    sunLight.shadow.bias = -0.0005;
-    sunLight.shadow.normalBias = 0.025;
+    sunLight.shadow.bias = -0.00035;
+    sunLight.shadow.normalBias = 0.03;
   }
   group.add(sunLight);
 
-  const twilightRim = new THREE.DirectionalLight(0x737de6, 0.36);
-  twilightRim.position.set(24, 14, 28);
+  const twilightRim = new THREE.DirectionalLight(0x7c8ee8, 0.44);
+  twilightRim.position.set(28, 16, 30);
   group.add(twilightRim);
 
   scene.add(group);
 
+  let currentQuality: 'low' | 'medium' | 'high' = 'high';
   const setQuality = (quality: 'low' | 'medium' | 'high', softGl: boolean) => {
+    currentQuality = quality;
+    const isLow = quality === 'low';
+    motes.visible = !isLow;
+    fog.density = isLow ? 0.0048 : 0.0044;
+    if (isLow) {
+      for (let i = 0; i < chimneyWisps.length; i++) chimneyWisps[i].mesh.visible = false;
+    }
     if (softGl) return;
-    if (quality === 'low') {
+    if (isLow) {
       sunLight.castShadow = false;
     } else {
       sunLight.castShadow = true;
@@ -1889,20 +2375,22 @@ export function createVillageWorld(
   const getZoneName = (x: number, z: number): string => getWorldZoneName(x, z);
 
   const update = (elapsed: number, delta: number) => {
-    motes.rotation.y += delta * 0.022;
-    lanternGlowMat.emissiveIntensity = 1.28 + Math.sin(elapsed * 3.1) * 0.14;
+    if (currentQuality !== 'low') {
+      motes.rotation.y += delta * 0.022;
+    }
+    lanternGlowMat.emissiveIntensity = 1.32 + Math.sin(elapsed * 3.1) * 0.14;
     for (let i = 0; i < lanternLights.length; i++) {
       lanternLights[i].intensity =
-        2.08 + Math.sin(elapsed * 4.3 + i * 1.9) * 0.16 + Math.sin(elapsed * 7.1 + i * 0.7) * 0.08;
+        2.22 + Math.sin(elapsed * 4.3 + i * 1.9) * 0.16 + Math.sin(elapsed * 7.1 + i * 0.7) * 0.08;
     }
     if (millBlades) {
       millBlades.rotation.z += delta * 0.45;
     }
     if (bonfireLight) {
-      bonfireLight.intensity = 2.25 + Math.sin(elapsed * 8.5) * 0.28 + Math.sin(elapsed * 13.7) * 0.14;
+      bonfireLight.intensity = 2.48 + Math.sin(elapsed * 8.5) * 0.28 + Math.sin(elapsed * 13.7) * 0.14;
     }
     if (plazaBonfireLight) {
-      plazaBonfireLight.intensity = 1.78 + Math.sin(elapsed * 7.8 + 1.4) * 0.22 + Math.sin(elapsed * 12.1) * 0.1;
+      plazaBonfireLight.intensity = 1.98 + Math.sin(elapsed * 7.8 + 1.4) * 0.22 + Math.sin(elapsed * 12.1) * 0.1;
     }
     for (let i = 0; i < bonfireFlames.length; i++) {
       const f = bonfireFlames[i];
@@ -1911,30 +2399,28 @@ export function createVillageWorld(
       f.mesh.position.y = f.baseY + (pulse - 0.9) * 0.18;
       f.mesh.rotation.y = elapsed * 1.6 + f.phase;
     }
-    for (let i = 0; i < chimneyWisps.length; i++) {
-      const w = chimneyWisps[i];
-      const intact = buildings[w.buildingIndex]?.damageStage === 0;
-      w.mesh.visible = intact;
-      if (!intact) continue;
-      const t = (elapsed * 0.22 + w.phase) % 1;
-      w.mesh.position.set(
-        w.baseX + Math.sin(elapsed * 0.8 + w.phase * 6) * (0.2 + t * 0.7) + t * 0.95,
-        w.baseY + t * 4.4,
-        w.baseZ + Math.cos(elapsed * 0.65 + w.phase * 5) * (0.18 + t * 0.5)
-      );
-      const s = 0.65 + t * 2.1;
-      w.mesh.scale.setScalar(s);
-      w.mat.opacity = Math.sin(t * Math.PI) * 0.24;
+    if (currentQuality !== 'low') {
+      for (let i = 0; i < chimneyWisps.length; i++) {
+        const w = chimneyWisps[i];
+        const intact = buildings[w.buildingIndex]?.damageStage === 0;
+        w.mesh.visible = intact;
+        if (!intact) continue;
+        const t = (elapsed * 0.22 + w.phase) % 1;
+        w.mesh.position.set(
+          w.baseX + Math.sin(elapsed * 0.8 + w.phase * 6) * (0.2 + t * 0.7) + t * 0.95,
+          w.baseY + t * 4.4,
+          w.baseZ + Math.cos(elapsed * 0.65 + w.phase * 5) * (0.18 + t * 0.5)
+        );
+        const s = 0.65 + t * 2.1;
+        w.mesh.scale.setScalar(s);
+        w.mat.opacity = Math.sin(t * Math.PI) * 0.24;
+      }
     }
     for (let i = 0; i < bannerPivots.length; i++) {
       const b = bannerPivots[i];
       b.cloth.rotation.x = 0.06 + Math.sin(elapsed * 2.2 + b.phase) * 0.08 + Math.sin(elapsed * 4.7 + b.phase) * 0.03;
       b.cloth.rotation.z = Math.cos(elapsed * 1.6 + b.phase) * 0.04;
     }
-    natureSwayNodes.forEach(({ object, phase }) => {
-      object.rotation.x = Math.sin(elapsed * 0.34 + phase) * 0.008;
-      object.rotation.z = Math.cos(elapsed * 0.27 + phase) * 0.009;
-    });
   };
 
   const dispose = () => {
@@ -1949,9 +2435,7 @@ export function createVillageWorld(
     collidableTargets,
     ready: Promise.all([
       treeModelsReady,
-      expansionTreeModelsReady,
       bushModelsReady,
-      largeFlowerBushReady,
       grassExpansionReady,
       medievalReady,
       fantasyReady,

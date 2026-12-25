@@ -227,7 +227,7 @@ export class SandboxEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.96;
+    this.renderer.toneMappingExposure = 1.04;
     this.renderer.setPixelRatio(this.computePixelRatio(settings.renderQuality));
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && settings.renderQuality !== 'low';
@@ -244,7 +244,7 @@ export class SandboxEngine {
     const roomEnv = new RoomEnvironment();
     this.envTexture = pmrem.fromScene(roomEnv, 0.04).texture;
     this.scene.environment = this.envTexture;
-    this.scene.environmentIntensity = 0.28;
+    this.scene.environmentIntensity = 0.3;
     roomEnv.dispose();
     pmrem.dispose();
 
@@ -849,6 +849,9 @@ export class SandboxEngine {
     this.renderer.setPixelRatio(this.computePixelRatio(next.renderQuality));
     if (!this.isSoftwareGl) {
       this.renderer.shadowMap.enabled = next.renderQuality !== 'low';
+      if (this.renderer.shadowMap.enabled) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
     }
     this.world?.setQuality(next.renderQuality, this.isSoftwareGl);
   }

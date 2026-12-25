@@ -1,34 +1,31 @@
-import assert from "node:assert/strict";
-import test from "node:test";
-import * as THREE from "three";
-import { GLTFLoader, type GLTF } from "three/addons/loaders/GLTFLoader.js";
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import * as THREE from 'three';
+import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 
-if (typeof (globalThis as Record<string, unknown>).self === "undefined") {
+if (typeof (globalThis as Record<string, unknown>).self === 'undefined') {
   (globalThis as unknown as { self: unknown }).self = globalThis;
 }
-if (typeof (globalThis as Record<string, unknown>).window === "undefined") {
-  (globalThis as unknown as { window: unknown }).window = {
-    devicePixelRatio: 1,
-  };
+if (typeof (globalThis as Record<string, unknown>).window === 'undefined') {
+  (globalThis as unknown as { window: unknown }).window = { devicePixelRatio: 1 };
 }
-if (typeof (globalThis as Record<string, unknown>).document === "undefined") {
+if (typeof (globalThis as Record<string, unknown>).document === 'undefined') {
   const stubGradient = { addColorStop: () => {} };
   const stubCtx = new Proxy(
     {},
     {
       get(_t, prop) {
-        if (
-          prop === "createRadialGradient" ||
-          prop === "createLinearGradient"
-        ) {
+        if (prop === 'createRadialGradient' || prop === 'createLinearGradient') {
           return () => stubGradient;
         }
-        if (prop === "getImageData") {
+        if (prop === 'getImageData') {
           return (_x: number, _y: number, w: number, h: number) => ({
             data: new Uint8ClampedArray(Math.max(1, w) * Math.max(1, h) * 4),
           });
         }
-        if (prop === "measureText") {
+        if (prop === 'measureText') {
           return () => ({ width: 0 });
         }
         return () => {};
@@ -36,7 +33,7 @@ if (typeof (globalThis as Record<string, unknown>).document === "undefined") {
       set() {
         return true;
       },
-    },
+    }
   );
   (globalThis as unknown as { document: unknown }).document = {
     createElement: () => ({
@@ -49,18 +46,26 @@ if (typeof (globalThis as Record<string, unknown>).document === "undefined") {
   };
 }
 
-import { PhysicsWorld } from "../src/game/PhysicsWorld";
-import { createVillageWorld } from "../src/game/VillageWorld";
+import { PhysicsWorld } from '../src/game/PhysicsWorld';
+import { createVillageWorld } from '../src/game/VillageWorld';
 
-const EXPANSION_BASE =
-  "/assets/environment/quaternius-stylized-nature-expansion";
-const EXPANSION_URLS = [
-  `${EXPANSION_BASE}/DeadTree_1.gltf`,
+const NATURE_BASE = '/assets/environment/quaternius-stylized-nature';
+const EXPANSION_BASE = '/assets/environment/quaternius-stylized-nature-expansion';
+
+const TREE_FILES = [
+  `${NATURE_BASE}/Pine_1.gltf`,
+  `${NATURE_BASE}/CommonTree_1.gltf`,
   `${EXPANSION_BASE}/BirchTree_1.gltf`,
   `${EXPANSION_BASE}/MapleTree_1.gltf`,
-  `${EXPANSION_BASE}/Bush_Large_Flowers.gltf`,
-  `${EXPANSION_BASE}/Grass_Large.gltf`,
+  `${EXPANSION_BASE}/DeadTree_1.gltf`,
 ];
+const BUSH_FILES = [
+  `${NATURE_BASE}/Bush_Common.gltf`,
+  `${NATURE_BASE}/Bush_Common_Flowers.gltf`,
+  `${EXPANSION_BASE}/Bush_Large_Flowers.gltf`,
+];
+const GRASS_FILE = `${EXPANSION_BASE}/Grass_Large.gltf`;
+const ALL_NATURE_FILES = [...TREE_FILES, ...BUSH_FILES, GRASS_FILE];
 
 function makeFakeRenderer(): THREE.WebGLRenderer {
   return {
@@ -70,66 +75,84 @@ function makeFakeRenderer(): THREE.WebGLRenderer {
 
 function makeFakeGltf(
   name: string,
-  options?: { offsetY?: number; geo?: THREE.BufferGeometry },
+  options?: {
+    offsetY?: number;
+    rotateX?: number;
+    transparentLeaf?: boolean;
+    geo?: THREE.BufferGeometry;
+  }
 ): GLTF {
   const scene = new THREE.Group();
   scene.name = name;
-  const geo = options?.geo ?? new THREE.BoxGeometry(0.6, 0.5, 0.6);
+  const geo = options?.geo ?? new THREE.BoxGeometry(0.6, 0.8, 0.6);
   const mat = new THREE.MeshStandardMaterial({
     color: 0x4b7b3b,
     name: `${name}_mat`,
+    transparent: Boolean(options?.transparentLeaf),
+    map: options?.transparentLeaf ? new THREE.Texture() : null,
   });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = `${name}_mesh`;
-  if (options?.offsetY) {
-    mesh.position.y = options.offsetY;
-  }
+  if (options?.offsetY) mesh.position.y = options.offsetY;
+  if (options?.rotateX) mesh.rotation.x = options.rotateX;
   scene.add(mesh);
   return {
     scene,
     scenes: [scene],
     cameras: [],
     animations: [],
-    asset: { version: "2.0" },
-    parser: {} as GLTF["parser"],
+    asset: { version: '2.0' },
+    parser: {} as GLTF['parser'],
     userData: {},
   };
 }
 
-function countTreeLabels(
-  collidableTargets: THREE.Object3D[],
-): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const obj of collidableTargets) {
-    const tag = obj.userData?.destructible as
-      | { kind?: string; propName?: string }
-      | undefined;
-    if (tag?.kind === "tree" && tag.propName) {
-      counts.set(tag.propName, (counts.get(tag.propName) ?? 0) + 1);
-    }
-  }
-  return counts;
+function getInstancedGroupCount(worldGroup: THREE.Group, name: string): number {
+  const grp = worldGroup.children.find((c) => c.name === name);
+  if (!grp) return 0;
+  const inst = grp.children.find((c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh);
+  return inst ? inst.count : 0;
 }
 
-test("Nature expansion loads all 5 GLTF models with non-overlapping replacements, single Grass_Large InstancedMesh, and zero extra colliders", async () => {
+test('All 9 Quaternius nature GLTF files exist on disk with zero missing .bin or texture dependencies', () => {
+  for (const rel of ALL_NATURE_FILES) {
+    const diskPath = path.resolve('public', rel.replace(/^\/+/, ''));
+    assert.ok(fs.existsSync(diskPath), `Missing nature GLTF: ${diskPath}`);
+    const dir = path.dirname(diskPath);
+    const json = JSON.parse(fs.readFileSync(diskPath, 'utf8'));
+
+    for (const buf of json.buffers ?? []) {
+      if (buf.uri && !String(buf.uri).startsWith('data:')) {
+        const dep = path.join(dir, buf.uri);
+        assert.ok(fs.existsSync(dep), `Missing buffer dependency for ${rel}: ${buf.uri}`);
+      }
+    }
+    for (const img of json.images ?? []) {
+      if (img.uri && !String(img.uri).startsWith('data:')) {
+        const dep = path.join(dir, img.uri);
+        assert.ok(fs.existsSync(dep), `Missing texture dependency for ${rel}: ${img.uri}`);
+      }
+    }
+  }
+});
+
+test('Phase 1 nature overhaul replaces all 120 trees, 64 valid bushes, and 274 valid grass tufts with instanced Quaternius models', async () => {
   const origLoadAsync = GLTFLoader.prototype.loadAsync;
   const requestedUrls: string[] = [];
 
   GLTFLoader.prototype.loadAsync = async function (url: string) {
     requestedUrls.push(url);
-    if (url.endsWith("/Pine_1.gltf")) return makeFakeGltf("Pine_1");
-    if (url.endsWith("/CommonTree_1.gltf")) return makeFakeGltf("CommonTree_1");
-    if (url.endsWith("/Bush_Common.gltf")) return makeFakeGltf("Bush_Common");
-    if (url.endsWith("/Bush_Common_Flowers.gltf"))
-      return makeFakeGltf("Bush_Common_Flowers");
-    if (url.endsWith("/DeadTree_1.gltf")) return makeFakeGltf("DeadTree_1");
-    if (url.endsWith("/BirchTree_1.gltf")) return makeFakeGltf("BirchTree_1");
-    if (url.endsWith("/MapleTree_1.gltf")) return makeFakeGltf("MapleTree_1");
-    if (url.endsWith("/Bush_Large_Flowers.gltf"))
-      return makeFakeGltf("Bush_Large_Flowers");
-    if (url.endsWith("/Grass_Large.gltf")) {
-      return makeFakeGltf("Grass_Large", { offsetY: 0.25 });
+    if (url.endsWith('/Pine_1.gltf')) return makeFakeGltf('Pine_1');
+    if (url.endsWith('/CommonTree_1.gltf')) return makeFakeGltf('CommonTree_1');
+    if (url.endsWith('/BirchTree_1.gltf')) return makeFakeGltf('BirchTree_1', { transparentLeaf: true });
+    if (url.endsWith('/MapleTree_1.gltf')) return makeFakeGltf('MapleTree_1', { transparentLeaf: true });
+    if (url.endsWith('/DeadTree_1.gltf')) return makeFakeGltf('DeadTree_1');
+    if (url.endsWith('/Bush_Common.gltf')) return makeFakeGltf('Bush_Common');
+    if (url.endsWith('/Bush_Common_Flowers.gltf')) return makeFakeGltf('Bush_Common_Flowers');
+    if (url.endsWith('/Bush_Large_Flowers.gltf')) {
+      return makeFakeGltf('Bush_Large_Flowers', { offsetY: -0.5, rotateX: Math.PI * 0.4, transparentLeaf: true });
     }
+    if (url.endsWith('/Grass_Large.gltf')) return makeFakeGltf('Grass_Large', { offsetY: 0.25 });
     throw new Error(`Skip unrelated asset in unit test: ${url}`);
   };
 
@@ -137,87 +160,95 @@ test("Nature expansion loads all 5 GLTF models with non-overlapping replacements
     const physics = await PhysicsWorld.create();
     const scene = new THREE.Scene();
     const world = createVillageWorld(scene, makeFakeRenderer(), physics, true);
-    const statsBeforeReady = {
-      colliders: physics.world.colliders.len(),
-      rigidBodies: physics.world.bodies.len(),
-    };
-    const instancedBeforeReady = world.group.children.filter(
-      (c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh,
-    );
+    const statsBeforeReady = physics.getStats();
 
     await world.ready;
 
-    // All 5 expansion URLs were requested
-    for (const expected of EXPANSION_URLS) {
-      assert.ok(
-        requestedUrls.some((u) => u.endsWith(expected)),
-        `Expected expansion URL to be requested: ${expected}`,
-      );
+    // All 9 nature URLs requested exactly once
+    for (const expected of ALL_NATURE_FILES) {
+      const hits = requestedUrls.filter((u) => u.endsWith(expected)).length;
+      assert.equal(hits, 1, `Expected exactly 1 load for ${expected}, got ${hits}`);
     }
 
-    // Existing 2 Pine + 2 Broadleaf preserved, plus 1 Dead + 1 Birch + 1 Maple added
-    const treeCounts = countTreeLabels(world.collidableTargets);
-    assert.equal(treeCounts.get("Pine Tree"), 6); // 4 instanced layers + 2 GLTF Pine_1
-    assert.equal(treeCounts.get("Broadleaf Tree"), 2);
-    assert.equal(treeCounts.get("Dead Tree"), 1);
-    assert.equal(treeCounts.get("Birch Tree"), 1);
-    assert.equal(treeCounts.get("Maple Tree"), 1);
+    // All 120 trees (75 pine + 45 broadleaf) replaced with zero duplicates
+    const treeCounts = {
+      Pine_1: getInstancedGroupCount(world.group, 'Pine_1'),
+      CommonTree_1: getInstancedGroupCount(world.group, 'CommonTree_1'),
+      BirchTree_1: getInstancedGroupCount(world.group, 'BirchTree_1'),
+      MapleTree_1: getInstancedGroupCount(world.group, 'MapleTree_1'),
+      DeadTree_1: getInstancedGroupCount(world.group, 'DeadTree_1'),
+    };
+    const totalTrees = Object.values(treeCounts).reduce((a, b) => a + b, 0);
+    assert.equal(totalTrees, 120, `Expected 120 total instanced trees, got ${totalTrees} (${JSON.stringify(treeCounts)})`);
+    assert.ok(treeCounts.Pine_1 > 0 && treeCounts.CommonTree_1 > 0);
+    assert.ok(treeCounts.BirchTree_1 > 0 && treeCounts.MapleTree_1 > 0 && treeCounts.DeadTree_1 > 0);
 
-    // Zero duplicate Rapier colliders added by expansion assets
-    assert.equal(physics.world.colliders.len(), statsBeforeReady.colliders);
-    assert.equal(physics.world.bodies.len(), statsBeforeReady.rigidBodies);
+    // Procedural tree InstancedMeshes hidden and detached from collidableTargets
+    const visibleFallbackPines = world.group.children.filter(
+      (c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh && c.count === 75 && c.visible
+    );
+    const visibleFallbackOaks = world.group.children.filter(
+      (c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh && c.count === 45 && c.visible
+    );
+    assert.equal(visibleFallbackPines.length, 0, 'All procedural pine meshes should be hidden/detached');
+    assert.equal(visibleFallbackOaks.length, 0, 'All procedural oak meshes should be hidden/detached');
 
-    // Existing bushes (3) + large flower bushes (2) = 5 loaded bush clones (no duplication at 12 & 40)
-    const namedBushClones = world.group.children.filter(
-      (c) =>
-        c.name === "Bush_Common" ||
-        c.name === "Bush_Common_Flowers" ||
-        c.name === "Bush_Large_Flowers",
-    );
-    const largeCount = namedBushClones.filter(
-      (c) => c.name === "Bush_Large_Flowers",
-    ).length;
-    const commonCount = namedBushClones.filter(
-      (c) => c.name !== "Bush_Large_Flowers",
-    ).length;
-    assert.equal(
-      largeCount,
-      2,
-      "Expected exactly 2 Bush_Large_Flowers replacements (indexes 12 & 40)",
-    );
-    assert.equal(
-      commonCount,
-      3,
-      "Expected exactly 3 existing common/flowering bush replacements (4, 20, 30)",
-    );
+    // BLEND leaf materials converted to crisp cutout alphaTest for InstancedMesh shadows/sorting
+    const birchMat = (
+      world.group.children.find((c) => c.name === 'BirchTree_1')?.children[0] as THREE.InstancedMesh
+    ).material as THREE.MeshStandardMaterial;
+    assert.equal(birchMat.transparent, false);
+    assert.ok(birchMat.alphaTest > 0);
+    assert.equal(birchMat.depthWrite, true);
 
-    // Exactly 1 new Grass_Large InstancedMesh added with <=36 patches, shadows off, transform baked, not collidable
-    const instancedAfterReady = world.group.children.filter(
-      (c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh,
-    );
-    const addedInstanced = instancedAfterReady.filter(
-      (m) => !instancedBeforeReady.includes(m),
-    );
-    assert.equal(
-      addedInstanced.length,
-      1,
-      "Expected exactly 1 new InstancedMesh for Grass_Large",
-    );
-    const grassInst = addedInstanced[0];
+    // All 64 valid cleared bushes replaced with zero duplicates and procedural bushInst hidden
+    const bushCounts = {
+      Bush_Common: getInstancedGroupCount(world.group, 'Bush_Common'),
+      Bush_Common_Flowers: getInstancedGroupCount(world.group, 'Bush_Common_Flowers'),
+      Bush_Large_Flowers: getInstancedGroupCount(world.group, 'Bush_Large_Flowers'),
+    };
+    const totalBushes = Object.values(bushCounts).reduce((a, b) => a + b, 0);
+    assert.equal(totalBushes, 64, `Expected 64 total instanced bushes, got ${totalBushes} (${JSON.stringify(bushCounts)})`);
+    const bushLargeGrp = world.group.children.find((c) => c.name === 'Bush_Large_Flowers');
+    assert.ok(bushLargeGrp);
+    const bushLargeInst = bushLargeGrp.children[0] as THREE.InstancedMesh;
+    assert.equal(bushLargeInst.castShadow, false);
+    assert.equal(world.collidableTargets.includes(bushLargeInst), false);
+    bushLargeInst.geometry.computeBoundingBox();
     assert.ok(
-      grassInst.count > 0 && grassInst.count <= 36,
-      `Unexpected grass count: ${grassInst.count}`,
+      bushLargeInst.geometry.boundingBox &&
+        bushLargeInst.geometry.boundingBox.min.y > -0.25 &&
+        bushLargeInst.geometry.boundingBox.min.y < 0.05,
+      `Expected Bush_Large_Flowers to be seated flush near ground (min.y=${bushLargeInst.geometry.boundingBox?.min.y})`
     );
+    const bushFallback = world.group.children.find(
+      (c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh && c.count === 92
+    );
+    assert.equal(bushFallback?.visible, false, 'Procedural bushInst should be hidden after full replacement');
+
+    // All 274 valid cleared meadow grass tufts replaced with 1 Grass_Large InstancedMesh
+    const grassGrp = world.group.children.find((c) => c.name === 'Grass_Large');
+    assert.ok(grassGrp, 'Expected Grass_Large group');
+    assert.equal(grassGrp.children.length, 1, 'Expected exactly 1 InstancedMesh for Grass_Large');
+    const grassInst = grassGrp.children[0] as THREE.InstancedMesh;
+    assert.equal(grassInst.count, 274);
     assert.equal(grassInst.castShadow, false);
     assert.equal(grassInst.receiveShadow, false);
     assert.equal(world.collidableTargets.includes(grassInst), false);
+    assert.ok(grassInst.instanceColor, 'Expected subtle instanceColor variation on grass');
     grassInst.geometry.computeBoundingBox();
     assert.ok(
-      grassInst.geometry.boundingBox &&
-        Math.abs(grassInst.geometry.boundingBox.min.y - 0.0) < 0.02,
-      `Expected node offsetY=0.25 to be baked into Grass_Large geometry (min.y=${grassInst.geometry.boundingBox?.min.y})`,
+      grassInst.geometry.boundingBox && Math.abs(grassInst.geometry.boundingBox.min.y - -0.15) < 0.02,
+      `Expected node offsetY=0.25 to be baked into Grass_Large geometry (min.y=${grassInst.geometry.boundingBox?.min.y})`
     );
-    assert.equal((grassInst.material as THREE.Material).side, THREE.DoubleSide);
+    const tuftFallback = world.group.children.find(
+      (c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh && c.count === 320
+    );
+    assert.equal(tuftFallback?.visible, false, 'Procedural tuftInst should be hidden after full replacement');
+
+    // Zero extra physics bodies or colliders added by nature overhaul
+    assert.equal(physics.getStats().colliders, statsBeforeReady.colliders);
+    assert.equal(physics.getStats().rigidBodies, statsBeforeReady.rigidBodies);
 
     world.dispose();
     physics.dispose();
@@ -226,15 +257,14 @@ test("Nature expansion loads all 5 GLTF models with non-overlapping replacements
   }
 });
 
-test("Nature expansion failures keep procedural fallbacks and do not break existing tree/bush loading", async () => {
+test('Partial asset failures keep procedural fallbacks visible only for failed species', async () => {
   const origLoadAsync = GLTFLoader.prototype.loadAsync;
 
   GLTFLoader.prototype.loadAsync = async function (url: string) {
-    if (url.endsWith("/Pine_1.gltf")) return makeFakeGltf("Pine_1");
-    if (url.endsWith("/CommonTree_1.gltf")) return makeFakeGltf("CommonTree_1");
-    if (url.endsWith("/Bush_Common.gltf")) return makeFakeGltf("Bush_Common");
-    if (url.endsWith("/Bush_Common_Flowers.gltf"))
-      return makeFakeGltf("Bush_Common_Flowers");
+    if (url.endsWith('/Pine_1.gltf')) return makeFakeGltf('Pine_1');
+    if (url.endsWith('/CommonTree_1.gltf')) return makeFakeGltf('CommonTree_1');
+    if (url.endsWith('/Bush_Common.gltf')) return makeFakeGltf('Bush_Common');
+    // Simulate MapleTree_1, BirchTree_1, DeadTree_1, Bush_Common_Flowers, Bush_Large_Flowers, Grass_Large failing
     throw new Error(`Simulated 404 for ${url}`);
   };
 
@@ -242,54 +272,33 @@ test("Nature expansion failures keep procedural fallbacks and do not break exist
     const physics = await PhysicsWorld.create();
     const scene = new THREE.Scene();
     const world = createVillageWorld(scene, makeFakeRenderer(), physics, true);
-    const instancedBeforeReady = world.group.children.filter(
-      (c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh,
-    );
-
     await world.ready;
 
-    // Existing trees and bushes still loaded cleanly
-    const treeCounts = countTreeLabels(world.collidableTargets);
-    assert.equal(treeCounts.get("Broadleaf Tree"), 2);
-    assert.equal(treeCounts.get("Dead Tree") ?? 0, 0);
-    assert.equal(treeCounts.get("Birch Tree") ?? 0, 0);
-    assert.equal(treeCounts.get("Maple Tree") ?? 0, 0);
+    // Loaded species succeeded
+    assert.ok(getInstancedGroupCount(world.group, 'Pine_1') > 0);
+    assert.ok(getInstancedGroupCount(world.group, 'CommonTree_1') > 0);
+    assert.ok(getInstancedGroupCount(world.group, 'Bush_Common') > 0);
 
-    // No expansion bushes or grass InstancedMesh added
-    const namedBushClones = world.group.children.filter(
-      (c) => c.name === "Bush_Large_Flowers",
-    );
-    assert.equal(namedBushClones.length, 0);
-    const instancedAfterReady = world.group.children.filter(
-      (c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh,
-    );
-    assert.equal(instancedAfterReady.length, instancedBeforeReady.length);
+    // Failed species did not mount
+    assert.equal(getInstancedGroupCount(world.group, 'BirchTree_1'), 0);
+    assert.equal(getInstancedGroupCount(world.group, 'MapleTree_1'), 0);
+    assert.equal(getInstancedGroupCount(world.group, 'DeadTree_1'), 0);
+    assert.equal(getInstancedGroupCount(world.group, 'Bush_Large_Flowers'), 0);
+    assert.equal(getInstancedGroupCount(world.group, 'Grass_Large'), 0);
 
-    // Procedural bushInst at indexes 12 and 40 stays full-size (not hidden to 0.001)
-    const bushInst = instancedAfterReady.find((m) => m.count === 92);
-    assert.ok(
-      bushInst,
-      "Expected procedural bush InstancedMesh with 92 instances",
+    // Procedural fallbacks stay visible because replacement was partial
+    const bushFallback = world.group.children.find(
+      (c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh && c.count === 92
     );
-    const mat = new THREE.Matrix4();
-    const pos = new THREE.Vector3();
-    const quat = new THREE.Quaternion();
-    const scale = new THREE.Vector3();
-    for (const idx of [12, 40]) {
-      bushInst.getMatrixAt(idx, mat);
-      mat.decompose(pos, quat, scale);
-      assert.ok(
-        scale.x > 0.1,
-        `Procedural bush at index ${idx} should stay visible on load failure`,
-      );
-    }
-
-    // All 320 procedural tuft instances preserved (none hidden by failed Grass_Large load)
-    const tuftInst = instancedAfterReady.find((m) => m.count === 320);
-    assert.ok(
-      tuftInst,
-      "Expected procedural grass InstancedMesh with 320 instances",
+    const tuftFallback = world.group.children.find(
+      (c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh && c.count === 320
     );
+    const pineFallback = world.group.children.find(
+      (c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh && c.count === 75
+    );
+    assert.equal(pineFallback?.visible, true, 'Procedural pines must stay visible when some tree species fail');
+    assert.equal(bushFallback?.visible, true, 'Procedural bushes must stay visible when some bush species fail');
+    assert.equal(tuftFallback?.visible, true, 'Procedural grass must stay visible when Grass_Large fails');
 
     world.dispose();
     physics.dispose();
@@ -298,13 +307,13 @@ test("Nature expansion failures keep procedural fallbacks and do not break exist
   }
 });
 
-test("Nature expansion disposes loaded assets safely when world is disposed before promises resolve", async () => {
+test('Nature assets are disposed safely and never mounted when world.dispose() runs during loading', async () => {
   const origLoadAsync = GLTFLoader.prototype.loadAsync;
   const resolvers: Array<() => void> = [];
   let disposedCount = 0;
 
   GLTFLoader.prototype.loadAsync = function (url: string) {
-    if (EXPANSION_URLS.some((u) => url.endsWith(u))) {
+    if (ALL_NATURE_FILES.some((u) => url.endsWith(u))) {
       const geo = new THREE.BoxGeometry(0.5, 0.5, 0.5);
       const origDispose = geo.dispose.bind(geo);
       geo.dispose = () => {
@@ -312,9 +321,7 @@ test("Nature expansion disposes loaded assets safely when world is disposed befo
         origDispose();
       };
       return new Promise<GLTF>((resolve) => {
-        resolvers.push(() =>
-          resolve(makeFakeGltf(url.split("/").pop() ?? "exp", { geo })),
-        );
+        resolvers.push(() => resolve(makeFakeGltf(url.split('/').pop() ?? 'nature', { geo })));
       });
     }
     return Promise.reject(new Error(`Skip ${url}`));
@@ -330,15 +337,11 @@ test("Nature expansion disposes loaded assets safely when world is disposed befo
     resolvers.forEach((fn) => fn());
     await world.ready;
 
-    assert.equal(
-      disposedCount,
-      5,
-      "All 5 in-flight expansion geometries should be disposed after world.dispose()",
-    );
+    assert.equal(disposedCount, ALL_NATURE_FILES.length, 'All 9 in-flight nature geometries must be disposed');
     assert.equal(
       world.group.children.length,
       childCountAfterDispose,
-      "No expansion objects should be added to world.group after dispose()",
+      'No nature groups may be added to world.group after dispose()'
     );
     physics.dispose();
   } finally {

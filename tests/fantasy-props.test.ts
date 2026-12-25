@@ -9,6 +9,7 @@ import {
   LANDMARK_PLACEMENTS,
   STALL_LOCATIONS,
   WORLD_LAYOUT,
+  type FantasyBannerModelName,
   type FantasyPropModelName,
 } from '../src/game/VillageLayout';
 import { medievalFantasyPropUrl } from '../src/game/VillageAssets';
@@ -24,7 +25,7 @@ interface GltfBounds {
   triangles: number;
 }
 
-function readGltfInfo(modelName: FantasyPropModelName): {
+function readGltfInfo(modelName: FantasyPropModelName | FantasyBannerModelName): {
   json: Record<string, any>;
   bounds: GltfBounds;
   missingUris: string[];
@@ -77,7 +78,7 @@ test('all curated Fantasy Props glTF models exist with zero missing buffers/text
     for (const child of spec.children ?? []) uniqueModels.add(child.model);
   }
 
-  assert.equal(uniqueModels.size, 12, 'Expected 12 curated Fantasy Props models');
+  assert.equal(uniqueModels.size, 18, 'Expected 18 curated Fantasy Props models');
 
   let totalUniqueTris = 0;
   for (const model of uniqueModels) {
@@ -93,7 +94,16 @@ test('all curated Fantasy Props glTF models exist with zero missing buffers/text
     totalUniqueTris += bounds.triangles;
   }
 
-  assert.ok(totalUniqueTris < 25000, `Unique template triangle budget too high: ${totalUniqueTris}`);
+  for (const banner of ['Banner_1', 'Banner_2'] as const) {
+    const url = medievalFantasyPropUrl(banner);
+    assert.ok(url.endsWith(`/Exports/glTF/${banner}.gltf`), `Unexpected URL for ${banner}: ${url}`);
+    const { bounds, missingUris } = readGltfInfo(banner);
+    assert.deepEqual(missingUris, [], `${banner} has missing external URIs: ${missingUris.join(', ')}`);
+    assert.ok(bounds.max[1] > bounds.min[1], `${banner} invalid vertical bounds`);
+    totalUniqueTris += bounds.triangles;
+  }
+
+  assert.ok(totalUniqueTris < 30000, `Unique template triangle budget too high: ${totalUniqueTris}`);
 });
 
 test('ground props align to groundHeightAt and child props stack flush within supporting furniture', () => {
@@ -145,6 +155,7 @@ test('Fantasy Props vignettes clear buildings, roads, doorways, spawn, and exist
     ['sawmillSaw', WORLD_LAYOUT.sawmillSaw.x, WORLD_LAYOUT.sawmillSaw.z, 2.4],
     ['merchantCart', WORLD_LAYOUT.merchantCart.x, WORLD_LAYOUT.merchantCart.z, 1.6],
     ['stableCart', WORLD_LAYOUT.stableCart.x, WORLD_LAYOUT.stableCart.z, 1.6],
+    ['millCart', WORLD_LAYOUT.millCart.x, WORLD_LAYOUT.millCart.z, 1.6],
     ['spawn', WORLD_LAYOUT.spawnPosition.x, WORLD_LAYOUT.spawnPosition.z, 2.0],
     ...STALL_LOCATIONS.map(([sx, sz], i) => [`stall-${i}`, sx, sz, 1.6] as const),
     // Existing barrels/crates & benches
@@ -179,11 +190,18 @@ test('Fantasy Props vignettes clear buildings, roads, doorways, spawn, and exist
       ? Math.min(spec.colliderHalfExtents[0], spec.colliderHalfExtents[2])
       : 0.3;
 
-    // Must stay off cardinal road centerlines
-    assert.ok(
-      Math.abs(spec.x) >= 3.4 && Math.abs(spec.z) >= 3.2,
-      `${spec.id} (${spec.x}, ${spec.z}) encroaches on main road corridor`
-    );
+    // Must stay off cardinal road centerlines (except well-bucket hugging the central stone well base)
+    if (spec.id !== 'well-bucket') {
+      assert.ok(
+        Math.abs(spec.x) >= 3.4 && Math.abs(spec.z) >= 3.2,
+        `${spec.id} (${spec.x}, ${spec.z}) encroaches on main road corridor`
+      );
+    } else {
+      assert.ok(
+        Math.hypot(spec.x - WORLD_LAYOUT.wellPosition.x, spec.z - WORLD_LAYOUT.wellPosition.z) >= 1.9,
+        'well-bucket clips the 1.65m stone well base'
+      );
+    }
 
     // Must stay outside destructible house keepouts (nothing inside destructible houses!)
     for (const h of HOUSE_BLUEPRINTS) {

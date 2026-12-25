@@ -542,7 +542,8 @@ export function createInstancedPropMeshes(
   isSoftwareGl: boolean,
   track: TrackDisposableFn,
   tag: DestructibleTag,
-  collidableTargets: THREE.Object3D[]
+  collidableTargets: THREE.Object3D[],
+  castShadow = !isSoftwareGl
 ): THREE.Group {
   const container = new THREE.Group();
   if (placements.length === 0) return container;
@@ -567,7 +568,7 @@ export function createInstancedPropMeshes(
     track(srcMat);
 
     const inst = new THREE.InstancedMesh(geo, srcMat, placements.length);
-    inst.castShadow = !isSoftwareGl;
+    inst.castShadow = castShadow && !isSoftwareGl;
     inst.receiveShadow = !isSoftwareGl;
 
     for (let i = 0; i < placements.length; i++) {
