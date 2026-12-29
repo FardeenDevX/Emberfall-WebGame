@@ -1,11 +1,11 @@
 import {assetUrl} from './AssetPaths';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { PhysicsWorld } from './PhysicsWorld';
 import { createVillageTextures } from './VillageTextures';
 import { buildMedievalHouses, BuildingStructure, DestructibleTag } from './VillageBuildings';
 import {
   applyMedievalModelToBuilding,
+  createCachedAssetLoader,
   createInstancedPropMeshes,
   disposeObjectResources,
   loadMedievalAssetBatch,
@@ -15,6 +15,8 @@ import {
   trackObjectResources,
   type PropPlacement,
 } from './VillageAssets';
+import { mountStaticMegaBuildings } from './StaticMegaBuildings';
+import { createValleyEnvironment, VALLEY_CONFIG } from './ValleyEnvironment';
 import {
   BANNER_PLACEMENTS,
   FANTASY_PROP_VIGNETTES,
@@ -106,7 +108,11 @@ export function createVillageWorld(
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
   const textures = track(createVillageTextures(maxAniso));
 
-  // 1. Golden-Hour Sunset Sky Dome & Atmospheric Distance Fog
+  // 1. Dark-Fantasy Mountain Valley Sky Dome, Amphitheater Peaks, Cliff, Waterfall, Tarn & Spruce Forest
+  const valleyEnv = createValleyEnvironment(maxAniso, isSoftwareGl);
+  group.add(valleyEnv.group);
+
+  // Legacy sky sphere retained hidden only for graceful resource parity
   const skyGeo = track(new THREE.SphereGeometry(210, 28, 18));
   const skyMat = track(
     new THREE.MeshBasicMaterial({
@@ -115,8 +121,10 @@ export function createVillageWorld(
       fog: false,
     })
   );
-  group.add(new THREE.Mesh(skyGeo, skyMat));
-  const fog = new THREE.FogExp2(0x5d3b2e, 0.0044);
+  const legacySkyMesh = new THREE.Mesh(skyGeo, skyMat);
+  legacySkyMesh.visible = false;
+  group.add(legacySkyMesh);
+  const fog = new THREE.FogExp2(0x56372c, 0.0040);
   scene.fog = fog;
 
   // 2. Ground Plane with Deterministic PBR Cobblestones, Curved Dirt Roads, Biome Zones & Meadow Grass
@@ -145,6 +153,9 @@ export function createVillageWorld(
   ground.receiveShadow = !isSoftwareGl;
   tagObj(ground, { kind: 'ground', propName: 'Terrain', surfaceMaterial: 'ground' }, collidableTargets);
   group.add(ground);
+
+  // Sync Rapier terrain collider vertex-for-vertex with the displaced 96x96 visual ground mesh.
+  physics.setTerrainHeightfield(WORLD_LAYOUT.groundSize, 96, groundHeightAt);
 
   // Shared materials
   const stoneMat = track(
@@ -699,10 +710,20 @@ export function createVillageWorld(
     return true;
   };
 
+  const pushClearOfLake = (tx: number, tz: number): number => {
+    const rx = VALLEY_CONFIG.lakeRadiusX + 2.5;
+    const rz = VALLEY_CONFIG.lakeRadiusZ + 2.5;
+    const dx = (tx - VALLEY_CONFIG.lakeCenterX) / rx;
+    if (Math.abs(dx) >= 1) return tz;
+    const southEdgeZ = VALLEY_CONFIG.lakeCenterZ + Math.sqrt(1 - dx * dx) * rz;
+    return tz < southEdgeZ ? southEdgeZ + 1.5 : tz;
+  };
+
   // Forest Outskirts (North z < -46) + scenic framing groves
   for (let i = 0; i < 84; i++) {
     const tx = -84 + ((i * 23) % 168) + Math.sin(i * 2.1) * 3.0;
-    const tz = -46 - Math.floor(i / 14) * 7.2 - (i % 3) * 1.8;
+    const rawTz = -46 - Math.floor(i / 14) * 7.2 - (i % 3) * 1.8;
+    const tz = pushClearOfLake(tx, rawTz);
     if (!isTreePositionClear(tx, tz)) continue;
     if (i % 3 === 0) oakCoords.push([tx, tz, 1.0 + (i % 3) * 0.18]);
     else pineCoords.push([tx, tz, 0.95 + (i % 4) * 0.18]);
@@ -770,7 +791,14 @@ export function createVillageWorld(
     pT2.setColorAt(i, tint.clone().offsetHSL(0, 0, 0.03));
     pT3.setColorAt(i, tint.clone().offsetHSL(0, 0, 0.05));
 
-    physics.addStaticCylinderCollider(tx, 1.6, tz, 1.6, 0.36 * sc);
+    const pineTrunkCol = physics.addStaticCylinderCollider(
+      tx,
+      groundHeightAt(tx, tz) + 1.6 * sc,
+      tz,
+      1.6 * sc,
+      0.36 * sc
+    );
+    physics.setColliderTag(pineTrunkCol, { kind: 'tree', propName: 'Pine Tree' });
   });
   [pTrunks, pT1, pT2, pT3].forEach((inst, idx) => {
     inst.instanceMatrix.needsUpdate = true;
@@ -824,7 +852,14 @@ export function createVillageWorld(
       oCanopies.setColorAt(idx, tint);
     });
 
-    physics.addStaticCylinderCollider(tx, 1.5, tz, 1.5, 0.42 * sc);
+    const oakTrunkCol = physics.addStaticCylinderCollider(
+      tx,
+      gy + 1.5 * sc,
+      tz,
+      1.5 * sc,
+      0.42 * sc
+    );
+    physics.setColliderTag(oakTrunkCol, { kind: 'tree', propName: 'Oak Trunk' });
   });
   oTrunks.instanceMatrix.needsUpdate = true;
   oCanopies.instanceMatrix.needsUpdate = true;
@@ -1090,7 +1125,8 @@ export function createVillageWorld(
     pushTreeAssignment(species, 'oak', coords, i, 12);
   });
 
-  const loader = new GLTFLoader();
+  const cachedAssetLoader = createCachedAssetLoader();
+  const loader = cachedAssetLoader.loader;
   let natureTreesMounted = false;
   const treeAssetEntries = (Object.keys(TREE_SPECIES_CONFIG) as TreeSpeciesKey[]).map(
     (key) => [key, TREE_SPECIES_CONFIG[key].url] as const
@@ -1922,7 +1958,9 @@ export function createVillageWorld(
             for (const val of Object.values(m)) {
               if (val instanceof THREE.Texture) {
                 val.anisotropy = maxAniso;
-                track(val);
+                if (!(val.userData as Record<string, unknown> | undefined)?.__sharedCacheManaged) {
+                  track(val);
+                }
               }
             }
           }
@@ -2235,6 +2273,8 @@ export function createVillageWorld(
   hillInst.instanceMatrix.needsUpdate = true;
   if (hillInst.instanceColor) hillInst.instanceColor.needsUpdate = true;
   hillInst.computeBoundingSphere();
+  // Replaced visually by the procedural Mountain Valley amphitheater & rocky cliffs
+  hillInst.visible = false;
   group.add(hillInst);
 
   // Playable world perimeter bounds (+/-92m => 184x184m = 33,856 m^2, ~2.7x prior area)
@@ -2353,8 +2393,9 @@ export function createVillageWorld(
   const setQuality = (quality: 'low' | 'medium' | 'high', softGl: boolean) => {
     currentQuality = quality;
     const isLow = quality === 'low';
+    valleyEnv.setQuality(quality);
     motes.visible = !isLow;
-    fog.density = isLow ? 0.0048 : 0.0044;
+    fog.density = isLow ? 0.0046 : 0.0040;
     if (isLow) {
       for (let i = 0; i < chimneyWisps.length; i++) chimneyWisps[i].mesh.visible = false;
     }
@@ -2375,6 +2416,7 @@ export function createVillageWorld(
   const getZoneName = (x: number, z: number): string => getWorldZoneName(x, z);
 
   const update = (elapsed: number, delta: number) => {
+    valleyEnv.update(elapsed, delta);
     if (currentQuality !== 'low') {
       motes.rotation.y += delta * 0.022;
     }
@@ -2423,10 +2465,29 @@ export function createVillageWorld(
     }
   };
 
+  // Phase A: mount approved static MegaKit buildings (Merchant Guild House; Southway Cottage awaits Roof_RoundTiles_6x6.gltf)
+  const staticMegaReady = mountStaticMegaBuildings({
+    loader,
+    parent: group,
+    physics,
+    collidableTargets,
+    groundHeightAt,
+    addContactShadow,
+    isSoftwareGl,
+    maxAniso,
+    track,
+    isDisposed: () => disposed,
+  }).catch((error: unknown) => {
+    console.error('Failed to load static MegaKit buildings:', error);
+    return [];
+  });
+
   const dispose = () => {
     disposed = true;
+    valleyEnv.dispose();
     scene.remove(group);
     disposables.forEach((d) => d.dispose());
+    cachedAssetLoader.clear();
   };
 
   return {
@@ -2439,6 +2500,7 @@ export function createVillageWorld(
       grassExpansionReady,
       medievalReady,
       fantasyReady,
+      staticMegaReady,
     ]).then(() => undefined),
     getZoneName,
     setQuality,

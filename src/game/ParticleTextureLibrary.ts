@@ -42,6 +42,57 @@ const FIREBALL_BURST_URLS = {
 } as const;
 
 /**
+ * Converts Kenney indexed-palette PNGs (which encode soft alpha with dark premultiplied-like RGB)
+ * into clean straight-alpha white RGB so NormalBlending and AdditiveBlending never draw dark halos.
+ * Safely returns the original texture in headless Node tests without Canvas 2D getImageData.
+ */
+function normalizeKenneyStraightAlpha(tex: THREE.Texture): THREE.Texture {
+  if (typeof document === 'undefined') return tex;
+  const img = tex.image as HTMLImageElement | HTMLCanvasElement | undefined;
+  const w = img && 'width' in img ? img.width : 0;
+  const h = img && 'height' in img ? img.height : 0;
+  if (!img || w <= 0 || h <= 0) return tex;
+
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx || typeof ctx.drawImage !== 'function' || typeof ctx.getImageData !== 'function') {
+      return tex;
+    }
+    ctx.drawImage(img as CanvasImageSource, 0, 0, w, h);
+    const imageData = ctx.getImageData(0, 0, w, h);
+    const d = imageData.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const a = d[i + 3];
+      if (a === 0) {
+        d[i] = 255;
+        d[i + 1] = 255;
+        d[i + 2] = 255;
+      } else {
+        const lum = Math.max(d[i], d[i + 1], d[i + 2]);
+        const alpha = Math.min(255, Math.round((a * lum) / 255));
+        d[i] = 255;
+        d[i + 1] = 255;
+        d[i + 2] = 255;
+        d[i + 3] = alpha;
+      }
+    }
+    ctx.putImageData(imageData, 0, 0);
+    const normalized = new THREE.CanvasTexture(canvas);
+    normalized.colorSpace = THREE.SRGBColorSpace;
+    normalized.wrapS = THREE.ClampToEdgeWrapping;
+    normalized.wrapT = THREE.ClampToEdgeWrapping;
+    normalized.needsUpdate = true;
+    tex.dispose();
+    return normalized;
+  } catch {
+    return tex;
+  }
+}
+
+/**
  * Lazy CC0 VFX texture loader for Kenney Particle Pack and Spellspark overlays.
  * Safe in headless/Node test environments where DOM Image loading is unavailable.
  */
@@ -85,14 +136,15 @@ export class ParticleTextureLibrary {
       const p = new Promise<void>((resolve) => {
         loader.load(
           assetUrl(relPath),
-          (tex) => {
+          (rawTex) => {
             if (this.disposed) {
-              tex.dispose();
+              rawTex.dispose();
               resolve();
               return;
             }
+            const tex = isStrip ? rawTex : normalizeKenneyStraightAlpha(rawTex);
             tex.colorSpace = THREE.SRGBColorSpace;
-            tex.wrapS = isStrip ? THREE.ClampToEdgeWrapping : THREE.ClampToEdgeWrapping;
+            tex.wrapS = THREE.ClampToEdgeWrapping;
             tex.wrapT = THREE.ClampToEdgeWrapping;
             if (isStrip) {
               tex.magFilter = THREE.LinearFilter;

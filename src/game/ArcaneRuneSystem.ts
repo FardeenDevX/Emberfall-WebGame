@@ -490,6 +490,8 @@ export class ArcaneRuneSystem {
         polygonOffsetUnits: -1,
       });
       fillMesh = new THREE.Mesh(geometry.fillGeometry, fillMat);
+      fillMesh.castShadow = false;
+      fillMesh.receiveShadow = false;
       glyphPivot.add(fillMesh);
     }
 
@@ -501,6 +503,8 @@ export class ArcaneRuneSystem {
       depthWrite: false,
     });
     const outlineMesh = new THREE.Mesh(geometry.outlineGeometry, outlineMat);
+    outlineMesh.castShadow = false;
+    outlineMesh.receiveShadow = false;
     glyphPivot.add(outlineMesh);
 
     const haloMat = new THREE.MeshBasicMaterial({
@@ -511,6 +515,8 @@ export class ArcaneRuneSystem {
       depthWrite: false,
     });
     const haloMesh = new THREE.Mesh(geometry.outlineGeometry, haloMat);
+    haloMesh.castShadow = false;
+    haloMesh.receiveShadow = false;
     haloMesh.scale.set(1.03, 1.03, 1.35);
     glyphPivot.add(haloMesh);
 
@@ -523,6 +529,8 @@ export class ArcaneRuneSystem {
       depthWrite: false,
     });
     const shockMesh = new THREE.Mesh(geometry.outlineGeometry, shockMat);
+    shockMesh.castShadow = false;
+    shockMesh.receiveShadow = false;
     shockMesh.visible = false;
     shockMesh.scale.setScalar(worldScale);
     group.add(shockMesh);
@@ -535,6 +543,8 @@ export class ArcaneRuneSystem {
       depthWrite: false,
     });
     const shockMesh2 = new THREE.Mesh(geometry.outlineGeometry, shockMat2);
+    shockMesh2.castShadow = false;
+    shockMesh2.receiveShadow = false;
     shockMesh2.visible = false;
     shockMesh2.scale.setScalar(worldScale);
     group.add(shockMesh2);

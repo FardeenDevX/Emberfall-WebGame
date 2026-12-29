@@ -18,6 +18,10 @@ import {
   isStructuralDestructionBuilding,
   PendingStructuralCollapse,
 } from './StructuralSupportGraph';
+import {
+  BlockFractureSystem,
+  type BlockSystemStats,
+} from './BlockFractureSystem';
 import { perfMonitor } from './PerfMonitor';
 
 export interface ExplosionSpec {
@@ -159,6 +163,7 @@ export class ExplosionSystem {
   private debris: DebrisManager;
   private audio: ImpactAudioManager;
   private particleTextures: ParticleTextureLibrary | null;
+  public readonly blockFracture: BlockFractureSystem;
 
   private pendingChains: PendingChainBlast[] = [];
   private pendingCollapses: PendingStructuralCollapse[] = [];
@@ -188,7 +193,32 @@ export class ExplosionSystem {
     this.debris = debris;
     this.audio = audio;
     this.particleTextures = particleTextures;
+    this.blockFracture = new BlockFractureSystem(scene, physics, debris);
     this.debris.attachAudio(audio);
+  }
+
+  public getBlockFractureStats(): BlockSystemStats {
+    return this.blockFracture.getStats();
+  }
+
+  public applyExternalBlockImpact(
+    building: BuildingStructure,
+    impactPoint: THREE.Vector3,
+    blastRadius: number,
+    damage: number,
+    impulseForce: number,
+    normal?: THREE.Vector3,
+    maxDetachedPerHit?: number
+  ) {
+    return this.blockFracture.applyLocalizedImpact(
+      building,
+      impactPoint,
+      blastRadius,
+      damage,
+      impulseForce,
+      normal,
+      maxDetachedPerHit
+    );
   }
 
   public get pendingChainCount(): number {
@@ -484,6 +514,16 @@ export class ExplosionSystem {
           obstruction,
         }
       );
+      if (result.hitBuilding) {
+        this.blockFracture.applyLocalizedImpact(
+          b,
+          origin,
+          spec.radius,
+          damageApplied,
+          impulseForce,
+          normal
+        );
+      }
       if (result.stageChanged || result.collapsedNow) {
         this.invalidateBuildingBox(b);
       }
@@ -640,7 +680,10 @@ export class ExplosionSystem {
 
     if (ctx.playerPosition) {
       this.debris.setListenerPosition(ctx.playerPosition);
+      this.blockFracture.setPlayerPosition(ctx.playerPosition);
     }
+
+    this.blockFracture.update(delta, ctx.buildings);
 
     // Advance staggered structural support-graph collapse cascades (frame-budgeted)
     let collapsesThisFrame = 0;
@@ -716,6 +759,7 @@ export class ExplosionSystem {
   public reset(): void {
     this.pendingChains = [];
     this.pendingCollapses = [];
+    this.blockFracture.reset();
     for (const fb of this.flipbooks) {
       this.scene.remove(fb.sprite);
       fb.mat.dispose();
@@ -726,6 +770,7 @@ export class ExplosionSystem {
 
   public dispose(): void {
     this.reset();
+    this.blockFracture.dispose();
     this.masonryChunkGeo.dispose();
     this.timberChunkGeo.dispose();
     this.tileChunkGeo.dispose();

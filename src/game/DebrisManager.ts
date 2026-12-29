@@ -391,22 +391,41 @@ function createScorchTexture(): THREE.CanvasTexture {
   canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
 
-  const grad = ctx.createRadialGradient(128, 128, 6, 128, 128, 114);
-  grad.addColorStop(0, 'rgba(18, 12, 9, 0.78)');
-  grad.addColorStop(0.28, 'rgba(34, 20, 12, 0.62)');
-  grad.addColorStop(0.58, 'rgba(42, 24, 14, 0.26)');
-  grad.addColorStop(0.84, 'rgba(20, 12, 8, 0.06)');
-  grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  const grad = ctx.createRadialGradient(128, 128, 4, 128, 128, 118);
+  grad.addColorStop(0, 'rgba(48, 32, 24, 0.56)');
+  grad.addColorStop(0.28, 'rgba(58, 38, 26, 0.36)');
+  grad.addColorStop(0.58, 'rgba(52, 34, 24, 0.14)');
+  grad.addColorStop(0.84, 'rgba(40, 26, 18, 0.03)');
+  grad.addColorStop(1, 'rgba(40, 26, 18, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 256, 256);
 
-  // Subtle warm ember core glow inside the charred soot
-  const ember = ctx.createRadialGradient(128, 128, 2, 128, 128, 48);
-  ember.addColorStop(0, 'rgba(251, 146, 60, 0.24)');
-  ember.addColorStop(0.55, 'rgba(234, 88, 12, 0.12)');
-  ember.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  // Subtle warm ember core glow inside the feathered ash soot
+  const ember = ctx.createRadialGradient(128, 128, 2, 128, 128, 52);
+  ember.addColorStop(0, 'rgba(251, 146, 60, 0.30)');
+  ember.addColorStop(0.55, 'rgba(234, 88, 12, 0.14)');
+  ember.addColorStop(1, 'rgba(234, 88, 12, 0)');
   ctx.fillStyle = ember;
   ctx.fillRect(0, 0, 256, 256);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createSoftGlowTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 60);
+  grad.addColorStop(0, 'rgba(255, 244, 214, 1)');
+  grad.addColorStop(0.42, 'rgba(255, 196, 120, 0.65)');
+  grad.addColorStop(0.75, 'rgba(255, 122, 26, 0.18)');
+  grad.addColorStop(1, 'rgba(255, 122, 26, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -416,6 +435,7 @@ function createScorchTexture(): THREE.CanvasTexture {
 export class DebrisManager {
   private scene: THREE.Scene;
   private physics: PhysicsWorld;
+  private groundHeightFn: (x: number, z: number) => number;
   private debrisGroup = new THREE.Group();
   private staticRubbleGroup = new THREE.Group();
   private fxGroup = new THREE.Group();
@@ -453,6 +473,7 @@ export class DebrisManager {
   private groundFireGlowGeo = new THREE.PlaneGeometry(1.15, 1.15);
 
   private scorchTex = createScorchTexture();
+  private softGlowTex = createSoftGlowTexture();
   private scorchMat: THREE.MeshBasicMaterial;
   private sparkMat: THREE.MeshBasicMaterial;
   private metalSparkMat: THREE.MeshBasicMaterial;
@@ -471,15 +492,20 @@ export class DebrisManager {
   private aetherMoteMat: THREE.MeshBasicMaterial;
   private aetherDustMat: THREE.MeshBasicMaterial;
 
-  constructor(scene: THREE.Scene, physics: PhysicsWorld) {
+  constructor(
+    scene: THREE.Scene,
+    physics: PhysicsWorld,
+    groundHeightFn: (x: number, z: number) => number = () => 0
+  ) {
     this.scene = scene;
     this.physics = physics;
+    this.groundHeightFn = groundHeightFn;
 
     this.scorchMat = new THREE.MeshBasicMaterial({
       map: this.scorchTex,
       transparent: true,
       depthWrite: false,
-      opacity: 0.9,
+      opacity: 0.56,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
@@ -553,6 +579,7 @@ export class DebrisManager {
     });
     this.groundFireGlowMat = new THREE.MeshBasicMaterial({
       color: 0xff5a12,
+      map: this.softGlowTex,
       transparent: true,
       opacity: 0.42,
       blending: THREE.AdditiveBlending,
@@ -646,26 +673,13 @@ export class DebrisManager {
 
   public attachParticleTextures(lib: ParticleTextureLibrary): void {
     const t = lib.textures;
-    if (t.scorch) {
-      this.scorchMat.map = t.scorch;
-      this.scorchMat.opacity = 0.85;
-      this.scorchMat.needsUpdate = true;
-    }
+    // Keep the soft feathered procedural ash soot texture on scorch decals rather than swapping
+    // in high-contrast dark circular textures that appear as stark black discs on stone/grass.
     if (t.spark) {
       this.sparkMat.map = t.spark;
       this.sparkMat.needsUpdate = true;
       this.metalSparkMat.map = t.spark;
       this.metalSparkMat.needsUpdate = true;
-    }
-    if (t.smokeLight) {
-      this.smokeMat.map = t.smokeLight;
-      this.smokeMat.opacity = 0.44;
-      this.smokeMat.needsUpdate = true;
-    }
-    if (t.dirt ?? t.smokeHeavy) {
-      this.heavyDustMat.map = t.dirt ?? t.smokeHeavy;
-      this.heavyDustMat.opacity = 0.44;
-      this.heavyDustMat.needsUpdate = true;
     }
     if (t.flare) {
       this.flareMat.map = t.flare;
@@ -675,18 +689,10 @@ export class DebrisManager {
       this.groundFireMat.map = t.flame ?? t.fire;
       this.groundFireMat.needsUpdate = true;
     }
-    if (t.circle) {
-      this.fireRingMat.map = t.circle;
-      this.fireRingMat.needsUpdate = true;
-      this.dustRingMat.map = t.circle;
-      this.dustRingMat.needsUpdate = true;
-      this.shockwaveRingMat.map = t.circle;
-      this.shockwaveRingMat.needsUpdate = true;
-      this.groundFireGlowMat.map = t.circle;
-      this.groundFireGlowMat.needsUpdate = true;
-      this.aetherRingMat.map = t.circle;
-      this.aetherRingMat.needsUpdate = true;
-    }
+    // Note: fireRingMat, dustRingMat, shockwaveRingMat, and aetherRingMat render on hollow
+    // RingGeometry meshes; never map full-quad circle_05.png onto them or planar UVs create
+    // clipped dark circular halos. Likewise keep smokeMat/heavyDustMat untextured on 3D polyhedra.
+    // groundFireGlowMat uses the clean procedural straight-alpha softGlowTex.
   }
 
   public addCameraShake(amount: number): void {
@@ -925,10 +931,11 @@ export class DebrisManager {
     }
 
     const blastRadius = opts?.blastRadius ?? (2.8 + powerScale * 2.1);
-    const isNearGround = point.y <= 3.8;
+    const groundYAtImpact = this.groundHeightFn(point.x, point.z);
+    const isNearGround = point.y - groundYAtImpact <= 3.8;
     const isStrongBlast = Boolean(opts?.isCharged) || powerScale >= 1.18 || blastRadius >= 5.2;
     if (isNearGround || isStrongBlast) {
-      _dustOrigin.set(point.x, 0.06, point.z);
+      _dustOrigin.set(point.x, groundYAtImpact + 0.06, point.z);
       const shockScale = Math.min(11.5, Math.max(2.6, blastRadius * (isStrongBlast ? 1.5 : 1.1)));
       this.spawnRing(
         _dustOrigin,
@@ -1148,17 +1155,21 @@ export class DebrisManager {
     const group = new THREE.Group();
     const ox = origin.x + (Math.random() - 0.5) * 0.8;
     const oz = origin.z + (Math.random() - 0.5) * 0.8;
-    group.position.set(ox, 0.04, oz);
+    group.position.set(ox, this.groundHeightFn(ox, oz) + 0.04, oz);
 
     const flameMat = this.groundFireMat.clone();
     const flameMesh = new THREE.Mesh(this.groundFireGeo, flameMat);
     flameMesh.position.y = 0.42;
+    flameMesh.castShadow = false;
+    flameMesh.receiveShadow = false;
     group.add(flameMesh);
 
     const glowMat = this.groundFireGlowMat.clone();
     const glowMesh = new THREE.Mesh(this.groundFireGlowGeo, glowMat);
     glowMesh.rotation.x = -Math.PI / 2;
     glowMesh.position.y = 0.03;
+    glowMesh.castShadow = false;
+    glowMesh.receiveShadow = false;
     group.add(glowMesh);
 
     const baseScale = THREE.MathUtils.clamp(0.75 + powerScale * 0.35, 0.8, 1.55);
@@ -1196,7 +1207,7 @@ export class DebrisManager {
         this.lastLandingShakeMs = tNow;
         this.addCameraShake(Math.min(0.24, 0.08 + impactSpeed * 0.018));
       }
-      _dustOrigin.set(x, 0.07, z);
+      _dustOrigin.set(x, this.groundHeightFn(x, z) + 0.07, z);
       this.spawnRing(_dustOrigin, _dustNormal, this.dustRingMat, 0.42, Math.min(4.2, 1.8 + impactSpeed * 0.25));
     }
 
@@ -1439,10 +1450,12 @@ export class DebrisManager {
     const material = this.scorchMat.clone();
     const decal = new THREE.Mesh(this.scorchGeo, material);
     decal.name = 'Impact scorch decal';
+    decal.castShadow = false;
+    decal.receiveShadow = false;
     const n = _scorchNormal.copy(normal);
     if (n.lengthSq() < 0.0001) n.set(0, 1, 0);
     else n.normalize();
-    decal.position.copy(point).addScaledVector(n, 0.025);
+    decal.position.copy(point).addScaledVector(n, 0.035);
     decal.quaternion.setFromUnitVectors(_up, n);
     decal.rotateZ(Math.random() * Math.PI * 2);
     decal.scale.setScalar(scale);
@@ -1503,10 +1516,12 @@ export class DebrisManager {
     }
     const mat = this.acquirePooledBasicMat(this.ringMatPool, baseMat);
     const ring = new THREE.Mesh(geometry, mat);
+    ring.castShadow = false;
+    ring.receiveShadow = false;
     const n = _scorchNormal.copy(normal);
     if (n.lengthSq() < 0.0001) n.set(0, 1, 0);
     else n.normalize();
-    ring.position.copy(point).addScaledVector(n, 0.04);
+    ring.position.copy(point).addScaledVector(n, 0.045);
     ring.quaternion.setFromUnitVectors(_up, n);
     this.fxGroup.add(ring);
     this.rings.push({
@@ -1551,6 +1566,8 @@ export class DebrisManager {
     }
 
     const mesh = new THREE.Mesh(geo, appliedMat);
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
     mesh.position.copy(origin);
     mesh.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
     mesh.scale.setScalar(baseScale);
@@ -1721,8 +1738,9 @@ export class DebrisManager {
       }
       p.vel.y -= p.gravity * delta;
       p.mesh.position.addScaledVector(p.vel, delta);
-      if (p.mesh.position.y < 0.04) {
-        p.mesh.position.y = 0.04;
+      const pGroundY = this.groundHeightFn(p.mesh.position.x, p.mesh.position.z);
+      if (p.mesh.position.y < pGroundY + 0.04) {
+        p.mesh.position.y = pGroundY + 0.04;
         p.vel.y = Math.abs(p.vel.y) * 0.25;
         p.vel.x *= 0.7;
         p.vel.z *= 0.7;
@@ -1802,7 +1820,7 @@ export class DebrisManager {
       gf.puffTimer -= delta;
       if (gf.puffTimer <= 0 && fade > 0.25) {
         gf.puffTimer = 0.65 + Math.random() * 0.55;
-        _smokeOrigin.set(gf.group.position.x, 0.55, gf.group.position.z);
+        _smokeOrigin.set(gf.group.position.x, gf.group.position.y + 0.51, gf.group.position.z);
         this.spawnEmberPuff(_smokeOrigin);
       }
     }
@@ -1893,6 +1911,7 @@ export class DebrisManager {
     this.groundFireGeo.dispose();
     this.groundFireGlowGeo.dispose();
     this.scorchTex.dispose();
+    this.softGlowTex.dispose();
     this.scorchMat.dispose();
     this.sparkMat.dispose();
     this.metalSparkMat.dispose();

@@ -1,0 +1,2884 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Emberfall — Procedural Mountain Valley Environment</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --surface: rgba(14, 18, 26, 0.86);
+    --surface-strong: rgba(18, 23, 33, 0.94);
+    --border: rgba(180, 198, 224, 0.22);
+    --border-accent: rgba(242, 174, 96, 0.56);
+    --text: #f1f4f9;
+    --muted: #a4b3c6;
+    --accent: #f0a858;
+    --good: #8bd4a4;
+    font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #0d1219;
+    color: var(--text);
+  }
+  #canvasMount {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    background: #0d1219;
+  }
+  #canvasMount canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+  }
+
+  .title-badge {
+    position: fixed;
+    top: max(12px, env(safe-area-inset-top));
+    left: max(12px, env(safe-area-inset-left));
+    max-width: min(360px, calc(100vw - 24px));
+    padding: 8px 13px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+    z-index: 10;
+    pointer-events: auto;
+  }
+  .title-badge h1 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 650;
+    letter-spacing: 0.01em;
+    color: #fff3e1;
+  }
+  .title-badge p {
+    margin: 2px 0 0;
+    font-size: 10.8px;
+    color: var(--muted);
+    line-height: 1.3;
+  }
+
+  .stats-panel {
+    position: fixed;
+    top: max(12px, env(safe-area-inset-top));
+    right: max(12px, env(safe-area-inset-right));
+    min-width: 196px;
+    padding: 9px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+    z-index: 10;
+    font-size: 10.8px;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.5;
+    display: none;
+  }
+  .stats-panel.visible { display: block; }
+  .stats-grid {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 1px 12px;
+  }
+  .stats-grid span { color: var(--muted); }
+  .stats-grid strong { color: var(--text); font-weight: 600; text-align: right; }
+  .stats-note {
+    margin-top: 5px;
+    padding-top: 4px;
+    border-top: 1px solid rgba(180, 198, 224, 0.14);
+    font-size: 9.6px;
+    color: var(--muted);
+  }
+
+  .dock-shell {
+    position: fixed;
+    bottom: max(14px, env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: min(980px, calc(100vw - 16px));
+    width: max-content;
+    z-index: 12;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .dock-shell.collapsed {
+    transform: translate(-50%, calc(100% - 26px));
+  }
+  .dock-handle {
+    padding: 3px 12px;
+    font: inherit;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--muted);
+    background: var(--surface-strong);
+    border: 1px solid var(--border);
+    border-bottom: 0;
+    border-radius: 8px 8px 0 0;
+    cursor: pointer;
+  }
+  .dock-handle:hover { color: var(--text); border-color: var(--border-accent); }
+  .dock {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px 10px;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    background: var(--surface);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+  }
+  .dock-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 5px 7px;
+  }
+  .divider {
+    width: 1px;
+    height: 20px;
+    background: rgba(180, 198, 224, 0.18);
+  }
+  .seg-label {
+    font-size: 9.8px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-right: 1px;
+  }
+  button.btn {
+    background: rgba(34, 44, 60, 0.9);
+    color: var(--text);
+    border: 1px solid rgba(180, 198, 224, 0.24);
+    border-radius: 7px;
+    padding: 4px 9px;
+    font: inherit;
+    font-size: 10.8px;
+    font-weight: 560;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  button.btn:hover { background: rgba(48, 62, 84, 0.95); border-color: var(--border-accent); }
+  button.btn.active {
+    background: rgba(240, 168, 88, 0.22);
+    border-color: var(--border-accent);
+    color: #ffe6c4;
+  }
+  label.toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10.8px;
+    color: var(--text);
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+  }
+  label.toggle input {
+    accent-color: var(--accent);
+    margin: 0;
+    cursor: pointer;
+  }
+  .hint {
+    font-size: 9.8px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .loading-banner {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    padding: 12px 18px;
+    border-radius: 10px;
+    border: 1px solid var(--border-accent);
+    background: var(--surface-strong);
+    font-size: 12px;
+    color: #ffe6c4;
+    z-index: 30;
+    text-align: center;
+    max-width: min(360px, 90vw);
+  }
+  .loading-banner.hidden { display: none; }
+
+  @media (max-width: 720px) {
+    .divider, .hint { display: none; }
+    .title-badge h1 { font-size: 12.8px; }
+    .title-badge p { font-size: 9.8px; }
+    .dock { padding: 7px 9px; gap: 5px 6px; }
+    button.btn { padding: 4px 7px; font-size: 10.2px; }
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "/node_modules/three/build/three.module.js",
+    "three/addons/": "/node_modules/three/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="canvasMount" aria-label="Procedural Mountain Valley 3D Viewport"></div>
+
+<section class="title-badge" aria-label="Environment Title">
+  <h1>Emberfall — Alpine Valley</h1>
+  <p>Procedural golden-hour environment · 10-technique standalone prototype</p>
+</section>
+
+<aside id="statsPanel" class="stats-panel" aria-label="Performance Statistics">
+  <div class="stats-grid">
+    <span>FPS / Frame</span><strong id="stFps">—</strong>
+    <span>Quality</span><strong id="stQuality">—</strong>
+    <span>Draw Calls</span><strong id="stDraws">—</strong>
+    <span>Triangles</span><strong id="stTris">—</strong>
+    <span>Terrain</span><strong id="stTerrain">—</strong>
+    <span>Instances</span><strong id="stInstances">—</strong>
+    <span>Shadow / Refl</span><strong id="stMaps">—</strong>
+    <span>VRAM est.</span><strong id="stVram">—</strong>
+  </div>
+  <div id="stRenderer" class="stats-note">Live GPU readout</div>
+</aside>
+
+<div id="loadingBanner" class="loading-banner">Generating mountain valley terrain, foliage &amp; shaders…</div>
+
+<div id="dockShell" class="dock-shell">
+  <button id="dockToggle" class="dock-handle" type="button" title="Toggle Controls (H)">▾ Hide Controls</button>
+  <div class="dock" role="toolbar" aria-label="Valley Controls">
+    <div class="dock-group">
+      <span class="seg-label">Quality</span>
+      <button class="btn" data-quality="low" type="button">Low</button>
+      <button class="btn" data-quality="medium" type="button">Med</button>
+      <button class="btn active" data-quality="high" type="button">High</button>
+    </div>
+    <div class="divider"></div>
+    <div class="dock-group">
+      <span class="seg-label">View</span>
+      <button class="btn active" data-view="hero" type="button">Meadow</button>
+      <button class="btn" data-view="cabin" type="button">Cabin</button>
+      <button class="btn" data-view="waterfall" type="button">Waterfall</button>
+      <button class="btn" data-view="overview" type="button">Ridge</button>
+    </div>
+    <div class="divider"></div>
+    <div class="dock-group">
+      <label class="toggle"><input id="autoRotateToggle" type="checkbox" checked> Rotate</label>
+      <label class="toggle"><input id="fogToggle" type="checkbox" checked> Mist</label>
+      <label class="toggle"><input id="bloomToggle" type="checkbox" checked> Bloom</label>
+      <label class="toggle"><input id="statsToggle" type="checkbox"> Stats</label>
+    </div>
+    <span class="hint">Drag: look · Scroll: zoom · H: HUD</span>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+// =============================================================================
+// 0. CONSTANTS, QUALITY PRESETS & DETERMINISTIC PRNG
+// =============================================================================
+const LAKE_Y = 0.0;
+const LAKE_CENTER_X = 0.0;
+const LAKE_CENTER_Z = -26.0;
+const CABIN_POS = { x: -20.5, z: 2.0, rotY: 0.72 };
+const DOCK_START = { x: -16.8, z: -1.8, rotY: 1.64, length: 11.4, width: 2.45, deckY: 0.74 };
+const WATERFALL_POS = { x: 11.5, z: -68.2, topY: 32.5 };
+const CLIFF_CENTER_Z = -70.0;
+const CLIFF_MIN_X = -46.0;
+const CLIFF_MAX_X = 52.0;
+
+const SUN_DIR = new THREE.Vector3(-0.62, 0.21, -0.755).normalize();
+const BLOOM_LAYER = 1;
+
+const QUALITY_PRESETS = {
+  high: {
+    label: 'High',
+    terrainSegs: 504,
+    shadowSize: 4096,
+    reflSize: 1024,
+    dprCap: 1.75,
+    grassPerVariant: 3600,     // 4 variants = 14,400
+    flowerPerVariant: 2600,    // 4 variants = 10,400
+    stonesCount: 10400,
+    heroTrees: 420,
+    farTrees: 9600,            // Total pines = 10,020
+    mistLayers: 6,
+    enableBloom: true,
+    enableRefl: true,
+  },
+  medium: {
+    label: 'Medium',
+    terrainSegs: 320,
+    shadowSize: 2048,
+    reflSize: 640,
+    dprCap: 1.35,
+    grassPerVariant: 2300,     // 9,200
+    flowerPerVariant: 1500,    // 6,000
+    stonesCount: 6000,
+    heroTrees: 290,
+    farTrees: 6200,
+    mistLayers: 4,
+    enableBloom: true,
+    enableRefl: true,
+  },
+  low: {
+    label: 'Low',
+    terrainSegs: 192,
+    shadowSize: 1024,
+    reflSize: 384,
+    dprCap: 1.0,
+    grassPerVariant: 1150,     // 4,600
+    flowerPerVariant: 750,     // 3,000
+    stonesCount: 2800,
+    heroTrees: 180,
+    farTrees: 3400,
+    mistLayers: 2,
+    enableBloom: false,
+    enableRefl: true,
+  },
+};
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Fast deterministic 2D/3D hash + value noise + fBM + ridged fBM
+function hash2(ix, iz) {
+  let n = Math.imul(ix, 374761393) + Math.imul(iz, 668265263);
+  n = (n ^ (n >>> 13)) | 0;
+  n = Math.imul(n, 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+function smooth(t) { return t * t * (3 - 2 * t); }
+function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
+function smoothstep(e0, e1, x) {
+  const t = clamp((x - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+function lerp(a, b, t) { return a + (b - a) * t; }
+
+function valueNoise2D(x, z) {
+  const ix = Math.floor(x);
+  const iz = Math.floor(z);
+  const fx = smooth(x - ix);
+  const fz = smooth(z - iz);
+  const a = hash2(ix, iz);
+  const b = hash2(ix + 1, iz);
+  const c = hash2(ix, iz + 1);
+  const d = hash2(ix + 1, iz + 1);
+  return lerp(lerp(a, b, fx), lerp(c, d, fx), fz);
+}
+
+function fbm2D(x, z, octaves = 5) {
+  let sum = 0;
+  let amp = 0.5;
+  let freq = 1.0;
+  let norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    sum += amp * valueNoise2D(x * freq, z * freq);
+    norm += amp;
+    freq *= 2.07;
+    amp *= 0.49;
+    const rx = x * 0.8 - z * 0.6;
+    const rz = x * 0.6 + z * 0.8;
+    x = rx; z = rz;
+  }
+  return sum / norm;
+}
+
+function ridgedFbm2D(x, z, octaves = 5) {
+  let sum = 0;
+  let amp = 0.55;
+  let freq = 1.0;
+  let weight = 1.0;
+  let norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    let n = valueNoise2D(x * freq, z * freq) * 2.0 - 1.0;
+    n = 1.0 - Math.abs(n);
+    n = n * n * weight;
+    weight = clamp(n * 1.9, 0.15, 1.0);
+    sum += n * amp;
+    norm += amp;
+    freq *= 2.13;
+    amp *= 0.48;
+    const rx = x * 0.86 + z * 0.51;
+    const rz = -x * 0.51 + z * 0.86;
+    x = rx; z = rz;
+  }
+  return sum / norm;
+}
+
+// =============================================================================
+// 1. SHARED HEIGHTFIELD, LAKE BASIN & CLIFF ANALYTICAL GEOMETRY
+// =============================================================================
+function lakeSignedRadius(x, z) {
+  const dx = (x - LAKE_CENTER_X) / 41.0;
+  const dz = (z - LAKE_CENTER_Z) / 46.5;
+  const angle = Math.atan2(dz, dx);
+  const warp =
+    Math.sin(angle * 3.0 + 0.6) * 0.09 +
+    Math.cos(angle * 5.0 - 1.2) * 0.045 +
+    (fbm2D(x * 0.045 + 3.1, z * 0.045 - 1.7, 3) - 0.5) * 0.16;
+  return Math.hypot(dx, dz) - (1.0 + warp);
+}
+
+// Analytical cliff front arc Z(x) so terrain, cliff wall, waterfall and tree exclusion align 100%
+function cliffFrontZ(x) {
+  const nx = clamp(x / 58.0, -1.2, 1.2);
+  return CLIFF_CENTER_Z + nx * nx * 13.0 + Math.sin(x * 0.09) * 2.2 - Math.cos(x * 0.21) * 1.1;
+}
+
+function isInsideCliffFootprint(x, z, pad = 2.0) {
+  if (x < CLIFF_MIN_X - pad || x > CLIFF_MAX_X + pad) return false;
+  const cfz = cliffFrontZ(x);
+  return z <= cfz + pad && z >= cfz - 16.0;
+}
+
+function cabinPadBlend(x, z) {
+  const dx = x - CABIN_POS.x;
+  const dz = z - CABIN_POS.z;
+  const d = Math.hypot(dx, dz);
+  return 1.0 - smoothstep(4.8, 12.5, d);
+}
+
+function terrainHeight(x, z) {
+  const lakeR = lakeSignedRadius(x, z);
+  const nBroad = fbm2D(x * 0.011 + 11.4, z * 0.011 - 7.2, 4);
+  const nMid = fbm2D(x * 0.032 - 3.8, z * 0.032 + 5.1, 4);
+  const nFine = fbm2D(x * 0.12 + 2.3, z * 0.12 - 9.4, 3);
+
+  // Rolling valley floor rising outward
+  let h = 1.6 + nBroad * 5.8 + (nMid - 0.5) * 2.4 + (nFine - 0.5) * 0.36;
+
+  // Foreground meadow rise toward camera (+Z) kept gentle for low eye-level wildflower framing
+  const meadowRise = smoothstep(10.0, 58.0, z) * 2.8;
+  h += meadowRise * (0.85 + 0.3 * nMid);
+
+  // Valley side slopes wrapping left (-X) and right (+X)
+  const sideDist = Math.abs(x) - 34.0;
+  const sideWall = smoothstep(0.0, 72.0, sideDist);
+  const sideRidge = ridgedFbm2D(x * 0.012 + 4.1, z * 0.011 - 2.3, 5);
+  h += sideWall * sideWall * (20.0 + sideRidge * 44.0) * smoothstep(75.0, -35.0, z);
+
+  // Lake basin depression with smooth gravelly beach near shore
+  if (lakeR < 0.35) {
+    const bankT = smoothstep(0.35, -0.02, lakeR);
+    const bedDepth = -0.35 - smoothstep(0.02, -0.58, lakeR) * 5.6 - (nMid - 0.5) * 0.85;
+    // Keep foreground/cabin shoreline gentle and believable
+    h = lerp(h, bedDepth, bankT);
+  }
+
+  // Carve flat shoreline terrace behind the cliff top & dramatic mountain amphitheater (-Z)
+  const cfz = cliffFrontZ(x);
+  if (z < cfz + 8.0) {
+    const backT = smoothstep(cfz + 8.0, cfz - 14.0, z);
+    const cliffPlateau = 31.8 + nMid * 4.2 + (fbm2D(x * 0.025, z * 0.025, 3) - 0.5) * 3.0;
+    // Waterfall gorge notch slightly right of center
+    const wfNotch = Math.exp(-Math.pow((x - WATERFALL_POS.x) / 6.2, 2.0)) * 3.2;
+    h = lerp(h, cliffPlateau - wfNotch, backT * smoothstep(64.0, 34.0, Math.abs(x)));
+  }
+
+  // Deepen waterfall plunge pool directly in front of the cliff notch so waterfall always hits lake water
+  const wfPoolDist = Math.hypot((x - WATERFALL_POS.x) / 13.5, (z - (cliffFrontZ(WATERFALL_POS.x) + 5.5)) / 9.5);
+  if (wfPoolDist < 1.35) {
+    const poolT = 1.0 - smoothstep(0.25, 1.35, wfPoolDist);
+    h = lerp(h, -3.2, poolT);
+  }
+
+  // High snowy alpine mountain amphitheater calibrated to fill the upper third in 16:9 and 9:16
+  const mtnT = smoothstep(-74.0, -142.0, z);
+  if (mtnT > 0) {
+    const r1 = ridgedFbm2D(x * 0.0082 + 1.7, z * 0.0076 - 5.4, 6);
+    const r2 = ridgedFbm2D(x * 0.0175 - 8.2, z * 0.0162 + 3.1, 4);
+    const gully = Math.pow(r1, 1.35) * 0.72 + r2 * 0.28;
+
+    // 4 hero alpine spires sculpted for iconic unclipped silhouette framing behind waterfall & cabin
+    const spire = (cx, cz, sx, sz, amp) => {
+      const dx = (x - cx) / sx;
+      const dz = (z - cz) / sz;
+      const d = Math.hypot(dx, dz);
+      return Math.max(0, 1.0 - d) * Math.max(0, 1.0 - d * 0.72) * amp;
+    };
+    const spires =
+      spire(-66.0, -168.0, 62.0, 58.0, 48.0) +
+      spire(-14.0, -184.0, 56.0, 54.0, 58.0) +
+      spire(34.0, -172.0, 58.0, 56.0, 54.0) +
+      spire(98.0, -164.0, 66.0, 60.0, 44.0);
+
+    const mtnH = mtnT * (18.0 + gully * 34.0) + spires * (0.62 + 0.45 * r1);
+    h = Math.max(h, 22.0 * mtnT + mtnH);
+  }
+
+  // Far horizon framing ridges (+X/-X beyond +-105)
+  const rimT = smoothstep(95.0, 210.0, Math.hypot(x * 0.85, z + 38.0));
+  if (rimT > 0 && z < 80.0) {
+    const rimNoise = ridgedFbm2D(x * 0.007 - 4.0, z * 0.007 + 9.0, 4);
+    h = Math.max(h, rimT * (18.0 + rimNoise * 38.0));
+  }
+
+  // Flat natural terrace for the timber log cabin on the left shore (y ≈ 1.48 m)
+  const padT = cabinPadBlend(x, z);
+  if (padT > 0.0) {
+    h = lerp(h, 1.48, padT * 0.96);
+  }
+
+  // Slight channel carving directly under dock start abutment so dock transitions cleanly off bank
+  const dockDist = Math.hypot(x - DOCK_START.x, z - DOCK_START.z);
+  if (dockDist < 4.5) {
+    const t = 1.0 - smoothstep(1.2, 4.5, dockDist);
+    h = lerp(h, Math.min(h, 0.55), t * 0.55);
+  }
+
+  return h;
+}
+
+function terrainNormal(x, z, out) {
+  const e = 0.45;
+  const hL = terrainHeight(x - e, z);
+  const hR = terrainHeight(x + e, z);
+  const hD = terrainHeight(x, z - e);
+  const hU = terrainHeight(x, z + e);
+  out.set(hL - hR, 2.0 * e, hD - hU).normalize();
+  return out;
+}
+
+// =============================================================================
+// 2. SOFTWARE-WEBGL GUARD & RENDERER SETUP
+// =============================================================================
+const mount = document.getElementById('canvasMount');
+const loadingBanner = document.getElementById('loadingBanner');
+const isSoftwareGl = (() => {
+  const gl = document.createElement('canvas').getContext('webgl2');
+  if (!gl) return true;
+  const ext = gl.getExtension('WEBGL_debug_renderer_info');
+  const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+  const gpu = String(gl.getParameter(param));
+  gl.getExtension('WEBGL_lose_context')?.loseContext();
+  return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+})();
+
+const renderer = new THREE.WebGLRenderer({
+  antialias: !isSoftwareGl,
+  powerPreference: 'high-performance',
+  preserveDrawingBuffer: false,
+});
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.08;
+renderer.shadowMap.enabled = !isSoftwareGl;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.localClippingEnabled = true;
+
+const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1f2f46);
+
+const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.25, 900);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = !isSoftwareGl;
+controls.dampingFactor = 0.06;
+controls.enablePan = false;
+controls.minDistance = 12;
+controls.maxDistance = 102;
+controls.minPolarAngle = 0.88;
+controls.maxPolarAngle = Math.PI * 0.486;
+controls.minAzimuthAngle = -0.62;
+controls.maxAzimuthAngle = 0.62;
+controls.autoRotate = false; // driven smoothly with ping-pong sway inside valley limits
+
+let activeQuality = isSoftwareGl ? 'low' : 'high';
+let mistEnabled = true;
+let bloomEnabled = true;
+let autoRotateEnabled = true;
+let userInteracting = false;
+let lastInteractionMs = performance.now();
+let camGoalPos = null;
+let camGoalTarget = null;
+let statsVisible = false;
+
+const ownedDisposables = [];
+const track = (d) => {
+  if (d && typeof d.dispose === 'function') ownedDisposables.push(d);
+  return d;
+};
+
+// Shared time & atmosphere uniforms updated once per frame
+const sharedUniforms = {
+  uTime: { value: 0 },
+  uSunDir: { value: SUN_DIR.clone() },
+  uSunColor: { value: new THREE.Color(1.0, 0.72, 0.42) },
+  uSkyWarm: { value: new THREE.Color(0.95, 0.56, 0.28) },
+  uSkyCool: { value: new THREE.Color(0.24, 0.37, 0.58) },
+  uMistEnabled: { value: 1.0 },
+};
+
+// =============================================================================
+// 3. PROCEDURAL GOLDEN-HOUR SKY DOME + PMREM ENVIRONMENT
+// =============================================================================
+const skyGeo = track(new THREE.SphereGeometry(520, 48, 32));
+const skyMat = track(new THREE.ShaderMaterial({
+  side: THREE.BackSide,
+  depthWrite: false,
+  uniforms: {
+    uSunDir: sharedUniforms.uSunDir,
+    uTime: sharedUniforms.uTime,
+  },
+  vertexShader: `
+    varying vec3 vWorldDir;
+    void main() {
+      vec4 wp = modelMatrix * vec4(position, 1.0);
+      vWorldDir = normalize(position);
+      gl_Position = projectionMatrix * viewMatrix * wp;
+    }
+  `,
+  fragmentShader: `
+    uniform vec3 uSunDir;
+    uniform float uTime;
+    varying vec3 vWorldDir;
+
+    float hash(vec2 p) {
+      return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+    }
+    float noise(vec2 p) {
+      vec2 i = floor(p);
+      vec2 f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      return mix(
+        mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+        mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+        f.y
+      );
+    }
+    float fbm(vec2 p) {
+      float v = 0.0;
+      float a = 0.52;
+      mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+      for (int i = 0; i < 5; i++) {
+        v += a * noise(p);
+        p = rot * p * 2.06 + vec2(1.7, 9.2);
+        a *= 0.48;
+      }
+      return v;
+    }
+
+    void main() {
+      vec3 dir = normalize(vWorldDir);
+      float h = clamp(dir.y, -0.2, 1.0);
+      float elev = smoothstep(-0.04, 0.72, h);
+
+      // Late golden-hour vertical gradient: warm amber horizon -> rose -> deep alpine twilight blue
+      vec3 horizonCool = vec3(0.42, 0.47, 0.58);
+      vec3 horizonWarm = vec3(0.95, 0.58, 0.30);
+      vec3 midSky = vec3(0.32, 0.45, 0.66);
+      vec3 zenith = vec3(0.11, 0.21, 0.42);
+
+      float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
+      vec3 horizon = mix(horizonCool, horizonWarm, pow(sunDot, 1.4) * 0.85 + 0.15);
+      vec3 sky = mix(horizon, midSky, smoothstep(0.0, 0.34, elev));
+      sky = mix(sky, zenith, smoothstep(0.28, 0.92, elev));
+
+      // Mie golden halo around low sun behind left ridge
+      float mie = pow(sunDot, 7.0) * 0.42 + pow(sunDot, 42.0) * 0.62;
+      sky += vec3(1.0, 0.67, 0.32) * mie * smoothstep(-0.08, 0.08, dir.y);
+
+      // Subtle sun disc
+      float disc = smoothstep(0.9985, 0.99945, sunDot);
+      sky += vec3(2.2, 1.45, 0.78) * disc * smoothstep(-0.03, 0.03, dir.y);
+
+      // Procedural layered golden-lit cirrus / altocumulus clouds
+      if (dir.y > 0.025) {
+        vec2 cuv = dir.xz / (dir.y + 0.17) * 1.15;
+        vec2 drift = vec2(uTime * 0.0085, uTime * 0.003);
+        float c1 = fbm(cuv * 0.78 + drift);
+        float c2 = fbm(cuv * 1.95 - drift * 0.6 + vec2(c1 * 0.65));
+        float cloud = smoothstep(0.47, 0.78, c1 * 0.7 + c2 * 0.34);
+        float horizonFade = smoothstep(0.03, 0.20, dir.y) * smoothstep(0.96, 0.35, dir.y);
+        cloud *= horizonFade;
+
+        // Sun-facing bright amber underside vs cool lavender-blue shadow top
+        float lit = smoothstep(0.42, 0.76, fbm(cuv * 0.78 + drift + normalize(uSunDir).xz * 0.18));
+        vec3 cloudShadow = vec3(0.28, 0.34, 0.48);
+        vec3 cloudLit = mix(vec3(0.95, 0.70, 0.46), vec3(1.18, 0.78, 0.42), pow(sunDot, 2.0));
+        vec3 cloudCol = mix(cloudShadow, cloudLit, clamp(0.32 + (1.0 - lit) * 0.58 + pow(sunDot, 3.0) * 0.35, 0.0, 1.0));
+        sky = mix(sky, cloudCol, cloud * 0.76);
+      }
+
+      gl_FragColor = vec4(sky, 1.0);
+    }
+  `,
+}));
+const skyMesh = new THREE.Mesh(skyGeo, skyMat);
+skyMesh.name = 'GoldenHourSkyDome';
+scene.add(skyMesh);
+
+// Bake PMREM environment directly from the SAME procedural sky shader for unified reflections/IBL
+const pmremGen = new THREE.PMREMGenerator(renderer);
+const envScene = new THREE.Scene();
+const envSky = new THREE.Mesh(new THREE.SphereGeometry(40, 24, 16), skyMat);
+envScene.add(envSky);
+const envRT = track(pmremGen.fromScene(envScene, 0.03));
+scene.environment = envRT.texture;
+scene.environmentIntensity = 0.58;
+envSky.geometry.dispose();
+pmremGen.dispose();
+
+// =============================================================================
+// 4. LIGHTING & SOFT DIRECTIONAL SHADOWS (TECHNIQUE 5)
+// =============================================================================
+const sunLight = new THREE.DirectionalLight(0xffb878, 3.15);
+sunLight.position.copy(SUN_DIR).multiplyScalar(170);
+sunLight.castShadow = !isSoftwareGl;
+sunLight.shadow.mapSize.set(QUALITY_PRESETS[activeQuality].shadowSize, QUALITY_PRESETS[activeQuality].shadowSize);
+sunLight.shadow.camera.left = -92;
+sunLight.shadow.camera.right = 92;
+sunLight.shadow.camera.top = 92;
+sunLight.shadow.camera.bottom = -92;
+sunLight.shadow.camera.near = 25;
+sunLight.shadow.camera.far = 360;
+sunLight.shadow.bias = -0.00045;
+sunLight.shadow.normalBias = 0.14;
+sunLight.shadow.radius = 2.6;
+sunLight.target.position.set(0, 4, -22);
+scene.add(sunLight, sunLight.target);
+
+// Cool sky ambient fill + earthy meadow bounce so shadows stay deep blue-slate (never black/washed)
+const hemiLight = new THREE.HemisphereLight(0x7ca2d6, 0x262e23, 0.88);
+scene.add(hemiLight);
+
+// Subtle cool alpine rim fill from opposite sky dome
+const rimFill = new THREE.DirectionalLight(0x6e92c8, 0.48);
+rimFill.position.set(70, 45, 95);
+scene.add(rimFill);
+
+// =============================================================================
+// 5. SHARED GLSL PROCEDURAL NOISE + ATMOSPHERIC PERSPECTIVE SNIPPETS
+// =============================================================================
+const GLSL_NOISE_CHUNK = `
+  float pvHash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+  }
+  float pvNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(pvHash(i), pvHash(i + vec2(1.0, 0.0)), f.x),
+      mix(pvHash(i + vec2(0.0, 1.0)), pvHash(i + vec2(1.0, 1.0)), f.x),
+      f.y
+    );
+  }
+  float pvFbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    mat2 r = mat2(0.8, 0.6, -0.6, 0.8);
+    for (int i = 0; i < 4; i++) {
+      v += a * pvNoise(p);
+      p = r * p * 2.04 + vec2(3.1, 1.7);
+      a *= 0.5;
+    }
+    return v;
+  }
+  vec3 applyValleyAtmosphere(vec3 color, vec3 worldPos, vec3 camPos, vec3 sunDir, float mistEnabled) {
+    vec3 toFrag = worldPos - camPos;
+    float dist = length(toFrag);
+    vec3 viewDir = toFrag / max(dist, 0.001);
+
+    // Keep foreground wildflower meadow crisp & rich (no white wash near camera)
+    float startFade = smoothstep(32.0, 210.0, dist);
+    float heightFactor = exp(-max(worldPos.y - 2.0, 0.0) * 0.0155);
+    float sunAlign = pow(max(dot(viewDir, normalize(sunDir)), 0.0), 2.5);
+
+    // Warm golden valley haze at low altitudes transitioning to cool blue alpine air on distant peaks
+    vec3 coolAlpine = vec3(0.24, 0.36, 0.54);
+    vec3 warmHaze = vec3(0.86, 0.58, 0.34);
+    vec3 hazeCol = mix(coolAlpine, warmHaze, clamp(heightFactor * 0.62 + sunAlign * 0.45, 0.0, 1.0));
+
+    float fogAmt = clamp(startFade * (0.28 + 0.46 * heightFactor) * mix(0.65, 1.0, mistEnabled), 0.0, 0.78);
+    // Low localized lake mist band clinging gently near Y=0..7m across the basin
+    float lakeBand = smoothstep(14.0, 0.0, abs(worldPos.y - 1.5)) * smoothstep(26.0, 82.0, dist) * smoothstep(125.0, 35.0, length(worldPos.xz - vec2(0.0, -28.0)));
+    float mistAmt = lakeBand * 0.24 * mistEnabled;
+    vec3 finalCol = mix(color, hazeCol, fogAmt);
+    finalCol = mix(finalCol, mix(vec3(0.58, 0.62, 0.70), vec3(0.92, 0.72, 0.48), sunAlign * 0.7 + 0.25), mistAmt);
+    return finalCol;
+  }
+`;
+
+// =============================================================================
+// 6. TECHNIQUE 1 & 2 — DISPLACEMENT TERRAIN + PROCEDURAL MATERIAL SHADER
+// =============================================================================
+const TERRAIN_HALF = 270;
+let terrainMesh = null;
+let terrainGeoStats = { vertices: 0, triangles: 0 };
+
+function createProceduralTerrainMaterial() {
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.9,
+    metalness: 0.02,
+  });
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSunDir = sharedUniforms.uSunDir;
+    shader.uniforms.uMistEnabled = sharedUniforms.uMistEnabled;
+
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `
+        #include <common>
+        varying vec3 vPvWorldPos;
+        varying vec3 vPvWorldNormal;
+      `)
+      .replace('#include <worldpos_vertex>', `
+        #include <worldpos_vertex>
+        vec4 pvWp = modelMatrix * vec4(transformed, 1.0);
+        vPvWorldPos = pvWp.xyz;
+        vPvWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
+      `);
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `
+        #include <common>
+        uniform vec3 uSunDir;
+        uniform float uMistEnabled;
+        varying vec3 vPvWorldPos;
+        varying vec3 vPvWorldNormal;
+        ${GLSL_NOISE_CHUNK}
+      `)
+      .replace('#include <color_fragment>', `
+        #include <color_fragment>
+        vec3 wp = vPvWorldPos;
+        vec3 wn = normalize(vPvWorldNormal);
+        float slope = 1.0 - clamp(wn.y, 0.0, 1.0);
+
+        float nMacro = pvFbm(wp.xz * 0.028);
+        float nMid = pvFbm(wp.xz * 0.14 + vec2(4.2, -2.7));
+        float nMicro = pvNoise(wp.xz * 0.95);
+        float nStrata = pvFbm(vec2(wp.x * 0.06 + nMacro * 1.4, wp.y * 0.24 + wp.z * 0.06));
+
+        // 1. Meadow Grass (lush dark alpine green with warm olive patches)
+        vec3 grassDark = vec3(0.085, 0.135, 0.055);
+        vec3 grassWarm = vec3(0.185, 0.215, 0.072);
+        vec3 grassCol = mix(grassDark, grassWarm, smoothstep(0.32, 0.72, nMacro * 0.7 + nMid * 0.3));
+        grassCol *= 0.86 + 0.28 * nMicro;
+
+        // 2. Damp Forest Moss (shaded pockets & mid slopes)
+        vec3 mossCol = mix(vec3(0.065, 0.115, 0.062), vec3(0.12, 0.165, 0.075), nMid);
+
+        // 3. Granite Alpine Rock with sedimentary strata & crevice AO
+        vec3 rockDark = vec3(0.115, 0.122, 0.142);
+        vec3 rockLight = vec3(0.285, 0.278, 0.270);
+        vec3 rockCol = mix(rockDark, rockLight, smoothstep(0.25, 0.78, nStrata * 0.65 + nMid * 0.35));
+        rockCol *= 0.8 + 0.34 * smoothstep(0.2, 0.85, nMicro);
+
+        // 4. Wet Dark Shoreline Stones & submerged lakebed cobbles
+        vec3 stoneDry = vec3(0.22, 0.205, 0.188);
+        vec3 stoneWet = vec3(0.045, 0.048, 0.056);
+        float wetBand = 1.0 - smoothstep(-0.35, 1.35 + (nMid - 0.5) * 0.6, wp.y);
+        vec3 shoreStone = mix(stoneDry, stoneWet, smoothstep(0.85, 0.05, wp.y)) * (0.76 + 0.45 * nMicro);
+
+        // 5. High-Altitude Snow (primarily high + flatter ledges; never clings to vertical cliffs)
+        float snowLine = 41.0 + (nMacro - 0.5) * 20.0 + (nMid - 0.5) * 8.0;
+        float snowHeight = smoothstep(snowLine - 8.0, snowLine + 12.0, wp.y);
+        float snowFlat = 1.0 - smoothstep(0.24, 0.54, slope - (nMid - 0.5) * 0.08);
+        float snowMask = clamp(snowHeight * snowFlat * 1.18, 0.0, 1.0);
+        vec3 snowCol = mix(vec3(0.76, 0.83, 0.94), vec3(0.95, 0.93, 0.90), smoothstep(0.3, 0.8, nMid));
+
+        // Combine biomes organically by height, slope & noise
+        float mossMask = smoothstep(6.0, 26.0, wp.y) * smoothstep(0.55, 0.20, slope) * smoothstep(0.32, 0.68, nMacro);
+        vec3 col = mix(grassCol, mossCol, mossMask * 0.72);
+
+        float rockMask = clamp(smoothstep(0.19, 0.43, slope + (nMid - 0.5) * 0.12) + smoothstep(32.0, 56.0, wp.y) * 0.62, 0.0, 1.0);
+        col = mix(col, rockCol, rockMask);
+        col = mix(col, shoreStone, wetBand * smoothstep(-3.8, 0.6, wp.y + 0.4));
+
+        // Darken deep lakebed naturally
+        float submerged = smoothstep(0.05, -3.6, wp.y);
+        col = mix(col, vec3(0.035, 0.048, 0.052) * (0.7 + 0.6 * nMicro), submerged * 0.88);
+
+        col = mix(col, snowCol, snowMask);
+        diffuseColor.rgb = col;
+      `)
+      .replace('#include <roughnessmap_fragment>', `
+        #include <roughnessmap_fragment>
+        float rWet = 1.0 - smoothstep(0.0, 1.15, vPvWorldPos.y);
+        float rSnow = smoothstep(42.0, 58.0, vPvWorldPos.y) * (1.0 - smoothstep(0.25, 0.5, 1.0 - clamp(normalize(vPvWorldNormal).y, 0.0, 1.0)));
+        roughnessFactor = mix(0.88, 0.17, rWet * 0.88);
+        roughnessFactor = mix(roughnessFactor, 0.56, rSnow);
+      `)
+      .replace('#include <normal_fragment_maps>', `
+        #include <normal_fragment_maps>
+        // Procedural micro-bump normal perturbation from noise screen-space derivatives
+        float bumpH = pvFbm(vPvWorldPos.xz * 0.68) * 0.7 + pvNoise(vPvWorldPos.xz * 2.8) * 0.3;
+        float dHx = dFdx(bumpH);
+        float dHy = dFdy(bumpH);
+        vec3 sX = dFdx(-vViewPosition);
+        vec3 sY = dFdy(-vViewPosition);
+        vec3 r1 = cross(sY, normal);
+        vec3 r2 = cross(normal, sX);
+        float det = dot(sX, r1);
+        float bumpAmt = mix(0.22, 0.45, smoothstep(0.18, 0.45, 1.0 - clamp(vPvWorldNormal.y, 0.0, 1.0)));
+        vec3 pert = (r1 * dHx + r2 * dHy) * bumpAmt;
+        normal = normalize(abs(det) > 1e-6 ? normal * sign(det) - pert : normal);
+      `)
+      .replace('#include <dithering_fragment>', `
+        gl_FragColor.rgb = applyValleyAtmosphere(gl_FragColor.rgb, vPvWorldPos, cameraPosition, uSunDir, uMistEnabled);
+        #include <dithering_fragment>
+      `);
+  };
+  return mat;
+}
+
+const terrainMat = track(createProceduralTerrainMaterial());
+
+function buildTerrainGeometry(segs) {
+  const geo = new THREE.PlaneGeometry(2, 2, segs, segs);
+  const pos = geo.attributes.position;
+  // Nonlinear focus warp: concentrates vertex density heavily in the foreground meadow, lake & cabin shore!
+  const warpCoord = (u) => {
+    const s = Math.sign(u);
+    const a = Math.abs(u);
+    return s * (0.42 * a + 0.58 * a * a * a) * TERRAIN_HALF;
+  };
+  const warpZ = (v) => {
+    // Map v in [-1, 1] -> shift focus around z = +18 (meadow) and span z in [-285, +125]
+    const n = (v + 1.0) * 0.5; // 0 = near (+Z), 1 = far (-Z)
+    const dist = Math.pow(n, 1.55);
+    return lerp(115.0, -285.0, dist);
+  };
+
+  for (let i = 0; i < pos.count; i++) {
+    const u = pos.getX(i);
+    const v = pos.getY(i);
+    const wx = warpCoord(u);
+    const wz = warpZ(v);
+    const wy = terrainHeight(wx, wz);
+    pos.setXYZ(i, wx, wy, wz);
+  }
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  terrainGeoStats = {
+    vertices: pos.count,
+    triangles: geo.index ? geo.index.count / 3 : pos.count / 3,
+  };
+  return geo;
+}
+
+function rebuildTerrain(segs) {
+  if (terrainMesh) {
+    scene.remove(terrainMesh);
+    terrainMesh.geometry.dispose();
+  }
+  const geo = buildTerrainGeometry(segs);
+  terrainMesh = new THREE.Mesh(geo, terrainMat);
+  terrainMesh.name = 'ValleyTerrain';
+  terrainMesh.receiveShadow = !isSoftwareGl;
+  terrainMesh.castShadow = !isSoftwareGl;
+  scene.add(terrainMesh);
+}
+
+// Separate HIGH-DETAIL VERTICAL CLIFF WALL mesh (cannot be made by heightmap alone!)
+function buildVerticalCliffWall() {
+  const segX = 180;
+  const segY = 72;
+  const geo = new THREE.BufferGeometry();
+  const verts = [];
+  const uvs = [];
+  const indices = [];
+
+  for (let iy = 0; iy <= segY; iy++) {
+    const vy = iy / segY; // 0 = undercut base (-2.6m), 1 = overhanging crown rim (~33.5m)
+    for (let ix = 0; ix <= segX; ix++) {
+      const vx = ix / segX;
+      const x = lerp(CLIFF_MIN_X, CLIFF_MAX_X, vx);
+      const baseZ = cliffFrontZ(x);
+
+      // Crown top height matching plateau & waterfall gorge notch
+      const wfNotch = Math.exp(-Math.pow((x - WATERFALL_POS.x) / 5.4, 2.0)) * 2.9;
+      const crownY = 33.4 + (fbm2D(x * 0.045, 7.2, 3) - 0.5) * 4.5 - wfNotch;
+      const y = lerp(-2.6, crownY, vy);
+
+      // True vertical overhang & horizontal geological strata ledges (impossible in a heightmap!)
+      const edgeFade = smoothstep(0.0, 0.14, vx) * smoothstep(1.0, 0.86, vx);
+      const strata = Math.sin(y * 0.52 + fbm2D(x * 0.09, y * 0.15, 2) * 3.8) * 1.15;
+      const frac = (ridgedFbm2D(x * 0.08 + 2.1, y * 0.06 - 1.3, 4) - 0.48) * 3.8;
+      const overhang = smoothstep(0.55, 0.96, vy) * 2.9 - smoothstep(0.08, 0.0, vy) * 1.6;
+      const wfRecess = Math.exp(-Math.pow((x - WATERFALL_POS.x) / 4.2, 2.0)) * smoothstep(0.05, 0.85, vy) * -2.2;
+      const z = baseZ + (strata + frac + overhang + wfRecess) * (0.35 + 0.65 * edgeFade);
+
+      // Push top back slightly so crown merges seamlessly into the upper plateau
+      const capFold = smoothstep(0.91, 1.0, vy) * -4.8;
+      verts.push(x, y, z + capFold);
+      uvs.push(vx * 6.0, vy * 3.0);
+    }
+  }
+  const stride = segX + 1;
+  for (let iy = 0; iy < segY; iy++) {
+    for (let ix = 0; ix < segX; ix++) {
+      const a = iy * stride + ix;
+      const b = a + 1;
+      const c = a + stride;
+      const d = c + 1;
+      indices.push(a, b, d, a, d, c);
+    }
+  }
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+
+  const cliffMat = terrainMat.clone();
+  cliffMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSunDir = sharedUniforms.uSunDir;
+    shader.uniforms.uMistEnabled = sharedUniforms.uMistEnabled;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `
+        #include <common>
+        varying vec3 vPvWorldPos;
+        varying vec3 vPvWorldNormal;
+      `)
+      .replace('#include <worldpos_vertex>', `
+        #include <worldpos_vertex>
+        vPvWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vPvWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
+      `);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `
+        #include <common>
+        uniform vec3 uSunDir;
+        uniform float uMistEnabled;
+        varying vec3 vPvWorldPos;
+        varying vec3 vPvWorldNormal;
+        ${GLSL_NOISE_CHUNK}
+      `)
+      .replace('#include <color_fragment>', `
+        #include <color_fragment>
+        vec3 wp = vPvWorldPos;
+        vec3 wn = normalize(vPvWorldNormal);
+        float strata = pvFbm(vec2(wp.x * 0.08 + pvNoise(vec2(wp.y * 0.12, wp.x * 0.05)) * 1.1, wp.y * 0.34));
+        float crack = pvNoise(vec2(wp.x * 0.45, wp.y * 0.22));
+        vec3 darkSlate = vec3(0.085, 0.095, 0.115);
+        vec3 warmGranite = vec3(0.28, 0.245, 0.215);
+        vec3 col = mix(darkSlate, warmGranite, smoothstep(0.22, 0.78, strata) * (0.72 + 0.35 * crack));
+
+        // Wet darkened rock directly around waterfall spray & waterline
+        float wfWet = exp(-pow((wp.x - 11.5) / 8.8, 2.0)) * smoothstep(34.5, 29.0, wp.y);
+        float shoreWet = 1.0 - smoothstep(-0.3, 2.8, wp.y);
+        float wetness = clamp(wfWet * 0.85 + shoreWet, 0.0, 1.0);
+        col = mix(col, col * 0.38, wetness * 0.75);
+
+        // Damp alpine moss on upward-facing cliff ledges & crown rim
+        float ledgeMoss = smoothstep(0.42, 0.78, wn.y) * smoothstep(0.28, 0.72, pvFbm(wp.xz * 0.22));
+        col = mix(col, vec3(0.09, 0.15, 0.068), ledgeMoss * 0.82 * (1.0 - wfWet * 0.65));
+        diffuseColor.rgb = col;
+      `)
+      .replace('#include <roughnessmap_fragment>', `
+        #include <roughnessmap_fragment>
+        float wfWet = exp(-pow((vPvWorldPos.x - 11.5) / 8.8, 2.0));
+        float shoreWet = 1.0 - smoothstep(0.0, 2.6, vPvWorldPos.y);
+        roughnessFactor = mix(0.86, 0.18, clamp(wfWet * 0.75 + shoreWet, 0.0, 1.0));
+      `)
+      .replace('#include <dithering_fragment>', `
+        gl_FragColor.rgb = applyValleyAtmosphere(gl_FragColor.rgb, vPvWorldPos, cameraPosition, uSunDir, uMistEnabled);
+        #include <dithering_fragment>
+      `);
+  };
+  track(geo);
+  track(cliffMat);
+  const mesh = new THREE.Mesh(geo, cliffMat);
+  mesh.name = 'FarShoreVerticalCliff';
+  mesh.castShadow = !isSoftwareGl;
+  mesh.receiveShadow = !isSoftwareGl;
+  scene.add(mesh);
+  return mesh;
+}
+const cliffMesh = buildVerticalCliffWall();
+
+// =============================================================================
+// 7. WATERFALL (ANIMATED MULTI-RIBBON CASCADE + SPLASH MIST)
+// =============================================================================
+function buildWaterfall() {
+  const wfGroup = new THREE.Group();
+  wfGroup.name = 'AlpineWaterfall';
+  const topY = WATERFALL_POS.topY;
+  const lipZ = cliffFrontZ(WATERFALL_POS.x) - 0.8;
+
+  const makeCascadeGeo = (widthTop, widthBot, zCurveOut, segY = 36) => {
+    const geo = new THREE.PlaneGeometry(1, 1, 14, segY);
+    const p = geo.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const u = p.getX(i); // -0.5..0.5
+      const v = 0.5 - p.getY(i); // 0 = top, 1 = lake impact
+      const y = lerp(topY + 0.6, -0.35, v);
+      const w = lerp(widthTop, widthBot, Math.pow(v, 0.72));
+      const x = u * w;
+      const z = zCurveOut * Math.pow(v, 0.6) + Math.sin(v * Math.PI) * 1.15;
+      p.setXYZ(i, x, y, z);
+    }
+    geo.computeVertexNormals();
+    return track(geo);
+  };
+
+  const wfMat = track(new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: sharedUniforms.uTime,
+      uSunDir: sharedUniforms.uSunDir,
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vWp;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWp = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uSunDir;
+      varying vec2 vUv;
+      varying vec3 vWp;
+      ${GLSL_NOISE_CHUNK}
+      void main() {
+        float flow = uTime * 1.65;
+        float s1 = pvFbm(vec2(vUv.x * 11.0, vUv.y * 5.2 + flow));
+        float s2 = pvFbm(vec2(vUv.x * 23.0 + 3.1, vUv.y * 9.5 + flow * 1.75));
+        float streak = smoothstep(0.28, 0.82, s1 * 0.65 + s2 * 0.35);
+
+        float edgeFade = smoothstep(0.0, 0.22, vUv.x) * smoothstep(1.0, 0.78, vUv.x);
+        float topFade = smoothstep(1.0, 0.88, vUv.y);
+        float foamBot = smoothstep(0.32, 0.0, vUv.y);
+
+        vec3 waterBlue = vec3(0.42, 0.56, 0.68);
+        vec3 foamWarm = vec3(0.96, 0.90, 0.82);
+        vec3 col = mix(waterBlue, foamWarm, clamp(streak * 0.85 + foamBot * 0.65, 0.0, 1.0));
+        float alpha = clamp((0.38 + streak * 0.58 + foamBot * 0.35) * edgeFade * topFade, 0.0, 0.92);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  }));
+
+  const coreRibbon = new THREE.Mesh(makeCascadeGeo(3.9, 6.2, 4.1), wfMat);
+  coreRibbon.position.set(WATERFALL_POS.x, 0, lipZ);
+  wfGroup.add(coreRibbon);
+
+  const sideRibbonL = new THREE.Mesh(makeCascadeGeo(1.7, 2.9, 3.2), wfMat);
+  sideRibbonL.position.set(WATERFALL_POS.x - 2.4, -0.4, lipZ + 0.45);
+  wfGroup.add(sideRibbonL);
+
+  const sideRibbonR = new THREE.Mesh(makeCascadeGeo(1.4, 2.5, 3.6), wfMat);
+  sideRibbonR.position.set(WATERFALL_POS.x + 2.5, -0.2, lipZ + 0.35);
+  wfGroup.add(sideRibbonR);
+
+  // Soft billowing splash spray mist at waterfall base
+  const mistCanvas = document.createElement('canvas');
+  mistCanvas.width = 128;
+  mistCanvas.height = 128;
+  const mctx = mistCanvas.getContext('2d');
+  const mg = mctx.createRadialGradient(64, 64, 6, 64, 64, 62);
+  mg.addColorStop(0, 'rgba(242, 232, 218, 0.55)');
+  mg.addColorStop(0.5, 'rgba(212, 222, 235, 0.24)');
+  mg.addColorStop(1, 'rgba(200, 214, 232, 0.0)');
+  mctx.fillStyle = mg;
+  mctx.fillRect(0, 0, 128, 128);
+  const mistTex = track(new THREE.CanvasTexture(mistCanvas));
+  mistTex.colorSpace = THREE.SRGBColorSpace;
+  const mistMat = track(new THREE.SpriteMaterial({
+    map: mistTex,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.58,
+  }));
+  const splashSprites = [];
+  const rng = mulberry32(4207);
+  for (let i = 0; i < 12; i++) {
+    const sp = new THREE.Sprite(mistMat);
+    const sx = WATERFALL_POS.x + (rng() - 0.5) * 9.5;
+    const sz = lipZ + 3.6 + rng() * 5.2;
+    const sy = 1.4 + rng() * 5.8;
+    const scale = 7.5 + rng() * 8.5;
+    sp.position.set(sx, sy, sz);
+    sp.scale.set(scale * 1.25, scale * 0.85, 1);
+    wfGroup.add(sp);
+    splashSprites.push({ sp, baseX: sx, baseY: sy, phase: rng() * Math.PI * 2, baseScale: scale });
+  }
+  scene.add(wfGroup);
+  return { wfGroup, splashSprites, impactZ: lipZ + 4.1 };
+}
+const waterfallData = buildWaterfall();
+
+// =============================================================================
+// 8. TECHNIQUE 3 — ALPHA-CUT SPRUCE BRANCH TEXTURE & 25-LEVEL SPRUCE TREE
+// =============================================================================
+function generateSpruceBranchTexture() {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, size, size);
+
+  const rng = mulberry32(1337);
+  const drawNeedleCluster = (cx, cy, dirAngle, len, spread, count, toneShift) => {
+    for (let i = 0; i < count; i++) {
+      const side = i % 2 === 0 ? 1 : -1;
+      const t = i / count;
+      const a = dirAngle + side * (spread * (0.45 + 0.55 * rng()));
+      const nLen = len * (0.68 + 0.45 * rng()) * (1.0 - t * 0.25);
+      const bx = cx + Math.cos(dirAngle) * t * len * 0.08;
+      const by = cy + Math.sin(dirAngle) * t * len * 0.08;
+      const ex = bx + Math.cos(a) * nLen;
+      const ey = by + Math.sin(a) * nLen;
+
+      const r = Math.round(24 + toneShift * 18 + rng() * 14);
+      const g = Math.round(52 + toneShift * 34 + rng() * 24);
+      const b = Math.round(28 + toneShift * 10 + rng() * 12);
+      ctx.strokeStyle = `rgb(${r},${g},${b})`;
+      ctx.lineWidth = 2.0 + rng() * 1.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+    }
+  };
+
+  // Main woody twig spine running bottom-center (trunk attachment) -> tip
+  const spinePts = [];
+  for (let i = 0; i <= 16; i++) {
+    const t = i / 16;
+    const x = size * 0.5 + Math.sin(t * 2.5) * 4.5;
+    const y = lerp(size * 0.96, size * 0.08, t);
+    spinePts.push([x, y]);
+  }
+  ctx.strokeStyle = '#3b2c20';
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(spinePts[0][0], spinePts[0][1]);
+  for (const [x, y] of spinePts.slice(1)) ctx.lineTo(x, y);
+  ctx.stroke();
+
+  // Secondary forked lateral twigs + 550+ individual alpha-cut spruce needles
+  const twigs = 11;
+  for (let j = 0; j < twigs; j++) {
+    const t = 0.1 + (j / (twigs - 1)) * 0.8;
+    const idx = Math.min(spinePts.length - 1, Math.round(t * 16));
+    const [ox, oy] = spinePts[idx];
+    const twigLen = lerp(size * 0.42, size * 0.12, t) * (0.9 + 0.2 * rng());
+
+    for (const side of [-1, 1]) {
+      const angle = -Math.PI * 0.5 + side * lerp(1.08, 0.52, t) + (rng() - 0.5) * 0.12;
+      const ex = ox + Math.cos(angle) * twigLen;
+      const ey = oy + Math.sin(angle) * twigLen;
+
+      ctx.strokeStyle = '#473626';
+      ctx.lineWidth = lerp(5.2, 2.0, t);
+      ctx.beginPath();
+      ctx.moveTo(ox, oy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+
+      // Needles marching down each lateral twig
+      const steps = 11;
+      for (let s = 1; s <= steps; s++) {
+        const st = s / steps;
+        const px = lerp(ox, ex, st);
+        const py = lerp(oy, ey, st);
+        drawNeedleCluster(px, py, angle, 24 * lerp(1.15, 0.65, t), 0.72, 4, st * 0.6 + t * 0.4);
+      }
+    }
+    // Needles directly along central stem
+    drawNeedleCluster(ox, oy, -Math.PI * 0.5, 28 * lerp(1.1, 0.7, t), 0.9, 6, t * 0.8);
+  }
+  // Crown leader tip needles
+  drawNeedleCluster(spinePts[16][0], spinePts[16][1] + 10, -Math.PI * 0.5, 32, 0.65, 16, 1.0);
+
+  const tex = track(new THREE.CanvasTexture(canvas));
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+
+const spruceBranchTex = generateSpruceBranchTexture();
+
+function buildBarkTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#382a20';
+  ctx.fillRect(0, 0, 256, 256);
+  const rng = mulberry32(9901);
+  for (let i = 0; i < 420; i++) {
+    const x = rng() * 256;
+    const y = rng() * 256;
+    const h = 14 + rng() * 52;
+    const w = 1.5 + rng() * 4.5;
+    const shade = 26 + Math.floor(rng() * 38);
+    ctx.fillStyle = `rgb(${shade + 14},${shade + 4},${Math.max(12, shade - 4)})`;
+    ctx.fillRect(x, y, w, h);
+  }
+  const tex = track(new THREE.CanvasTexture(c));
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+const barkTex = buildBarkTexture();
+
+// Shared Subsurface Foliage Lighting + Gentle Wind Sway (Technique 6!)
+function applyFoliageSSS(mat, options) {
+  const swayAmp = options.swayAmp ?? 0.08;
+  const sssStrength = options.sssStrength ?? 0.45;
+  const sssTint = options.sssTint ?? new THREE.Color(1.0, 0.72, 0.30);
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = sharedUniforms.uTime;
+    shader.uniforms.uSunDir = sharedUniforms.uSunDir;
+    shader.uniforms.uMistEnabled = sharedUniforms.uMistEnabled;
+    shader.uniforms.uSwayAmp = { value: swayAmp };
+    shader.uniforms.uSssStrength = { value: sssStrength };
+    shader.uniforms.uSssTint = { value: sssTint };
+
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `
+        #include <common>
+        uniform float uTime;
+        uniform float uSwayAmp;
+        varying vec3 vFolWp;
+        varying float vFolHeight;
+      `)
+      .replace('#include <begin_vertex>', `
+        #include <begin_vertex>
+        vFolHeight = clamp(position.y, 0.0, 12.0);
+        #ifdef USE_INSTANCING
+          vec3 instOrigin = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+        #else
+          vec3 instOrigin = vec3(0.0);
+        #endif
+        float phase = instOrigin.x * 0.17 + instOrigin.z * 0.23;
+        float swayW = smoothstep(0.0, 1.0, position.y * 0.85);
+        transformed.x += sin(uTime * 1.45 + phase + position.y * 0.6) * uSwayAmp * swayW;
+        transformed.z += cos(uTime * 1.15 + phase * 1.3) * uSwayAmp * 0.6 * swayW;
+      `)
+      .replace('#include <worldpos_vertex>', `
+        #include <worldpos_vertex>
+        #ifdef USE_INSTANCING
+          vFolWp = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+        #else
+          vFolWp = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        #endif
+      `);
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `
+        #include <common>
+        uniform vec3 uSunDir;
+        uniform float uMistEnabled;
+        uniform float uSssStrength;
+        uniform vec3 uSssTint;
+        varying vec3 vFolWp;
+        varying float vFolHeight;
+        ${GLSL_NOISE_CHUNK}
+      `)
+      .replace('#include <dithering_fragment>', `
+        // Technique 6: Subsurface foliage lighting — warm translucent glow when backlit by low sun
+        vec3 vDir = normalize(cameraPosition - vFolWp);
+        float backLight = pow(clamp(dot(vDir, -normalize(uSunDir)), 0.0, 1.0), 3.0);
+        float sideRim = pow(clamp(1.0 - abs(dot(normal, vDir)), 0.0, 1.0), 2.2) * 0.45;
+        float tipBoost = smoothstep(0.05, 0.75, vFolHeight);
+        gl_FragColor.rgb += uSssTint * diffuseColor.rgb * (backLight * 1.1 + sideRim * 0.45) * uSssStrength * (0.45 + 0.55 * tipBoost);
+
+        gl_FragColor.rgb = applyValleyAtmosphere(gl_FragColor.rgb, vFolWp, cameraPosition, uSunDir, uMistEnabled);
+        #include <dithering_fragment>
+      `);
+  };
+}
+
+// Build 25-LEVEL Layered Spruce Tree Template (NO CONES!)
+function buildSpruceGeometries(levels, branchesPerLevelBase, height) {
+  const rng = mulberry32(levels * 97 + 13);
+  const parts = [];
+  for (let lv = 0; lv < levels; lv++) {
+    const t = lv / (levels - 1); // 0 = bottom tier, 1 = top leader
+    const y = lerp(1.05, height - 0.15, t);
+    const radius = lerp(3.1, 0.28, Math.pow(t, 0.88)) * (0.88 + 0.24 * rng());
+    const count = Math.max(3, Math.round(lerp(branchesPerLevelBase, 3, t)));
+    const droop = lerp(0.54, 0.14, t);
+    const spinOffset = lv * 0.78 + rng() * 0.5;
+
+    for (let b = 0; b < count; b++) {
+      const ang = spinOffset + (b / count) * Math.PI * 2 + (rng() - 0.5) * 0.22;
+      const bLen = radius * (0.88 + 0.28 * rng());
+      const bWid = bLen * lerp(0.76, 0.92, t);
+      const plane = new THREE.PlaneGeometry(bWid, bLen, 1, 2);
+      // Shift pivot to base of branch card (trunk attachment) and arch gently downward
+      const p = plane.attributes.position;
+      for (let k = 0; k < p.count; k++) {
+        const px = p.getX(k);
+        const py = p.getY(k) + bLen * 0.5; // 0..bLen
+        const frac = py / bLen;
+        const archY = -Math.pow(frac, 1.5) * bLen * droop * 0.48;
+        const vFold = -Math.abs(px / (bWid * 0.5)) * bWid * 0.16;
+        p.setXYZ(k, px, archY + vFold, py);
+      }
+      plane.rotateX((rng() - 0.5) * 0.18);
+      plane.rotateY(ang);
+      plane.translate(0, y, 0);
+      plane.computeVertexNormals();
+      parts.push(plane);
+    }
+  }
+  const foliageGeo = mergeGeometries(parts, false);
+  parts.forEach((g) => g.dispose());
+
+  // Tapered woody spruce trunk
+  const trunkGeo = new THREE.CylinderGeometry(0.06, 0.34, height * 0.94, 7, 1);
+  trunkGeo.translate(0, height * 0.47 - 0.45, 0);
+  return { foliageGeo: track(foliageGeo), trunkGeo: track(trunkGeo) };
+}
+
+// High-detail 25-tier hero spruce + far-ridge 6-card LOD spruce (for 10,000+ forest density!)
+const heroSpruceGeo = buildSpruceGeometries(25, 5, 11.4);
+
+function buildFarSpruceLodGeo() {
+  const parts = [];
+  for (let i = 0; i < 3; i++) {
+    const p = new THREE.PlaneGeometry(4.8, 9.6, 1, 1);
+    p.translate(0, 4.4, 0);
+    p.rotateY((i / 3) * Math.PI);
+    parts.push(p);
+  }
+  // Slightly wider base tier card
+  const base = new THREE.PlaneGeometry(5.6, 5.2, 1, 1);
+  base.translate(0, 2.4, 0);
+  base.rotateY(0.45);
+  parts.push(base);
+  const g = mergeGeometries(parts, false);
+  parts.forEach((x) => x.dispose());
+  return track(g);
+}
+const farSpruceGeo = buildFarSpruceLodGeo();
+
+const spruceFoliageMat = track(new THREE.MeshStandardMaterial({
+  map: spruceBranchTex,
+  alphaTest: 0.42,
+  side: THREE.DoubleSide,
+  roughness: 0.84,
+  metalness: 0.0,
+  color: 0xffffff,
+}));
+applyFoliageSSS(spruceFoliageMat, { swayAmp: 0.14, sssStrength: 0.56, sssTint: new THREE.Color(1.0, 0.72, 0.32) });
+
+// Crisp alpha-cut spruce shadows using customDepthMaterial
+const spruceDepthMat = track(new THREE.MeshDepthMaterial({
+  depthPacking: THREE.RGBADepthPacking,
+  map: spruceBranchTex,
+  alphaTest: 0.42,
+}));
+
+const spruceTrunkMat = track(new THREE.MeshStandardMaterial({
+  map: barkTex,
+  roughness: 0.94,
+  metalness: 0.0,
+  color: 0xc2aa96,
+}));
+
+const farSpruceMat = track(new THREE.MeshStandardMaterial({
+  map: spruceBranchTex,
+  alphaTest: 0.38,
+  side: THREE.DoubleSide,
+  roughness: 0.88,
+  color: 0xffffff,
+}));
+applyFoliageSSS(farSpruceMat, { swayAmp: 0.06, sssStrength: 0.35, sssTint: new THREE.Color(0.95, 0.68, 0.32) });
+
+// =============================================================================
+// 9. LEFT-SHORE TIMBER LOG CABIN & WOODEN DOCK (WITH SELECTIVE BLOOM WINDOWS!)
+// =============================================================================
+const bloomObjects = [];
+const emissiveWindowMat = track(new THREE.MeshStandardMaterial({
+  color: 0xffa642,
+  emissive: new THREE.Color(0xff7a1a),
+  emissiveIntensity: 3.1,
+  roughness: 0.25,
+}));
+const lanternGlowMat = track(new THREE.MeshStandardMaterial({
+  color: 0xffcb72,
+  emissive: new THREE.Color(0xff8a24),
+  emissiveIntensity: 4.2,
+  roughness: 0.18,
+}));
+
+function buildLogTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#5c3c24';
+  ctx.fillRect(0, 0, 256, 128);
+  const rng = mulberry32(5522);
+  for (let i = 0; i < 180; i++) {
+    ctx.fillStyle = rng() > 0.5 ? 'rgba(32,18,9,0.34)' : 'rgba(130,90,52,0.22)';
+    ctx.fillRect(0, rng() * 128, 256, 1 + rng() * 2.5);
+  }
+  const tex = track(new THREE.CanvasTexture(c));
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+const logTex = buildLogTexture();
+
+function buildRoofShakeTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#332924';
+  ctx.fillRect(0, 0, 256, 256);
+  const rng = mulberry32(7731);
+  for (let row = 0; row < 16; row++) {
+    for (let col = 0; col < 10; col++) {
+      const sh = 38 + Math.floor(rng() * 34);
+      ctx.fillStyle = `rgb(${sh + 12},${sh + 4},${sh - 2})`;
+      ctx.fillRect(col * 26 + (row % 2) * 13 - 6, row * 16 + 1, 24, 14);
+    }
+  }
+  const tex = track(new THREE.CanvasTexture(c));
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.anisotropy = maxAniso;
+  return tex;
+}
+const shakeTex = buildRoofShakeTexture();
+
+const cabinLogMat = track(new THREE.MeshStandardMaterial({ map: logTex, roughness: 0.86, color: 0xb68d67 }));
+const darkWoodMat = track(new THREE.MeshStandardMaterial({ map: logTex, roughness: 0.9, color: 0x6e5138 }));
+const shakeMat = track(new THREE.MeshStandardMaterial({ map: shakeTex, roughness: 0.88, color: 0x8b7e74 }));
+const stoneMat = track(new THREE.MeshStandardMaterial({ roughness: 0.92, color: 0x64625e }));
+const ironMat = track(new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0.85, color: 0x24262a }));
+
+function buildCabin() {
+  const g = new THREE.Group();
+  g.name = 'TimberLogCabin';
+  const baseY = terrainHeight(CABIN_POS.x, CABIN_POS.z);
+  g.position.set(CABIN_POS.x, baseY, CABIN_POS.z);
+  g.rotation.y = CABIN_POS.rotY;
+
+  const W = 5.8;
+  const D = 4.6;
+  const logR = 0.16;
+
+  // Deep river-stone foundation plinth so it seats rock-solid on the shoreline terrace
+  const foundation = new THREE.Mesh(track(new THREE.BoxGeometry(W + 0.55, 1.85, D + 0.55)), stoneMat);
+  foundation.position.set(0, -0.52, 0);
+  foundation.castShadow = !isSoftwareGl;
+  foundation.receiveShadow = !isSoftwareGl;
+  g.add(foundation);
+
+  // Interlocking horizontal timber logs forming 4 walls
+  const logCountY = 9;
+  const xLogGeo = track(new THREE.CylinderGeometry(logR, logR, W + 0.95, 8));
+  xLogGeo.rotateZ(Math.PI / 2);
+  const zLogGeo = track(new THREE.CylinderGeometry(logR, logR, D + 0.95, 8));
+  zLogGeo.rotateX(Math.PI / 2);
+  for (let i = 0; i < logCountY; i++) {
+    const y = 0.52 + i * (logR * 1.86);
+    for (const sz of [-D / 2, D / 2]) {
+      const m = new THREE.Mesh(xLogGeo, cabinLogMat);
+      m.position.set(0, y, sz);
+      m.castShadow = !isSoftwareGl; m.receiveShadow = !isSoftwareGl;
+      g.add(m);
+    }
+    for (const sx of [-W / 2, W / 2]) {
+      const m = new THREE.Mesh(zLogGeo, cabinLogMat);
+      m.position.set(sx, y + logR * 0.92, 0);
+      m.castShadow = !isSoftwareGl; m.receiveShadow = !isSoftwareGl;
+      g.add(m);
+    }
+  }
+
+  // Timber gable wall fills
+  const wallTopY = 0.52 + logCountY * logR * 1.86;
+  const gableShape = new THREE.Shape();
+  gableShape.moveTo(-D / 2 - 0.1, 0);
+  gableShape.lineTo(D / 2 + 0.1, 0);
+  gableShape.lineTo(0, 2.25);
+  gableShape.closePath();
+  const gableGeo = track(new THREE.ExtrudeGeometry(gableShape, { depth: W, bevelEnabled: false }));
+  gableGeo.rotateY(Math.PI / 2);
+  gableGeo.translate(-W / 2, wallTopY - 0.1, 0);
+  const gableMesh = new THREE.Mesh(gableGeo, cabinLogMat);
+  gableMesh.castShadow = !isSoftwareGl; gableMesh.receiveShadow = !isSoftwareGl;
+  g.add(gableMesh);
+
+  // Overhanging pitched cedar-shake roof + heavy ridgepole
+  const roofAngle = Math.atan2(2.35, D * 0.5 + 0.65);
+  const slopeLen = Math.hypot(D * 0.5 + 0.9, 2.45);
+  const roofGeo = track(new THREE.BoxGeometry(W + 1.8, 0.19, slopeLen));
+  for (const s of [-1, 1]) {
+    const r = new THREE.Mesh(roofGeo, shakeMat);
+    r.position.set(0, wallTopY + 1.02, s * (D * 0.25 + 0.28));
+    r.rotation.x = s * roofAngle;
+    r.castShadow = !isSoftwareGl; r.receiveShadow = !isSoftwareGl;
+    g.add(r);
+  }
+  const ridge = new THREE.Mesh(track(new THREE.CylinderGeometry(0.14, 0.14, W + 2.0, 8)), darkWoodMat);
+  ridge.rotation.z = Math.PI / 2;
+  ridge.position.set(0, wallTopY + 2.28, 0);
+  g.add(ridge);
+
+  // Front lake-facing porch deck + roof posts + steps
+  const porch = new THREE.Mesh(track(new THREE.BoxGeometry(W + 0.4, 0.2, 2.15)), darkWoodMat);
+  porch.position.set(0, 0.36, D / 2 + 1.05);
+  porch.castShadow = !isSoftwareGl; porch.receiveShadow = !isSoftwareGl;
+  g.add(porch);
+  const postGeo = track(new THREE.CylinderGeometry(0.11, 0.12, 2.95, 7));
+  for (const px of [-W / 2 + 0.2, 0.9, W / 2 - 0.2]) {
+    const post = new THREE.Mesh(postGeo, darkWoodMat);
+    post.position.set(px, 1.84, D / 2 + 1.9);
+    post.castShadow = !isSoftwareGl;
+    g.add(post);
+  }
+  const porchRoof = new THREE.Mesh(track(new THREE.BoxGeometry(W + 0.95, 0.14, 2.4)), shakeMat);
+  porchRoof.position.set(0, 3.12, D / 2 + 1.15);
+  porchRoof.rotation.x = 0.28;
+  porchRoof.castShadow = !isSoftwareGl;
+  g.add(porchRoof);
+
+  // Door + step stone
+  const door = new THREE.Mesh(track(new THREE.BoxGeometry(1.02, 2.05, 0.14)), darkWoodMat);
+  door.position.set(-0.35, 1.48, D / 2 + 0.14);
+  g.add(door);
+
+  // River-stone chimney rising above roof ridge
+  const chimney = new THREE.Mesh(track(new THREE.BoxGeometry(1.08, 6.2, 1.08)), stoneMat);
+  chimney.position.set(-W / 2 - 0.25, 2.9, -0.35);
+  chimney.castShadow = !isSoftwareGl; chimney.receiveShadow = !isSoftwareGl;
+  g.add(chimney);
+
+  // Selective-bloom warm orange cabin windows! (Technique 10)
+  const addWindow = (x, y, z, rotY, w, h) => {
+    const wg = new THREE.Group();
+    wg.position.set(x, y, z);
+    wg.rotation.y = rotY;
+    const frame = new THREE.Mesh(track(new THREE.BoxGeometry(w + 0.22, h + 0.22, 0.16)), darkWoodMat);
+    wg.add(frame);
+    const glass = new THREE.Mesh(track(new THREE.PlaneGeometry(w, h)), emissiveWindowMat);
+    glass.position.z = 0.095;
+    glass.layers.enable(BLOOM_LAYER);
+    bloomObjects.push(glass);
+    wg.add(glass);
+    // Cross mullions for cozy cottage silhouette
+    const mH = new THREE.Mesh(track(new THREE.BoxGeometry(w + 0.04, 0.05, 0.04)), darkWoodMat);
+    mH.position.z = 0.11;
+    const mV = new THREE.Mesh(track(new THREE.BoxGeometry(0.05, h + 0.04, 0.04)), darkWoodMat);
+    mV.position.z = 0.11;
+    wg.add(mH, mV);
+    g.add(wg);
+  };
+  addWindow(1.55, 1.72, D / 2 + 0.16, 0, 1.15, 0.96);
+  addWindow(-1.8, 1.72, D / 2 + 0.16, 0, 0.95, 0.88);
+  addWindow(W / 2 + 0.16, 1.78, 0.0, Math.PI / 2, 1.25, 0.98);
+  addWindow(W / 2 + 0.16, wallTopY + 0.85, 0.0, Math.PI / 2, 0.78, 0.72);
+
+  // Subtle warm interior bounce spilling onto porch
+  const cabinLight = new THREE.PointLight(0xff8e36, 3.8, 13.5, 2.0);
+  cabinLight.position.set(1.3, 1.9, D / 2 + 1.35);
+  g.add(cabinLight);
+
+  scene.add(g);
+  return { group: g, baseY, chimneyTopWorld: new THREE.Vector3(CABIN_POS.x - 1.9, baseY + 6.1, CABIN_POS.z + 1.5) };
+}
+const cabinData = buildCabin();
+
+function buildDockAndLanterns() {
+  const g = new THREE.Group();
+  g.name = 'WoodenLakeDock';
+  g.position.set(DOCK_START.x, 0, DOCK_START.z);
+  g.rotation.y = DOCK_START.rotY;
+
+  const L = DOCK_START.length;
+  const W = DOCK_START.width;
+  const deckY = DOCK_START.deckY;
+
+  // Individual weathered timber deck planks extending along +Z
+  const plankGeo = track(new THREE.BoxGeometry(W, 0.08, 0.28));
+  const plankCount = Math.floor(L / 0.31);
+  const rng = mulberry32(4410);
+  for (let i = 0; i < plankCount; i++) {
+    const p = new THREE.Mesh(plankGeo, i % 3 === 0 ? darkWoodMat : cabinLogMat);
+    p.position.set((rng() - 0.5) * 0.04, deckY, i * 0.31 + 0.15);
+    p.rotation.y = (rng() - 0.5) * 0.025;
+    p.castShadow = !isSoftwareGl;
+    p.receiveShadow = !isSoftwareGl;
+    g.add(p);
+  }
+  // Longitudinal side stringers
+  const stringerGeo = track(new THREE.BoxGeometry(0.18, 0.22, L));
+  for (const sx of [-W / 2 + 0.22, W / 2 - 0.22]) {
+    const s = new THREE.Mesh(stringerGeo, darkWoodMat);
+    s.position.set(sx, deckY - 0.14, L / 2);
+    g.add(s);
+  }
+
+  // Deep timber pilings driven well into lakebed (never float!)
+  const pilingGeo = track(new THREE.CylinderGeometry(0.12, 0.14, 5.2, 8));
+  for (let pz = 0.6; pz <= L - 0.2; pz += 2.65) {
+    for (const sx of [-W / 2 + 0.18, W / 2 - 0.18]) {
+      const post = new THREE.Mesh(pilingGeo, darkWoodMat);
+      post.position.set(sx, deckY - 1.55, pz);
+      post.castShadow = !isSoftwareGl;
+      g.add(post);
+    }
+  }
+
+  // 3 glowing dock lanterns on iron-bracketed posts (selective bloom!)
+  const lanternPositions = [
+    [-W / 2 + 0.18, 3.25],
+    [W / 2 - 0.18, L - 0.3],
+    [-W / 2 + 0.18, L - 0.3],
+  ];
+  const tallPostGeo = track(new THREE.CylinderGeometry(0.085, 0.1, 2.25, 7));
+  const lanternCoreGeo = track(new THREE.BoxGeometry(0.22, 0.30, 0.22));
+  const lanternCapGeo = track(new THREE.ConeGeometry(0.22, 0.18, 4));
+  lanternCapGeo.rotateY(Math.PI / 4);
+
+  const lanternLights = [];
+  for (const [lx, lz] of lanternPositions) {
+    const lp = new THREE.Mesh(tallPostGeo, darkWoodMat);
+    lp.position.set(lx, deckY + 1.05, lz);
+    lp.castShadow = !isSoftwareGl;
+    g.add(lp);
+    const core = new THREE.Mesh(lanternCoreGeo, lanternGlowMat);
+    core.position.set(lx, deckY + 2.12, lz);
+    core.layers.enable(BLOOM_LAYER);
+    bloomObjects.push(core);
+    g.add(core);
+    const cap = new THREE.Mesh(lanternCapGeo, ironMat);
+    cap.position.set(lx, deckY + 2.34, lz);
+    g.add(cap);
+    const light = new THREE.PointLight(0xff9238, 3.2, 9.5, 2.0);
+    light.position.set(lx, deckY + 2.1, lz);
+    g.add(light);
+    lanternLights.push(light);
+  }
+
+  // Small rustic rowboat gently bobbing beside the far dock end
+  const boat = new THREE.Group();
+  const hullGeo = track(new THREE.BoxGeometry(1.18, 0.42, 3.1));
+  const hull = new THREE.Mesh(hullGeo, darkWoodMat);
+  hull.position.y = 0.08;
+  hull.castShadow = !isSoftwareGl;
+  boat.add(hull);
+  const bench = new THREE.Mesh(track(new THREE.BoxGeometry(1.06, 0.06, 0.36)), cabinLogMat);
+  bench.position.set(0, 0.28, 0);
+  boat.add(bench);
+  boat.position.set(W / 2 + 1.35, 0.06, L - 1.9);
+  boat.rotation.y = 0.24;
+  g.add(boat);
+
+  scene.add(g);
+  return { group: g, boat, lanternLights };
+}
+const dockData = buildDockAndLanterns();
+
+// Subtle drifting chimney smoke wisps
+const smokeSprites = (() => {
+  const c = document.createElement('canvas');
+  c.width = 96; c.height = 96;
+  const ctx = c.getContext('2d');
+  const gr = ctx.createRadialGradient(48, 48, 4, 48, 48, 46);
+  gr.addColorStop(0, 'rgba(205, 198, 190, 0.26)');
+  gr.addColorStop(1, 'rgba(205, 198, 190, 0.0)');
+  ctx.fillStyle = gr; ctx.fillRect(0, 0, 96, 96);
+  const tex = track(new THREE.CanvasTexture(c));
+  const arr = [];
+  for (let i = 0; i < 8; i++) {
+    const m = track(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, opacity: 0.22 }));
+    const s = new THREE.Sprite(m);
+    scene.add(s);
+    arr.push({ s, m, phase: i / 8 });
+  }
+  return arr;
+})();
+
+// =============================================================================
+// 10. TECHNIQUE 4 & 6 — INSTANCED GRASS (4 VARIANTS), FLOWERS (4), STONES, PINES
+// =============================================================================
+function makeGrassTuftGeo(variant) {
+  const blades = 5 + (variant % 2) * 2;
+  const parts = [];
+  const rng = mulberry32(310 + variant * 73);
+  for (let i = 0; i < blades; i++) {
+    const h = (0.42 + rng() * 0.44) * (variant === 2 ? 1.25 : 1.0);
+    const w = 0.055 + rng() * 0.032;
+    const segs = 3;
+    const g = new THREE.PlaneGeometry(w, h, 1, segs);
+    const p = g.attributes.position;
+    const bend = (0.14 + rng() * 0.24) * h;
+    for (let k = 0; k < p.count; k++) {
+      const py = p.getY(k) + h * 0.5;
+      const frac = py / h;
+      const taper = 1.0 - frac * 0.88;
+      p.setXYZ(k, p.getX(k) * taper, py, Math.pow(frac, 1.8) * bend);
+    }
+    const ang = (i / blades) * Math.PI * 2 + (rng() - 0.5) * 0.5;
+    g.rotateY(ang);
+    g.translate((rng() - 0.5) * 0.22, -0.02, (rng() - 0.5) * 0.22);
+    g.computeVertexNormals();
+    parts.push(g);
+  }
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((x) => x.dispose());
+  return track(merged);
+}
+
+function makeWildflowerGeo(variant) {
+  const parts = [];
+  // Slender curved stem
+  const stemH = 0.46 + variant * 0.05;
+  const stem = new THREE.CylinderGeometry(0.011, 0.016, stemH, 4);
+  stem.translate(0, stemH * 0.5 - 0.02, 0);
+  parts.push(stem);
+  // Radial tilted flower petals
+  const petals = variant === 1 ? 6 : 5;
+  for (let i = 0; i < petals; i++) {
+    const pet = new THREE.PlaneGeometry(0.095, 0.14, 1, 1);
+    pet.translate(0, 0.07, 0);
+    pet.rotateX(Math.PI * 0.34);
+    pet.rotateY((i / petals) * Math.PI * 2);
+    pet.translate(0, stemH - 0.02, 0);
+    parts.push(pet);
+  }
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((x) => x.dispose());
+  return track(merged);
+}
+
+const grassGeos = [0, 1, 2, 3].map((v) => makeGrassTuftGeo(v));
+const flowerGeos = [0, 1, 2, 3].map((v) => makeWildflowerGeo(v));
+const stoneGeo = track(new THREE.DodecahedronGeometry(0.24, 1));
+// Slightly flatten river pebbles
+stoneGeo.scale(1.28, 0.62, 1.05);
+
+const grassMat = track(new THREE.MeshStandardMaterial({
+  color: 0xffffff,
+  roughness: 0.78,
+  side: THREE.DoubleSide,
+}));
+applyFoliageSSS(grassMat, { swayAmp: 0.11, sssStrength: 0.85, sssTint: new THREE.Color(1.0, 0.80, 0.32) });
+
+const flowerColors = [0xf8c648, 0xf6f0e4, 0x8f9ff2, 0xe87a52]; // Buttercup, Daisy, Lupine, Alpine Poppy
+const flowerMats = flowerColors.map((col) => {
+  const m = track(new THREE.MeshStandardMaterial({
+    color: col,
+    roughness: 0.65,
+    side: THREE.DoubleSide,
+  }));
+  applyFoliageSSS(m, { swayAmp: 0.13, sssStrength: 1.05, sssTint: new THREE.Color(1.0, 0.78, 0.36) });
+  return m;
+});
+
+const instStoneMat = track(new THREE.MeshStandardMaterial({
+  color: 0xffffff,
+  roughness: 0.82,
+  metalness: 0.04,
+}));
+
+const vegetationGroup = new THREE.Group();
+vegetationGroup.name = 'InstancedVegetation';
+scene.add(vegetationGroup);
+
+let placementStats = {
+  grass: 0,
+  flowers: 0,
+  stones: 0,
+  heroTrees: 0,
+  farTrees: 0,
+  validationErrors: [],
+};
+
+const _dummy = new THREE.Object3D();
+const _tmpCol = new THREE.Color();
+const _tmpNorm = new THREE.Vector3();
+
+function clearVegetation() {
+  while (vegetationGroup.children.length) {
+    const c = vegetationGroup.children.pop();
+    if (c.dispose) c.dispose();
+  }
+}
+
+function buildVegetation(preset) {
+  clearVegetation();
+  placementStats = { grass: 0, flowers: 0, stones: 0, heroTrees: 0, farTrees: 0, validationErrors: [] };
+
+  const rng = mulberry32(20261226);
+
+  // --- A. HERO 25-TIER LAYERED SPRUCE TREES (strict lake & cliff exclusion!) ---
+  const heroMatrices = [];
+  const heroColors = [];
+  let attempts = 0;
+  while (heroMatrices.length < preset.heroTrees && attempts < preset.heroTrees * 18) {
+    attempts++;
+    // Concentrate hero trees along left & right lake shores, meadow flanks, and behind cabin
+    const band = rng();
+    let x, z;
+    if (band < 0.42) {
+      // Left shore behind/beside cabin
+      x = lerp(-96.0, -24.0, rng());
+      z = lerp(-68.0, 38.0, rng());
+    } else if (band < 0.84) {
+      // Right shore & cliff flank
+      x = lerp(28.0, 96.0, rng());
+      z = lerp(-68.0, 38.0, rng());
+    } else {
+      // Mid rim behind cabin & far corners flanking cliff
+      x = lerp(-72.0, 72.0, rng());
+      z = lerp(-92.0, -72.0, rng());
+    }
+    // Keep camera hero meadow sightline clear!
+    if (z > 14.0 && Math.abs(x) < 23.0) continue;
+    // Keep cabin & dock clearing open
+    if (Math.hypot(x - CABIN_POS.x, z - CABIN_POS.z) < 7.8) continue;
+    if (Math.hypot(x - DOCK_START.x, z - DOCK_START.z) < 7.0) continue;
+    // STRICT: No trees in lake or on vertical cliff wall!
+    const lakeR = lakeSignedRadius(x, z);
+    if (lakeR < 0.14) continue;
+    if (isInsideCliffFootprint(x, z, 3.8)) continue;
+    const y = terrainHeight(x, z);
+    if (y < 0.55 || y > 40.0) continue;
+    terrainNormal(x, z, _tmpNorm);
+    if (_tmpNorm.y < 0.68) continue;
+
+    const sc = lerp(0.76, 1.52, rng());
+    _dummy.position.set(x, y - 0.18, z);
+    _dummy.rotation.set((rng() - 0.5) * 0.04, rng() * Math.PI * 2, (rng() - 0.5) * 0.04);
+    _dummy.scale.set(sc * lerp(0.88, 1.12, rng()), sc * lerp(0.85, 1.25, rng()), sc * lerp(0.88, 1.12, rng()));
+    _dummy.updateMatrix();
+    heroMatrices.push(_dummy.matrix.clone());
+    _tmpCol.setHSL(0.32 + (rng() - 0.5) * 0.04, 0.24 + rng() * 0.14, 0.58 + rng() * 0.28);
+    heroColors.push(_tmpCol.clone());
+  }
+
+  const heroFoliageInst = new THREE.InstancedMesh(heroSpruceGeo.foliageGeo, spruceFoliageMat, heroMatrices.length);
+  const heroTrunkInst = new THREE.InstancedMesh(heroSpruceGeo.trunkGeo, spruceTrunkMat, heroMatrices.length);
+  heroFoliageInst.customDepthMaterial = spruceDepthMat;
+  heroFoliageInst.castShadow = !isSoftwareGl;
+  heroFoliageInst.receiveShadow = !isSoftwareGl;
+  heroTrunkInst.castShadow = !isSoftwareGl;
+  heroTrunkInst.receiveShadow = !isSoftwareGl;
+  for (let i = 0; i < heroMatrices.length; i++) {
+    heroFoliageInst.setMatrixAt(i, heroMatrices[i]);
+    heroFoliageInst.setColorAt(i, heroColors[i]);
+    heroTrunkInst.setMatrixAt(i, heroMatrices[i]);
+  }
+  heroFoliageInst.instanceMatrix.needsUpdate = true;
+  if (heroFoliageInst.instanceColor) heroFoliageInst.instanceColor.needsUpdate = true;
+  heroTrunkInst.instanceMatrix.needsUpdate = true;
+  heroFoliageInst.computeBoundingSphere();
+  heroTrunkInst.computeBoundingSphere();
+  vegetationGroup.add(heroFoliageInst, heroTrunkInst);
+  placementStats.heroTrees = heroMatrices.length;
+
+  // --- B. FAR-DISTANCE LOD PINE FOREST (~9,600 conifers blanketing valley slopes!) ---
+  const farMatrices = [];
+  const farColors = [];
+  attempts = 0;
+  while (farMatrices.length < preset.farTrees && attempts < preset.farTrees * 6) {
+    attempts++;
+    const x = lerp(-210.0, 210.0, rng());
+    const z = lerp(-155.0, 58.0, rng());
+    const distOrigin = Math.hypot(x, z + 22.0);
+    // Keep near shore hero zone crisp & leave center meadow clear
+    if (distOrigin < 54.0 && z > -64.0) continue;
+    if (z > 12.0 && Math.abs(x) < 28.0) continue;
+    if (lakeSignedRadius(x, z) < 0.24) continue;
+    if (isInsideCliffFootprint(x, z, 4.2)) continue;
+    const y = terrainHeight(x, z);
+    if (y < 1.2 || y > 48.0) continue;
+    terrainNormal(x, z, _tmpNorm);
+    if (_tmpNorm.y < 0.56) continue;
+
+    const sc = lerp(0.85, 1.85, rng());
+    _dummy.position.set(x, y - 0.3, z);
+    _dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+    _dummy.scale.set(sc * lerp(0.85, 1.15, rng()), sc * lerp(0.8, 1.35, rng()), sc);
+    _dummy.updateMatrix();
+    farMatrices.push(_dummy.matrix.clone());
+    _tmpCol.setHSL(0.34 + (rng() - 0.5) * 0.05, 0.20 + rng() * 0.14, 0.42 + rng() * 0.26);
+    farColors.push(_tmpCol.clone());
+  }
+  const farInst = new THREE.InstancedMesh(farSpruceGeo, farSpruceMat, farMatrices.length);
+  farInst.castShadow = false; // Distant forest LOD saves shadow-pass cost for RTX 2050!
+  farInst.receiveShadow = !isSoftwareGl;
+  for (let i = 0; i < farMatrices.length; i++) {
+    farInst.setMatrixAt(i, farMatrices[i]);
+    farInst.setColorAt(i, farColors[i]);
+  }
+  farInst.instanceMatrix.needsUpdate = true;
+  if (farInst.instanceColor) farInst.instanceColor.needsUpdate = true;
+  farInst.computeBoundingSphere();
+  vegetationGroup.add(farInst);
+  placementStats.farTrees = farMatrices.length;
+
+  // --- C. GRASS TUFTS (4 DISTINCT VARIANTS — 14,400+ placements on High!) ---
+  let totalGrass = 0;
+  for (let v = 0; v < 4; v++) {
+    const mats = [];
+    const cols = [];
+    attempts = 0;
+    while (mats.length < preset.grassPerVariant && attempts < preset.grassPerVariant * 8) {
+      attempts++;
+      // Bias strongly into foreground meadow around camera eye-level!
+      const nearBias = rng();
+      let x, z;
+      if (nearBias < 0.72) {
+        x = lerp(-34.0, 34.0, rng());
+        z = lerp(12.0, 56.0, rng());
+      } else {
+        x = lerp(-56.0, 56.0, rng());
+        z = lerp(-18.0, 48.0, rng());
+      }
+      if (lakeSignedRadius(x, z) < 0.05) continue;
+      if (Math.hypot(x - CABIN_POS.x, z - CABIN_POS.z) < 4.3) continue;
+      if (isInsideCliffFootprint(x, z, 2.0)) continue;
+      const y = terrainHeight(x, z);
+      if (y < 0.35 || y > 22.0) continue;
+      terrainNormal(x, z, _tmpNorm);
+      if (_tmpNorm.y < 0.72) continue;
+
+      const sc = lerp(0.75, 1.68, rng());
+      _dummy.position.set(x, y - 0.03, z);
+      _dummy.rotation.set(0, rng() * Math.PI * 2, 0);
+      _dummy.scale.set(sc, sc * lerp(0.82, 1.35, rng()), sc);
+      _dummy.updateMatrix();
+      mats.push(_dummy.matrix.clone());
+      _tmpCol.setHSL(0.24 + (rng() - 0.5) * 0.06, 0.34 + rng() * 0.22, 0.24 + rng() * 0.20);
+      cols.push(_tmpCol.clone());
+    }
+    const inst = new THREE.InstancedMesh(grassGeos[v], grassMat, mats.length);
+    inst.castShadow = false;
+    inst.receiveShadow = !isSoftwareGl;
+    for (let i = 0; i < mats.length; i++) {
+      inst.setMatrixAt(i, mats[i]);
+      inst.setColorAt(i, cols[i]);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.computeBoundingSphere();
+    vegetationGroup.add(inst);
+    totalGrass += mats.length;
+  }
+  placementStats.grass = totalGrass;
+
+  // --- D. WILDFLOWERS (4 VARIANTS — 10,400+ placements on High!) ---
+  let totalFlowers = 0;
+  for (let v = 0; v < 4; v++) {
+    const mats = [];
+    const cols = [];
+    attempts = 0;
+    while (mats.length < preset.flowerPerVariant && attempts < preset.flowerPerVariant * 8) {
+      attempts++;
+      const x = lerp(-32.0, 32.0, rng());
+      const z = lerp(15.0, 54.0, rng());
+      if (lakeSignedRadius(x, z) < 0.09) continue;
+      if (Math.hypot(x - CABIN_POS.x, z - CABIN_POS.z) < 4.8) continue;
+      const y = terrainHeight(x, z);
+      if (y < 0.55 || y > 16.0) continue;
+
+      const sc = lerp(0.75, 1.45, rng());
+      _dummy.position.set(x, y - 0.02, z);
+      _dummy.rotation.set((rng() - 0.5) * 0.14, rng() * Math.PI * 2, (rng() - 0.5) * 0.14);
+      _dummy.scale.setScalar(sc);
+      _dummy.updateMatrix();
+      mats.push(_dummy.matrix.clone());
+      const tint = 0.78 + rng() * 0.34;
+      _tmpCol.setRGB(tint, tint * (0.94 + rng() * 0.08), tint * (0.9 + rng() * 0.12));
+      cols.push(_tmpCol.clone());
+    }
+    const inst = new THREE.InstancedMesh(flowerGeos[v], flowerMats[v], mats.length);
+    inst.castShadow = false;
+    inst.receiveShadow = !isSoftwareGl;
+    for (let i = 0; i < mats.length; i++) {
+      inst.setMatrixAt(i, mats[i]);
+      inst.setColorAt(i, cols[i]);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.computeBoundingSphere();
+    vegetationGroup.add(inst);
+    totalFlowers += mats.length;
+  }
+  placementStats.flowers = totalFlowers;
+
+  // --- E. SHORELINE, LAKEBED & MEADOW SMALL STONES (10,400+ placements on High!) ---
+  const stMats = [];
+  const stCols = [];
+  attempts = 0;
+  while (stMats.length < preset.stonesCount && attempts < preset.stonesCount * 6) {
+    attempts++;
+    let x, z;
+    if (rng() < 0.65) {
+      // Dense wet stone ring hugging the entire shoreline & shallow lakebed!
+      const ang = rng() * Math.PI * 2;
+      const rad = 0.78 + rng() * 0.42;
+      x = LAKE_CENTER_X + Math.cos(ang) * 41.0 * rad;
+      z = LAKE_CENTER_Z + Math.sin(ang) * 46.5 * rad;
+    } else {
+      x = lerp(-48.0, 48.0, rng());
+      z = lerp(-66.0, 52.0, rng());
+    }
+    if (isInsideCliffFootprint(x, z, 0.5)) continue;
+    const y = terrainHeight(x, z);
+    if (y > 22.0) continue;
+
+    const sc = lerp(0.32, 2.2, Math.pow(rng(), 2.2));
+    _dummy.position.set(x, y - sc * 0.06, z);
+    _dummy.rotation.set((rng() - 0.5) * 0.35, rng() * Math.PI * 2, (rng() - 0.5) * 0.35);
+    _dummy.scale.set(sc * lerp(0.8, 1.35, rng()), sc * lerp(0.55, 1.05, rng()), sc * lerp(0.8, 1.35, rng()));
+    _dummy.updateMatrix();
+    stMats.push(_dummy.matrix.clone());
+    // Wet darkening near waterline!
+    const wet = y < 0.9 ? 0.42 : 0.78;
+    const v = wet * (0.68 + rng() * 0.52);
+    _tmpCol.setRGB(v * 0.95, v * 0.97, v * 1.04);
+    stCols.push(_tmpCol.clone());
+  }
+  const stoneInst = new THREE.InstancedMesh(stoneGeo, instStoneMat, stMats.length);
+  stoneInst.castShadow = false;
+  stoneInst.receiveShadow = !isSoftwareGl;
+  for (let i = 0; i < stMats.length; i++) {
+    stoneInst.setMatrixAt(i, stMats[i]);
+    stoneInst.setColorAt(i, stCols[i]);
+  }
+  stoneInst.instanceMatrix.needsUpdate = true;
+  if (stoneInst.instanceColor) stoneInst.instanceColor.needsUpdate = true;
+  stoneInst.computeBoundingSphere();
+  vegetationGroup.add(stoneInst);
+  placementStats.stones = stMats.length;
+}
+
+// =============================================================================
+// 11. TECHNIQUE 7 & 8 — PLANAR LAKE REFLECTION + ANIMATED WATER NORMALS
+// =============================================================================
+const reflClipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -LAKE_Y + 0.14);
+const reflCamera = new THREE.PerspectiveCamera();
+const textureMatrix = new THREE.Matrix4();
+const _biasMat = new THREE.Matrix4().set(
+  0.5, 0, 0, 0.5,
+  0, 0.5, 0, 0.5,
+  0, 0, 0.5, 0.5,
+  0, 0, 0, 1
+);
+
+let reflectionRT = new THREE.WebGLRenderTarget(
+  QUALITY_PRESETS[activeQuality].reflSize,
+  QUALITY_PRESETS[activeQuality].reflSize,
+  { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true }
+);
+
+function buildWaterGeo() {
+  const geo = new THREE.PlaneGeometry(116, 124, 96, 96);
+  geo.rotateX(-Math.PI / 2);
+  geo.translate(LAKE_CENTER_X, LAKE_Y, LAKE_CENTER_Z);
+  // Precompute local bed depth per vertex so shoreline & waterfall foam feather organically
+  const pos = geo.attributes.position;
+  const depths = new Float32Array(pos.count);
+  for (let i = 0; i < pos.count; i++) {
+    const h = terrainHeight(pos.getX(i), pos.getZ(i));
+    depths[i] = Math.max(0, LAKE_Y - h);
+  }
+  geo.setAttribute('aDepth', new THREE.BufferAttribute(depths, 1));
+  return track(geo);
+}
+
+const waterMat = track(new THREE.ShaderMaterial({
+  transparent: true,
+  depthWrite: true,
+  uniforms: {
+    uTime: sharedUniforms.uTime,
+    uSunDir: sharedUniforms.uSunDir,
+    uMistEnabled: sharedUniforms.uMistEnabled,
+    tReflection: { value: reflectionRT.texture },
+    uTextureMatrix: { value: textureMatrix },
+    uWaterfallImpact: { value: new THREE.Vector2(WATERFALL_POS.x, waterfallData.impactZ) },
+    uReflEnabled: { value: 1.0 },
+  },
+  vertexShader: `
+    attribute float aDepth;
+    uniform mat4 uTextureMatrix;
+    varying vec4 vReflUv;
+    varying vec3 vWp;
+    varying float vDepth;
+    void main() {
+      vDepth = aDepth;
+      vec4 wp = modelMatrix * vec4(position, 1.0);
+      vWp = wp.xyz;
+      vReflUv = uTextureMatrix * wp;
+      gl_Position = projectionMatrix * viewMatrix * wp;
+    }
+  `,
+  fragmentShader: `
+    uniform float uTime;
+    uniform vec3 uSunDir;
+    uniform float uMistEnabled;
+    uniform sampler2D tReflection;
+    uniform vec2 uWaterfallImpact;
+    uniform float uReflEnabled;
+    varying vec4 vReflUv;
+    varying vec3 vWp;
+    varying float vDepth;
+    ${GLSL_NOISE_CHUNK}
+
+    vec3 computeWaterNormal(vec2 p, float t, float wfDist) {
+      // 3 moving procedural noise layers: broad lake swell, mid chop, fine ripples
+      float h1 = pvNoise(p * 0.085 + vec2(t * 0.14, -t * 0.09));
+      float h2 = pvNoise(p * 0.28 + vec2(-t * 0.26, t * 0.19));
+      float h3 = pvNoise(p * 0.85 + vec2(t * 0.42, t * 0.31));
+      float e = 0.22;
+      float hx =
+        pvNoise((p + vec2(e, 0.0)) * 0.085 + vec2(t * 0.14, -t * 0.09)) * 0.55 +
+        pvNoise((p + vec2(e, 0.0)) * 0.28 + vec2(-t * 0.26, t * 0.19)) * 0.30 +
+        pvNoise((p + vec2(e, 0.0)) * 0.85 + vec2(t * 0.42, t * 0.31)) * 0.15;
+      float hz =
+        pvNoise((p + vec2(0.0, e)) * 0.085 + vec2(t * 0.14, -t * 0.09)) * 0.55 +
+        pvNoise((p + vec2(0.0, e)) * 0.28 + vec2(-t * 0.26, t * 0.19)) * 0.30 +
+        pvNoise((p + vec2(0.0, e)) * 0.85 + vec2(t * 0.42, t * 0.31)) * 0.15;
+      float baseH = h1 * 0.55 + h2 * 0.30 + h3 * 0.15;
+      vec2 grad = (vec2(hx - baseH, hz - baseH) / e) * 0.11;
+
+      // Stronger concentric ripple disturbance radiating from waterfall impact!
+      float ringEnv = exp(-wfDist * 0.065);
+      float ringWave = cos(wfDist * 1.65 - t * 4.2) * ringEnv * 0.26;
+      vec2 radialDir = (p - uWaterfallImpact) / max(wfDist, 0.001);
+      grad += radialDir * ringWave;
+
+      return normalize(vec3(-grad.x, 1.0, -grad.y));
+    }
+
+    void main() {
+      float wfDist = length(vWp.xz - uWaterfallImpact);
+      vec3 N = computeWaterNormal(vWp.xz, uTime, wfDist);
+      vec3 V = normalize(cameraPosition - vWp);
+      vec3 L = normalize(uSunDir);
+
+      // Fresnel controls grazing-angle planar reflection vs deep lakebed visibility looking down
+      float NoV = clamp(dot(N, V), 0.0, 1.0);
+      float fresnel = 0.06 + 0.90 * pow(1.0 - NoV, 3.6);
+
+      // Planar reflection lookup distorted smoothly by animated water normals
+      vec4 projUv = vReflUv;
+      vec2 uv = projUv.xy / max(projUv.w, 0.0001);
+      float distStrength = mix(0.048, 0.016, NoV) * (1.0 + exp(-wfDist * 0.08) * 1.5);
+      uv += N.xz * distStrength;
+      uv = clamp(uv, vec2(0.002), vec2(0.998));
+      vec3 reflCol = texture2D(tReflection, uv).rgb * uReflEnabled;
+
+      // Deep dark alpine lake tint (reveals dark bed looking downward)
+      vec3 shallowTint = vec3(0.055, 0.085, 0.092);
+      vec3 deepTint = vec3(0.018, 0.036, 0.055);
+      vec3 waterBody = mix(shallowTint, deepTint, smoothstep(0.0, 4.2, vDepth));
+
+      vec3 col = mix(waterBody, reflCol, fresnel * 0.92);
+
+      // Warm golden specular glints across animated lake ripples
+      vec3 H = normalize(V + L);
+      float spec = pow(max(dot(N, H), 0.0), 190.0) * 1.9 + pow(max(dot(N, H), 0.0), 28.0) * 0.14;
+      col += vec3(1.0, 0.72, 0.40) * spec;
+
+      // Waterfall plunge pool aeration & expanding whitewater foam
+      float impactFoam = exp(-wfDist * 0.14) * (0.55 + 0.45 * pvNoise(vWp.xz * 0.9 - uTime * 1.2));
+      float shoreFoam = smoothstep(0.45, 0.03, vDepth) * (0.4 + 0.6 * pvNoise(vWp.xz * 1.4 + uTime * 0.25)) * 0.22;
+      col = mix(col, vec3(0.92, 0.89, 0.84), clamp(impactFoam + shoreFoam, 0.0, 0.92));
+
+      // Gentle transparency fade right along wet stone beach
+      float alpha = clamp(smoothstep(0.0, 0.24, vDepth) * 0.94 + fresnel * 0.06, 0.0, 1.0);
+      col = applyValleyAtmosphere(col, vWp, cameraPosition, uSunDir, uMistEnabled);
+      gl_FragColor = vec4(col, alpha);
+    }
+  `,
+}));
+
+const waterMesh = new THREE.Mesh(buildWaterGeo(), waterMat);
+waterMesh.name = 'PlanarReflectiveLake';
+waterMesh.renderOrder = 1;
+scene.add(waterMesh);
+
+const _reflLookDir = new THREE.Vector3();
+const _reflTarget = new THREE.Vector3();
+
+function updatePlanarReflection(srcCam, rendererRef, mainScene) {
+  const prevTarget = rendererRef.getRenderTarget();
+  const prevClip = rendererRef.clippingPlanes;
+  const prevShadowAuto = rendererRef.shadowMap.autoUpdate;
+
+  // Mirror camera across horizontal water plane Y = LAKE_Y
+  reflCamera.copy(srcCam);
+  reflCamera.position.y = 2.0 * LAKE_Y - srcCam.position.y;
+
+  srcCam.getWorldDirection(_reflLookDir);
+  _reflTarget.copy(srcCam.position).add(_reflLookDir);
+  _reflTarget.y = 2.0 * LAKE_Y - _reflTarget.y;
+  reflCamera.up.set(0, 1, 0);
+  reflCamera.lookAt(_reflTarget);
+  reflCamera.updateMatrixWorld(true);
+  reflCamera.updateProjectionMatrix();
+
+  // Compute projective UV matrix mapping water world positions -> reflection texture
+  textureMatrix.copy(_biasMat);
+  textureMatrix.multiply(reflCamera.projectionMatrix);
+  textureMatrix.multiply(reflCamera.matrixWorldInverse);
+
+  waterMesh.visible = false;
+  mistGroup.visible = false;
+  rendererRef.clippingPlanes = [reflClipPlane];
+  rendererRef.shadowMap.autoUpdate = false;
+  rendererRef.setRenderTarget(reflectionRT);
+  rendererRef.clear();
+  rendererRef.render(mainScene, reflCamera);
+  rendererRef.setRenderTarget(prevTarget);
+  rendererRef.clippingPlanes = prevClip;
+  rendererRef.shadowMap.autoUpdate = prevShadowAuto;
+  waterMesh.visible = true;
+  mistGroup.visible = mistEnabled;
+}
+
+// =============================================================================
+// 12. TECHNIQUE 9 — LOCALIZED VOLUMETRIC GOLDEN-HOUR MIST PATCHES OVER LAKE
+// =============================================================================
+const mistGroup = new THREE.Group();
+mistGroup.name = 'LocalizedLakeMist';
+scene.add(mistGroup);
+
+const mistMat = track(new THREE.ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+  uniforms: {
+    uTime: sharedUniforms.uTime,
+    uSunDir: sharedUniforms.uSunDir,
+    uOpacity: { value: 0.24 },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    varying vec3 vWp;
+    void main() {
+      vUv = uv;
+      vec4 wp = modelMatrix * vec4(position, 1.0);
+      vWp = wp.xyz;
+      gl_Position = projectionMatrix * viewMatrix * wp;
+    }
+  `,
+  fragmentShader: `
+    uniform float uTime;
+    uniform vec3 uSunDir;
+    uniform float uOpacity;
+    varying vec2 vUv;
+    varying vec3 vWp;
+    ${GLSL_NOISE_CHUNK}
+    void main() {
+      vec2 p = vUv * 3.8 + vec2(uTime * 0.025, -uTime * 0.012);
+      float n1 = pvFbm(p);
+      float n2 = pvFbm(p * 1.9 - vec2(uTime * 0.018, uTime * 0.01));
+      float patchMask = smoothstep(0.38, 0.78, n1 * 0.65 + n2 * 0.35);
+
+      float edge = smoothstep(0.0, 0.35, vUv.x) * smoothstep(1.0, 0.65, vUv.x) *
+                   smoothstep(0.0, 0.35, vUv.y) * smoothstep(1.0, 0.65, vUv.y);
+      float distFade = smoothstep(12.0, 42.0, length(cameraPosition - vWp));
+      float sunDot = pow(max(dot(normalize(vWp - cameraPosition), normalize(uSunDir)), 0.0), 2.0);
+      vec3 col = mix(vec3(0.56, 0.62, 0.72), vec3(0.98, 0.74, 0.44), sunDot * 0.8 + 0.18);
+      gl_FragColor = vec4(col, patchMask * edge * distFade * uOpacity);
+    }
+  `,
+}));
+
+function buildMistLayers(count) {
+  while (mistGroup.children.length) {
+    const c = mistGroup.children.pop();
+    c.geometry.dispose();
+  }
+  const rng = mulberry32(9102);
+  for (let i = 0; i < count; i++) {
+    const g = new THREE.PlaneGeometry(58 + rng() * 34, 48 + rng() * 28);
+    g.rotateX(-Math.PI / 2);
+    const m = new THREE.Mesh(g, mistMat);
+    m.position.set(
+      LAKE_CENTER_X + (rng() - 0.5) * 32.0,
+      0.55 + i * 0.62,
+      LAKE_CENTER_Z - 6.0 + (rng() - 0.5) * 34.0
+    );
+    m.renderOrder = 2;
+    mistGroup.add(m);
+  }
+}
+
+// =============================================================================
+// 13. TECHNIQUE 10 — SELECTIVE EMISSIVE BLOOM + ACES COLOR GRADING COMPOSITE
+// =============================================================================
+const darkMat = track(new THREE.MeshBasicMaterial({ color: 0x000000 }));
+const bloomLayer = new THREE.Layers();
+bloomLayer.set(BLOOM_LAYER);
+
+let sceneHDR = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, {
+  type: THREE.HalfFloatType,
+  minFilter: THREE.LinearFilter,
+  magFilter: THREE.LinearFilter,
+});
+let bloomRT = new THREE.WebGLRenderTarget(
+  Math.max(1, Math.floor(window.innerWidth / 2)),
+  Math.max(1, Math.floor(window.innerHeight / 2)),
+  { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }
+);
+
+const bloomComposer = new EffectComposer(renderer, bloomRT);
+bloomComposer.renderToScreen = false;
+bloomComposer.addPass(new RenderPass(scene, camera));
+const bloomPass = new UnrealBloomPass(
+  new THREE.Vector2(Math.max(1, Math.floor(window.innerWidth / 2)), Math.max(1, Math.floor(window.innerHeight / 2))),
+  0.72,  // restrained strength
+  0.42,  // soft tight halo radius
+  0.18   // only isolated bloom layer objects enter this pass!
+);
+bloomComposer.addPass(bloomPass);
+
+const finalComposer = new EffectComposer(renderer);
+const compositeShader = {
+  uniforms: {
+    tBase: { value: sceneHDR.texture },
+    tBloom: { value: bloomComposer.renderTarget2.texture },
+    uBloomStrength: { value: 0.72 },
+    uExposure: { value: 1.06 },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D tBase;
+    uniform sampler2D tBloom;
+    uniform float uBloomStrength;
+    uniform float uExposure;
+    varying vec2 vUv;
+
+    vec3 acesFilm(vec3 x) {
+      const float a = 2.51;
+      const float b = 0.03;
+      const float c = 2.43;
+      const float d = 0.59;
+      const float e = 0.14;
+      return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+    }
+
+    void main() {
+      vec3 base = texture2D(tBase, vUv).rgb;
+      vec3 bloom = texture2D(tBloom, vUv).rgb * uBloomStrength;
+      vec3 hdr = (base + bloom) * uExposure;
+
+      vec3 mapped = acesFilm(hdr);
+
+      // Subtle warm-highlight / cool-shadow golden-hour split grade
+      float lum = dot(mapped, vec3(0.2126, 0.7152, 0.0722));
+      mapped = mix(mapped * vec3(0.95, 0.99, 1.06), mapped * vec3(1.04, 1.00, 0.94), smoothstep(0.18, 0.75, lum));
+
+      // Gentle optical vignette framing the valley vista
+      vec2 dv = vUv - 0.5;
+      float vig = 1.0 - dot(dv, dv) * 0.34;
+      mapped *= clamp(vig, 0.78, 1.0);
+
+      // Linear -> sRGB output
+      vec3 srgb = pow(max(mapped, vec3(0.0)), vec3(1.0 / 2.2));
+      gl_FragColor = vec4(srgb, 1.0);
+    }
+  `,
+};
+const compositePass = new ShaderPass(compositeShader);
+finalComposer.addPass(compositePass);
+
+const _bloomBlackBg = new THREE.Color(0x000000);
+const savedMaterials = new Map();
+const savedSpriteVis = [];
+function darkenNonBloomed(obj) {
+  if ((obj.isMesh || obj.isInstancedMesh) && !bloomLayer.test(obj.layers)) {
+    savedMaterials.set(obj.uuid, obj.material);
+    obj.material = darkMat;
+  } else if (obj.isSprite && obj.visible) {
+    savedSpriteVis.push(obj);
+    obj.visible = false;
+  }
+}
+function restoreMaterials(obj) {
+  const prev = savedMaterials.get(obj.uuid);
+  if (prev !== undefined) {
+    obj.material = prev;
+  }
+}
+function restoreSprites() {
+  for (let i = 0; i < savedSpriteVis.length; i++) {
+    savedSpriteVis[i].visible = true;
+  }
+  savedSpriteVis.length = 0;
+}
+
+// =============================================================================
+// 14. CAMERA PRESETS & RESPONSIVE 9:16 / 16:9 COMPOSITION
+// =============================================================================
+function getResponsiveHero() {
+  const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+  const isPortrait = aspect < 0.85;
+  const x = isPortrait ? -1.5 : 2.5;
+  const z = isPortrait ? 49.0 : 41.5;
+  const y = terrainHeight(x, z) + (isPortrait ? 2.15 : 1.72);
+  const tx = isPortrait ? -2.2 : -1.0;
+  const ty = isPortrait ? 11.2 : 8.8;
+  const tz = -56.0;
+  const fov = isPortrait ? clamp(48.0 / Math.max(0.68, aspect * 1.15), 54, 70) : 48;
+  return { pos: new THREE.Vector3(x, y, z), target: new THREE.Vector3(tx, ty, tz), fov };
+}
+
+function getPresetView(name) {
+  if (name === 'cabin') {
+    const base = terrainHeight(-4.5, 13.5);
+    return { pos: new THREE.Vector3(-4.5, base + 2.0, 13.5), target: new THREE.Vector3(-19.5, 3.0, -0.5), fov: 46 };
+  }
+  if (name === 'waterfall') {
+    return { pos: new THREE.Vector3(0.5, 5.2, -10.5), target: new THREE.Vector3(11.5, 14.8, -68.0), fov: 48 };
+  }
+  if (name === 'overview') {
+    return { pos: new THREE.Vector3(-16.0, 32.0, 62.0), target: new THREE.Vector3(0.0, 8.0, -40.0), fov: 50 };
+  }
+  return getResponsiveHero();
+}
+
+let activeView = 'hero';
+let heroCenterAzimuth = 0;
+
+function setCameraView(name, instant = false) {
+  activeView = name;
+  const v = getPresetView(name);
+  camera.fov = v.fov;
+  camera.updateProjectionMatrix();
+  if (instant || isSoftwareGl) {
+    camera.position.copy(v.pos);
+    controls.target.copy(v.target);
+    camGoalPos = null; camGoalTarget = null;
+    controls.update();
+  } else {
+    camGoalPos = v.pos.clone();
+    camGoalTarget = v.target.clone();
+  }
+  heroCenterAzimuth = Math.atan2(v.pos.x - v.target.x, v.pos.z - v.target.z);
+  document.querySelectorAll('[data-view]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.view === name);
+  });
+}
+
+// =============================================================================
+// 15. QUALITY APPLICATION, RESIZING & STATS
+// =============================================================================
+function resizeAll() {
+  const w = Math.max(1, window.innerWidth);
+  const h = Math.max(1, window.innerHeight);
+  const preset = QUALITY_PRESETS[activeQuality];
+  const dpr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, preset.dprCap);
+
+  camera.aspect = w / h;
+  if (activeView === 'hero') {
+    camera.fov = getResponsiveHero().fov;
+  }
+  camera.updateProjectionMatrix();
+
+  renderer.setPixelRatio(dpr);
+  renderer.setSize(w, h);
+
+  const pw = Math.max(1, Math.floor(w * dpr));
+  const ph = Math.max(1, Math.floor(h * dpr));
+  sceneHDR.setSize(pw, ph);
+  bloomRT.setSize(Math.max(1, Math.floor(pw / 2)), Math.max(1, Math.floor(ph / 2)));
+  bloomComposer.setSize(Math.max(1, Math.floor(pw / 2)), Math.max(1, Math.floor(ph / 2)));
+  bloomPass.resolution.set(Math.max(1, Math.floor(pw / 2)), Math.max(1, Math.floor(ph / 2)));
+  finalComposer.setSize(pw, ph);
+}
+
+function applyQuality(name) {
+  if (!QUALITY_PRESETS[name]) return;
+  activeQuality = name;
+  const preset = QUALITY_PRESETS[name];
+
+  sunLight.shadow.mapSize.set(preset.shadowSize, preset.shadowSize);
+  if (sunLight.shadow.map) {
+    sunLight.shadow.map.dispose();
+    sunLight.shadow.map = null;
+  }
+
+  reflectionRT.dispose();
+  reflectionRT = new THREE.WebGLRenderTarget(preset.reflSize, preset.reflSize, {
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    depthBuffer: true,
+  });
+  waterMat.uniforms.tReflection.value = reflectionRT.texture;
+  waterMat.uniforms.uReflEnabled.value = preset.enableRefl ? 1.0 : 0.0;
+
+  rebuildTerrain(preset.terrainSegs);
+  buildVegetation(preset);
+  buildMistLayers(preset.mistLayers);
+  resizeAll();
+
+  document.querySelectorAll('[data-quality]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.quality === name);
+  });
+  updateStatsReadout(0, 0);
+}
+
+function estimateVramMB() {
+  const p = QUALITY_PRESETS[activeQuality];
+  const shadowMB = (p.shadowSize * p.shadowSize * 4) / 1048576;
+  const reflMB = (p.reflSize * p.reflSize * 4) / 1048576;
+  const texMB = (512 * 512 * 4 * 1.33 + 256 * 256 * 4 * 3) / 1048576;
+  const geomMB = (terrainGeoStats.vertices * 32 + terrainGeoStats.triangles * 12) / 1048576;
+  return (shadowMB + reflMB + texMB + geomMB + 18).toFixed(1);
+}
+
+function updateStatsReadout(fps, frameMs) {
+  if (!statsVisible) return;
+  const info = renderer.info;
+  document.getElementById('stFps').textContent = fps > 0 ? `${fps.toFixed(0)} fps (${frameMs.toFixed(1)} ms)` : '—';
+  document.getElementById('stQuality').textContent = QUALITY_PRESETS[activeQuality].label;
+  document.getElementById('stDraws').textContent = String(info.render.calls);
+  document.getElementById('stTris').textContent = `${(info.render.triangles / 1000).toFixed(0)}k`;
+  document.getElementById('stTerrain').textContent = `${(terrainGeoStats.triangles / 1000).toFixed(0)}k tris`;
+  const totInst = placementStats.grass + placementStats.flowers + placementStats.stones + placementStats.heroTrees + placementStats.farTrees;
+  document.getElementById('stInstances').textContent = `${(totInst / 1000).toFixed(1)}k`;
+  const p = QUALITY_PRESETS[activeQuality];
+  document.getElementById('stMaps').textContent = `${p.shadowSize} / ${p.reflSize}`;
+  document.getElementById('stVram').textContent = `~${estimateVramMB()} MB`;
+  document.getElementById('stRenderer').textContent = isSoftwareGl ? 'Software WebGL (paced)' : 'Live GPU estimate (not VRAM cap)';
+}
+
+// =============================================================================
+// 16. UI BINDINGS & LIFECYCLE
+// =============================================================================
+mount.appendChild(renderer.domElement);
+
+controls.addEventListener('start', () => {
+  userInteracting = true;
+  camGoalPos = null; camGoalTarget = null;
+  lastInteractionMs = performance.now();
+});
+controls.addEventListener('end', () => {
+  userInteracting = false;
+  lastInteractionMs = performance.now();
+});
+window.addEventListener('resize', resizeAll);
+
+document.querySelectorAll('[data-quality]').forEach((btn) => {
+  btn.addEventListener('click', () => applyQuality(btn.dataset.quality));
+});
+document.querySelectorAll('[data-view]').forEach((btn) => {
+  btn.addEventListener('click', () => setCameraView(btn.dataset.view, false));
+});
+document.getElementById('autoRotateToggle').addEventListener('change', (e) => { autoRotateEnabled = e.target.checked; });
+document.getElementById('fogToggle').addEventListener('change', (e) => {
+  mistEnabled = e.target.checked;
+  sharedUniforms.uMistEnabled.value = mistEnabled ? 1.0 : 0.0;
+  mistGroup.visible = mistEnabled;
+});
+document.getElementById('bloomToggle').addEventListener('change', (e) => { bloomEnabled = e.target.checked; });
+document.getElementById('statsToggle').addEventListener('change', (e) => {
+  statsVisible = e.target.checked;
+  document.getElementById('statsPanel').classList.toggle('visible', statsVisible);
+  updateStatsReadout(smoothFps, lastFrameMs);
+});
+
+const dockShell = document.getElementById('dockShell');
+const dockToggle = document.getElementById('dockToggle');
+const toggleDock = () => {
+  const c = dockShell.classList.toggle('collapsed');
+  dockToggle.textContent = c ? '▴ Show Controls' : '▾ Hide Controls';
+};
+dockToggle.addEventListener('click', toggleDock);
+window.addEventListener('keydown', (e) => { if (e.key === 'h' || e.key === 'H') toggleDock(); });
+
+// =============================================================================
+// 17. ANIMATION LOOP (ZERO PER-FRAME ALLOCATIONS!)
+// =============================================================================
+const clock = new THREE.Clock();
+let frameId = 0;
+let elapsed = 0;
+let smoothFps = 0;
+let lastFrameMs = 0;
+let lastStatsUpdate = 0;
+const _offset = new THREE.Vector3();
+
+function afterDraw(cb) {
+  const gl = renderer.getContext();
+  const sync = gl.fenceSync && gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  gl.flush();
+  const poll = () => {
+    const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+    if (state === gl.UNSIGNALED) {
+      frameId = window.setTimeout(poll, 6);
+    } else {
+      if (sync) gl.deleteSync(sync);
+      frameId = window.setTimeout(cb, 80);
+    }
+  };
+  frameId = window.setTimeout(poll, 6);
+}
+
+function renderFrame() {
+  const t0 = performance.now();
+  const dt = Math.min(clock.getDelta(), 0.05);
+  elapsed += dt;
+  sharedUniforms.uTime.value = elapsed;
+
+  // Gentle rowboat bobbing + dock lantern flicker
+  dockData.boat.rotation.z = Math.sin(elapsed * 1.15) * 0.032;
+  dockData.boat.rotation.x = Math.cos(elapsed * 0.9) * 0.018;
+  dockData.boat.position.y = 0.05 + Math.sin(elapsed * 1.35) * 0.03;
+  for (let i = 0; i < dockData.lanternLights.length; i++) {
+    dockData.lanternLights[i].intensity = 3.0 + Math.sin(elapsed * 6.2 + i * 2.1) * 0.28 + Math.cos(elapsed * 11.4 + i) * 0.14;
+  }
+
+  // Rising waterfall splash spray & drifting chimney smoke
+  for (let i = 0; i < waterfallData.splashSprites.length; i++) {
+    const item = waterfallData.splashSprites[i];
+    item.sp.position.y = item.baseY + Math.sin(elapsed * 0.85 + item.phase) * 0.55;
+    item.sp.position.x = item.baseX + Math.cos(elapsed * 0.52 + item.phase) * 0.45;
+  }
+  for (let i = 0; i < smokeSprites.length; i++) {
+    const sm = smokeSprites[i];
+    const t = (elapsed * 0.14 + sm.phase) % 1.0;
+    sm.s.position.set(
+      cabinData.chimneyTopWorld.x + t * 4.2 + Math.sin(elapsed * 0.7 + sm.phase * 6.0) * 0.4,
+      cabinData.chimneyTopWorld.y + t * 6.8,
+      cabinData.chimneyTopWorld.z - t * 1.4
+    );
+    const sc = 0.85 + t * 3.8;
+    sm.s.scale.set(sc, sc * 0.85, 1);
+    sm.m.opacity = Math.sin(t * Math.PI) * 0.20;
+  }
+
+  // Smooth camera preset transition
+  if (camGoalPos && camGoalTarget) {
+    const k = 1 - Math.exp(-3.4 * dt);
+    camera.position.lerp(camGoalPos, k);
+    controls.target.lerp(camGoalTarget, k);
+    if (camera.position.distanceTo(camGoalPos) < 0.08) {
+      camGoalPos = null; camGoalTarget = null;
+    }
+  } else if (autoRotateEnabled && !userInteracting && (performance.now() - lastInteractionMs) > 4200) {
+    // Slow scenic horizontal sway inside valley azimuth limits (stops during user interaction!)
+    _offset.copy(camera.position).sub(controls.target);
+    const r = Math.hypot(_offset.x, _offset.z);
+    const targetAz = heroCenterAzimuth + Math.sin(elapsed * 0.095) * 0.24;
+    _offset.x = Math.sin(targetAz) * r;
+    _offset.z = Math.cos(targetAz) * r;
+    camera.position.copy(controls.target).add(_offset);
+  }
+  controls.update();
+
+  // Planar lake reflection pass (Technique 7)
+  if (QUALITY_PRESETS[activeQuality].enableRefl && !isSoftwareGl) {
+    updatePlanarReflection(camera, renderer, scene);
+  }
+
+  // Selective bloom + HDR ACES tone-mapped output (Technique 10)
+  const useBloom = bloomEnabled && QUALITY_PRESETS[activeQuality].enableBloom && !isSoftwareGl;
+  if (useBloom) {
+    const prevBg = scene.background;
+    // Pass 1: full scene to HDR target
+    renderer.setRenderTarget(sceneHDR);
+    renderer.clear();
+    renderer.render(scene, camera);
+
+    // Pass 2: ONLY selective bloom emitters (cabin windows & dock lanterns) -> UnrealBloomPass
+    scene.background = _bloomBlackBg;
+    scene.traverse(darkenNonBloomed);
+    bloomComposer.render();
+    scene.traverse(restoreMaterials);
+    savedMaterials.clear();
+    restoreSprites();
+    scene.background = prevBg;
+
+    // Pass 3: composite base + actual bloom output buffer -> ACESFilmic + split grade + sRGB
+    compositePass.uniforms.tBloom.value = bloomComposer.readBuffer.texture;
+    renderer.setRenderTarget(null);
+    compositePass.uniforms.uBloomStrength.value = 0.72;
+    finalComposer.render();
+  } else {
+    renderer.setRenderTarget(null);
+    renderer.render(scene, camera);
+  }
+
+  lastFrameMs = performance.now() - t0;
+  const instFps = dt > 0.001 ? 1 / dt : 60;
+  smoothFps = smoothFps === 0 ? instFps : lerp(smoothFps, instFps, 0.08);
+  if (statsVisible && performance.now() - lastStatsUpdate > 350) {
+    lastStatsUpdate = performance.now();
+    updateStatsReadout(smoothFps, lastFrameMs);
+  }
+
+  if (isSoftwareGl) afterDraw(renderFrame);
+  else frameId = requestAnimationFrame(renderFrame);
+}
+
+// Clean disposal hook
+window.addEventListener('beforeunload', () => {
+  cancelAnimationFrame(frameId);
+  clearTimeout(frameId);
+  clearVegetation();
+  if (terrainMesh) terrainMesh.geometry.dispose();
+  reflectionRT.dispose();
+  sceneHDR.dispose();
+  bloomRT.dispose();
+  bloomComposer.dispose();
+  finalComposer.dispose();
+  ownedDisposables.forEach((d) => d.dispose());
+  controls.dispose();
+  renderer.dispose();
+});
+
+// Boot scene!
+setTimeout(() => {
+  applyQuality(activeQuality);
+  setCameraView('hero', true);
+  loadingBanner.classList.add('hidden');
+  renderFrame();
+}, 16);
+</script>
+</body>
+</html>

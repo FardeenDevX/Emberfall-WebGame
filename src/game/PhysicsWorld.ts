@@ -37,15 +37,15 @@ export class PhysicsWorld {
   private colliders = new Map<number, RAPIER.Collider>();
   private colliderTags = new Map<number, StaticColliderTag>();
   private scratchRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
+  private groundColliderHandle: number;
   private grounded = true;
   private disposed = false;
 
   private constructor(world: RAPIER.World) {
     this.world = world;
 
-    // Permanent ground plane collider (top surface at y = 0).
-    // Power-of-2 half-extent (128m -> 256x256m) covers the 220m world cleanly while avoiding
-    // Rapier GJK/EPA floating-point micro-stalls during horizontal character sliding/dashing.
+    // Initial flat ground plane collider (top surface at y = 0).
+    // VillageWorld replaces this with a vertex-matched Rapier heightfield via setTerrainHeightfield().
     const groundHalfExtent = Math.max(128, Math.ceil(GAME_CONFIG.world.size * 0.5 / 64) * 64);
     const groundBody = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0));
     const groundCol = world.createCollider(
@@ -56,6 +56,8 @@ export class PhysicsWorld {
       groundBody
     );
     this.colliders.set(groundCol.handle, groundCol);
+    this.groundColliderHandle = groundCol.handle;
+    this.colliderTags.set(groundCol.handle, { kind: 'ground', propName: 'Terrain' });
 
     // Kinematic capsule character controller for the player wizard
     const sp = GAME_CONFIG.world.spawnPosition;
@@ -69,11 +71,51 @@ export class PhysicsWorld {
     this.charCollider = world.createCollider(colDesc, this.charBody);
 
     this.controller = world.createCharacterController(0.02);
-    this.controller.setMaxSlopeClimbAngle((45 * Math.PI) / 180);
-    this.controller.setMinSlopeSlideAngle((30 * Math.PI) / 180);
+    this.controller.setMaxSlopeClimbAngle((48 * Math.PI) / 180);
+    this.controller.setMinSlopeSlideAngle((35 * Math.PI) / 180);
     this.controller.enableAutostep(0.42, 0.18, true);
-    this.controller.enableSnapToGround(0.35);
+    this.controller.enableSnapToGround(0.45);
     this.controller.setApplyImpulsesToDynamicBodies(false);
+  }
+
+  /**
+   * Replaces the initial flat ground collider with a Rapier heightfield sampled from the
+   * exact same height function used to displace the visual terrain mesh.
+   * Rapier stores heights column-major with col along X and row along Z.
+   */
+  public setTerrainHeightfield(
+    size: number,
+    segments: number,
+    heightFn: (x: number, z: number) => number
+  ): number {
+    if (this.groundColliderHandle >= 0) {
+      this.removeCollider(this.groundColliderHandle);
+      this.groundColliderHandle = -1;
+    }
+
+    const count = segments + 1;
+    const heights = new Float32Array(count * count);
+    for (let col = 0; col < count; col += 1) {
+      const x = (col / segments - 0.5) * size;
+      for (let row = 0; row < count; row += 1) {
+        const z = (row / segments - 0.5) * size;
+        heights[col * count + row] = heightFn(x, z);
+      }
+    }
+
+    const body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    const col = this.world.createCollider(
+      RAPIER.ColliderDesc.heightfield(segments, segments, heights, { x: size, y: 1, z: size })
+        .setCollisionGroups(GROUP_STATIC_WORLD)
+        .setFriction(0.85)
+        .setRestitution(0.15),
+      body
+    );
+    this.colliders.set(col.handle, col);
+    this.groundColliderHandle = col.handle;
+    this.colliderTags.set(col.handle, { kind: 'ground', propName: 'Terrain Heightfield' });
+    this.world.step();
+    return col.handle;
   }
 
   public static async create(): Promise<PhysicsWorld> {

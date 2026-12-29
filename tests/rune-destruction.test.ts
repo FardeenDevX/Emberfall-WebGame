@@ -1407,12 +1407,12 @@ async function runTests() {
     effectDebris.update(0.5);
     assert.equal(
       scorchMaterial.opacity,
-      0.9,
+      0.56,
       "Scorch decal does not brighten before its fade period",
     );
     effectDebris.update(2.5);
     assert.ok(
-      scorchMaterial.opacity > 0 && scorchMaterial.opacity < 0.9,
+      scorchMaterial.opacity > 0 && scorchMaterial.opacity < 0.56,
       "Scorch decal fades after its initial hold",
     );
     effectDebris.update(3.1);

@@ -1,0 +1,920 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Emberfall — Two-Storey Merchant House Prototype</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #151c25;
+    --surface: rgba(18, 24, 33, 0.92);
+    --border: rgba(145, 168, 194, 0.22);
+    --border-strong: rgba(214, 166, 108, 0.48);
+    --text: #edf2f7;
+    --muted: #9fb0c2;
+    --accent: #e09a52;
+    --good: #8ed1a4;
+    --warn: #e9c47c;
+    --err: #ff9c9c;
+    font-family: Inter, "Segoe UI", system-ui, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+  }
+  #canvasMount {
+    position: fixed;
+    inset: 0;
+    background: #1a212b;
+  }
+  #canvasMount canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .badge {
+    position: fixed;
+    top: 14px;
+    left: 14px;
+    max-width: min(440px, calc(100vw - 28px));
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+    z-index: 10;
+  }
+  .badge h1 {
+    margin: 0 0 2px;
+    font-size: 15px;
+    font-weight: 650;
+    letter-spacing: 0.01em;
+  }
+  .badge .sub {
+    margin: 0 0 8px;
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+  .stats-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    padding-top: 7px;
+    border-top: 1px solid rgba(145, 168, 194, 0.14);
+    font-variant-numeric: tabular-nums;
+  }
+  .stat { display: flex; flex-direction: column; min-width: 52px; }
+  .stat strong { font-size: 13px; font-weight: 650; line-height: 1.15; }
+  .stat span { font-size: 9.5px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+  .status-line {
+    margin-top: 7px;
+    font-size: 11px;
+    line-height: 1.35;
+    color: var(--warn);
+    white-space: pre-wrap;
+  }
+  .status-line.ok { color: var(--good); }
+  .status-line.error { color: var(--err); }
+
+  .dock-shell {
+    position: fixed;
+    bottom: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: min(1080px, 96vw);
+    width: max-content;
+    z-index: 12;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .dock-shell.collapsed { transform: translate(-50%, calc(100% - 28px)); }
+  .dock-handle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-bottom: 0;
+    border-radius: 8px 8px 0 0;
+    cursor: pointer;
+  }
+  .dock-handle:hover { color: var(--text); border-color: var(--border-strong); }
+  .dock {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px 12px;
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    background: var(--surface);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+  }
+  .dock-group { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 10px; }
+  .divider { width: 1px; height: 22px; background: rgba(145, 168, 194, 0.2); }
+  label.toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11.2px;
+    color: var(--text);
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+  }
+  label.toggle input { accent-color: var(--accent); margin: 0; cursor: pointer; }
+  button.btn {
+    background: #233040;
+    color: var(--text);
+    border: 1px solid rgba(145, 168, 194, 0.28);
+    border-radius: 7px;
+    padding: 5px 9px;
+    font: inherit;
+    font-size: 11.2px;
+    font-weight: 550;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  button.btn:hover { background: #2d3e52; border-color: var(--border-strong); }
+  button.btn:disabled { opacity: 0.45; cursor: wait; }
+  button.btn.primary { border-color: var(--border-strong); color: #ffe2bd; }
+  .controls-hint { font-size: 10px; color: var(--muted); white-space: nowrap; }
+  @media (max-width: 780px) {
+    .divider { display: none; }
+    .badge { top: 8px; left: 8px; padding: 8px 10px; }
+    .dock { padding: 8px 10px; gap: 6px 9px; }
+  }
+</style>
+<script type="importmap">
+{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="canvasMount" aria-label="3D Two-Storey Merchant House Viewport"></div>
+
+<section class="badge" aria-label="Merchant House Info and Statistics">
+  <h1>Emberfall — Two-Storey Merchant House</h1>
+  <p class="sub">Isolated MegaKit prototype · 8 × 8 m two-storey · L-balcony &amp; stair · dormers · awning · vines</p>
+  <div class="stats-row">
+    <div class="stat"><strong id="statDrawCalls">—</strong><span>Draw calls</span></div>
+    <div class="stat"><strong id="statTriangles">—</strong><span>Triangles</span></div>
+    <div class="stat"><strong id="statGeos">—</strong><span>Geometries</span></div>
+    <div class="stat"><strong id="statTextures">—</strong><span>Textures</span></div>
+    <div class="stat"><strong id="statPieces">—</strong><span>Pieces</span></div>
+    <div class="stat"><strong id="statAssets">0/29</strong><span>Loaded</span></div>
+  </div>
+  <div id="status" class="status-line">Initializing isolated Three.js preview…</div>
+</section>
+
+<div id="dockShell" class="dock-shell">
+  <button id="dockToggle" class="dock-handle" type="button" title="Toggle Controls (H)">▾ Hide Controls</button>
+  <div class="dock" role="toolbar" aria-label="Merchant House Prototype Controls">
+    <div class="dock-group">
+      <label class="toggle"><input id="roofToggle" type="checkbox" checked> Roof &amp; Dormers</label>
+      <label class="toggle"><input id="upperToggle" type="checkbox" checked> Upper Storey</label>
+      <label class="toggle"><input id="balconyToggle" type="checkbox" checked> Balcony &amp; Stair</label>
+      <label class="toggle"><input id="awningToggle" type="checkbox" checked> Awning</label>
+      <label class="toggle"><input id="chimneyToggle" type="checkbox" checked> Chimney</label>
+      <label class="toggle"><input id="windowToggle" type="checkbox" checked> Windows</label>
+      <label class="toggle"><input id="shutterToggle" type="checkbox" checked> Shutters</label>
+      <label class="toggle"><input id="vineToggle" type="checkbox" checked> Vines &amp; Trim</label>
+      <label class="toggle"><input id="boundsToggle" type="checkbox"> Bounds</label>
+      <label class="toggle"><input id="gridToggle" type="checkbox" checked> Grid</label>
+    </div>
+    <div class="divider"></div>
+    <div class="dock-group">
+      <button id="viewHero" class="btn primary" type="button">Hero</button>
+      <button id="viewBalcony" class="btn" type="button">Balcony/Stair</button>
+      <button id="viewAwning" class="btn" type="button">Market Side</button>
+      <button id="viewRear" class="btn" type="button">Rear</button>
+      <button id="fitBtn" class="btn" type="button">Fit</button>
+      <button id="rebuildBtn" class="btn" type="button" disabled>Rebuild</button>
+    </div>
+    <span class="controls-hint">Drag: orbit · Wheel: zoom · Right-drag: pan · H: HUD</span>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const ROOT = '/dev-assets/medieval-village-megakit-standard/glTF/';
+
+const FILES = {
+  floorBrick: 'Floor_Brick.gltf',
+  floorWood: 'Floor_WoodDark.gltf',
+  wallBrick: 'Wall_UnevenBrick_Straight.gltf',
+  wallBrickDoor: 'Wall_UnevenBrick_Door_Flat.gltf',
+  wallBrickWin: 'Wall_UnevenBrick_Window_Wide_Flat.gltf',
+  wallPlaster: 'Wall_Plaster_Straight.gltf',
+  wallPlasterDoor: 'Wall_Plaster_Door_Flat.gltf',
+  wallPlasterWin: 'Wall_Plaster_Window_Wide_Flat.gltf',
+  cornerBrick: 'Corner_ExteriorWide_Brick.gltf',
+  cornerWood: 'Corner_Exterior_Wood.gltf',
+  doorFrameBrick: 'DoorFrame_Flat_Brick.gltf',
+  doorFrameWood: 'DoorFrame_Flat_WoodDark.gltf',
+  door: 'Door_1_Flat.gltf',
+  window: 'Window_Wide_Flat1.gltf',
+  shutters: 'WindowShutters_Wide_Flat_Closed.gltf',
+  balconyStraight: 'Balcony_Cross_Straight.gltf',
+  balconyCorner: 'Balcony_Cross_Corner.gltf',
+  stair: 'Stair_Interior_Rails.gltf',
+  roofMain: 'Roof_RoundTiles_8x8.gltf',
+  dormer: 'Roof_Dormer_RoundTile.gltf',
+  gable: 'Roof_Front_Brick4.gltf',
+  supports: 'Roof_FrontSupports.gltf',
+  awningL: 'Roof_Wooden_2x1_L.gltf',
+  awningC: 'Roof_Wooden_2x1_Center.gltf',
+  awningR: 'Roof_Wooden_2x1_R.gltf',
+  chimney: 'Prop_Chimney.gltf',
+  chimney2: 'Prop_Chimney2.gltf',
+  vine1: 'Prop_Vine1.gltf',
+  vine2: 'Prop_Vine2.gltf'
+};
+
+// Single source of truth for exact placements (parsed by automated Python validation).
+/* MERCHANT_PLACEMENTS_START */
+const PLACEMENTS = [
+  // Ground brick floors: 4x4 interior (8x8 m) + front entry apron + east stair landing patio + west market arcade
+  { id: 'GF-01', asset: 'floorBrick', layer: 'groundFloors', pos: [-3, 0, -3], rotY: 0, scale: [1, 1, 1], role: 'Ground hall brick floor' },
+  { id: 'GF-02', asset: 'floorBrick', layer: 'groundFloors', pos: [-1, 0, -3], rotY: 0, scale: [1, 1, 1], role: 'Ground hall brick floor' },
+  { id: 'GF-03', asset: 'floorBrick', layer: 'groundFloors', pos: [1, 0, -3], rotY: 0, scale: [1, 1, 1], role: 'Ground hall brick floor' },
+  { id: 'GF-04', asset: 'floorBrick', layer: 'groundFloors', pos: [3, 0, -3], rotY: 0, scale: [1, 1, 1], role: 'Ground hall brick floor' },
+  { id: 'GF-05', asset: 'floorBrick', layer: 'groundFloors', pos: [-3, 0, -1], rotY: 0, scale: [1, 1, 1], role: 'Ground hall brick floor' },
+  { id: 'GF-06', asset: 'floorBrick', layer: 'groundFloors', pos: [-1, 0, -1], rotY: 0, scale: [1, 1, 1], role: 'Ground hall brick floor' },
+  { id: 'GF-07', asset: 'floorBrick', layer: 'groundFloors', pos: [1, 0, -1], rotY: 0, scale: [1, 1, 1], role: 'Ground hall brick floor' },
+  { id: 'GF-08', asset: 'floorBrick', layer: 'groundFloors', pos: [3, 0, -1], rotY: 0, scale: [1, 1, 1], role: 'Ground hall brick floor' },
+  { id: 'GF-09', asset: 'floorBrick', layer: 'groundFloors', pos: [-3, 0, 1], rotY: 0, scale: [1, 1, 1], role: 'Ground hall brick floor' },
+  { id: 'GF-10', asset: 'floorBrick', layer: 'groundFloors', pos: [-1, 0, 1], rotY: 0, scale: [1, 1, 1], role: 'Ground hall brick floor' },
+  { id: 'GF-11', asset: 'floorBrick', layer: 'groundFloors', pos: [1, 0, 1], rotY: 0, scale: [1, 1, 1], role: 'Ground hall brick floor' },
+  { id: 'GF-12', asset: 'floorBrick', layer: 'groundFloors', pos: [3, 0, 1], rotY: 0, scale: [1, 1, 1], role: 'Ground hall brick floor' },
+  { id: 'GF-13', asset: 'floorBrick', layer: 'groundFloors', pos: [-3, 0, 3], rotY: 0, scale: [1, 1, 1], role: 'Ground hall brick floor' },
+  { id: 'GF-14', asset: 'floorBrick', layer: 'groundFloors', pos: [-1, 0, 3], rotY: 0, scale: [1, 1, 1], role: 'Ground hall brick floor' },
+  { id: 'GF-15', asset: 'floorBrick', layer: 'groundFloors', pos: [1, 0, 3], rotY: 0, scale: [1, 1, 1], role: 'Ground hall brick floor' },
+  { id: 'GF-16', asset: 'floorBrick', layer: 'groundFloors', pos: [3, 0, 3], rotY: 0, scale: [1, 1, 1], role: 'Ground hall brick floor' },
+  // Front covered porch apron under balcony
+  { id: 'GF-F1', asset: 'floorBrick', layer: 'groundFloors', pos: [-1, 0, 5], rotY: 0, scale: [1, 1, 1], role: 'Front entry apron' },
+  { id: 'GF-F2', asset: 'floorBrick', layer: 'groundFloors', pos: [1, 0, 5], rotY: 0, scale: [1, 1, 1], role: 'Front entry apron' },
+  { id: 'GF-F3', asset: 'floorBrick', layer: 'groundFloors', pos: [3, 0, 5], rotY: 0, scale: [1, 1, 1], role: 'Front entry apron' },
+  // East stair patio & under-balcony walkway
+  { id: 'GF-E1', asset: 'floorBrick', layer: 'groundFloors', pos: [5, 0, 5], rotY: 0, scale: [1, 1, 1], role: 'East balcony corner pad' },
+  { id: 'GF-E2', asset: 'floorBrick', layer: 'groundFloors', pos: [5, 0, 3], rotY: 0, scale: [1, 1, 1], role: 'East landing pad' },
+  { id: 'GF-E3', asset: 'floorBrick', layer: 'groundFloors', pos: [5, 0, 1], rotY: 0, scale: [1, 1, 1], role: 'East stair walkway' },
+  { id: 'GF-E4', asset: 'floorBrick', layer: 'groundFloors', pos: [5, 0, -1], rotY: 0, scale: [1, 1, 1], role: 'East stair walkway' },
+  { id: 'GF-E5', asset: 'floorBrick', layer: 'groundFloors', pos: [5, 0, -3], rotY: 0, scale: [1, 1, 1], role: 'East stair entry pad' },
+  // West market arcade walkway beneath wooden shingle awning
+  { id: 'GF-W1', asset: 'floorBrick', layer: 'groundFloors', pos: [-5, 0, -3], rotY: 0, scale: [1, 1, 1], role: 'West market arcade paving' },
+  { id: 'GF-W2', asset: 'floorBrick', layer: 'groundFloors', pos: [-5, 0, -1], rotY: 0, scale: [1, 1, 1], role: 'West market arcade paving' },
+  { id: 'GF-W3', asset: 'floorBrick', layer: 'groundFloors', pos: [-5, 0, 1], rotY: 0, scale: [1, 1, 1], role: 'West market arcade paving' },
+  { id: 'GF-W4', asset: 'floorBrick', layer: 'groundFloors', pos: [-5, 0, 3], rotY: 0, scale: [1, 1, 1], role: 'West market arcade paving' },
+
+  // Ground-storey uneven-brick walls (Y = 0..3 m)
+  { id: 'W1-F1', asset: 'wallBrickWin', layer: 'lowerWalls', pos: [-3, 0, 4], rotY: 0, scale: [1, 1, 1], role: 'Ground shop display window' },
+  { id: 'W1-F2', asset: 'wallBrickDoor', layer: 'lowerWalls', pos: [-1, 0, 4], rotY: 0, scale: [1, 1, 1], role: 'Ground main merchant door' },
+  { id: 'W1-F3', asset: 'wallBrickWin', layer: 'lowerWalls', pos: [1, 0, 4], rotY: 0, scale: [1, 1, 1], role: 'Ground shuttered storeroom window' },
+  { id: 'W1-F4', asset: 'wallBrick', layer: 'lowerWalls', pos: [3, 0, 4], rotY: 0, scale: [1, 1, 1], role: 'Ground solid brick pier' },
+  { id: 'W1-E1', asset: 'wallBrickWin', layer: 'lowerWalls', pos: [4, 0, 3], rotY: 1.5707963, scale: [1, 1, 1], role: 'Ground east window' },
+  { id: 'W1-E2', asset: 'wallBrick', layer: 'lowerWalls', pos: [4, 0, 1], rotY: 1.5707963, scale: [1, 1, 1], role: 'Ground east stair wall' },
+  { id: 'W1-E3', asset: 'wallBrick', layer: 'lowerWalls', pos: [4, 0, -1], rotY: 1.5707963, scale: [1, 1, 1], role: 'Ground east stair wall' },
+  { id: 'W1-E4', asset: 'wallBrick', layer: 'lowerWalls', pos: [4, 0, -3], rotY: 1.5707963, scale: [1, 1, 1], role: 'Ground east solid wall' },
+  { id: 'W1-R1', asset: 'wallBrick', layer: 'lowerWalls', pos: [3, 0, -4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Ground rear solid wall' },
+  { id: 'W1-R2', asset: 'wallBrickDoor', layer: 'lowerWalls', pos: [1, 0, -4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Ground rear service door' },
+  { id: 'W1-R3', asset: 'wallBrick', layer: 'lowerWalls', pos: [-1, 0, -4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Ground rear hearth wall' },
+  { id: 'W1-R4', asset: 'wallBrickWin', layer: 'lowerWalls', pos: [-3, 0, -4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Ground rear window' },
+  { id: 'W1-W1', asset: 'wallBrick', layer: 'lowerWalls', pos: [-4, 0, -3], rotY: -1.5707963, scale: [1, 1, 1], role: 'Ground west hearth wall' },
+  { id: 'W1-W2', asset: 'wallBrickWin', layer: 'lowerWalls', pos: [-4, 0, -1], rotY: -1.5707963, scale: [1, 1, 1], role: 'Ground market stall window' },
+  { id: 'W1-W3', asset: 'wallBrickWin', layer: 'lowerWalls', pos: [-4, 0, 1], rotY: -1.5707963, scale: [1, 1, 1], role: 'Ground market stall window' },
+  { id: 'W1-W4', asset: 'wallBrick', layer: 'lowerWalls', pos: [-4, 0, 3], rotY: -1.5707963, scale: [1, 1, 1], role: 'Ground west solid wall' },
+
+  // Ground stone corner quoins
+  { id: 'C1-NE', asset: 'cornerBrick', layer: 'trim', pos: [4, 0, -4], rotY: 0, scale: [1, 1, 1], role: 'Lower NE stone quoin' },
+  { id: 'C1-SE', asset: 'cornerBrick', layer: 'trim', pos: [4, 0, 4], rotY: -1.5707963, scale: [1, 1, 1], role: 'Lower SE stone quoin' },
+  { id: 'C1-SW', asset: 'cornerBrick', layer: 'trim', pos: [-4, 0, 4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Lower SW stone quoin' },
+  { id: 'C1-NW', asset: 'cornerBrick', layer: 'trim', pos: [-4, 0, -4], rotY: 1.5707963, scale: [1, 1, 1], role: 'Lower NW stone quoin' },
+
+  // Ground door frames & doors
+  { id: 'DF1-F', asset: 'doorFrameBrick', layer: 'lowerOpenings', pos: [-1, 0, 4], rotY: 0, scale: [1, 1, 1], role: 'Ground front stone surround' },
+  { id: 'DR1-F', asset: 'door', layer: 'lowerOpenings', pos: [-1.5123, 0, 3.94], rotY: 0, scale: [1, 1, 1], role: 'Ground front timber door' },
+  { id: 'DF1-R', asset: 'doorFrameBrick', layer: 'lowerOpenings', pos: [1, 0, -4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Ground rear stone surround' },
+  { id: 'DR1-R', asset: 'door', layer: 'lowerOpenings', pos: [1.5123, 0, -3.94], rotY: 3.1415927, scale: [1, 1, 1], role: 'Ground rear service door' },
+
+  // Upper-storey wood floor (4x4 interior hall at Y = 3.00 m)
+  { id: 'UF-01', asset: 'floorWood', layer: 'upperStorey', pos: [-3, 3, -3], rotY: 0, scale: [1, 1, 1], role: 'Upper interior wood floor' },
+  { id: 'UF-02', asset: 'floorWood', layer: 'upperStorey', pos: [-1, 3, -3], rotY: 0, scale: [1, 1, 1], role: 'Upper interior wood floor' },
+  { id: 'UF-03', asset: 'floorWood', layer: 'upperStorey', pos: [1, 3, -3], rotY: 0, scale: [1, 1, 1], role: 'Upper interior wood floor' },
+  { id: 'UF-04', asset: 'floorWood', layer: 'upperStorey', pos: [3, 3, -3], rotY: 0, scale: [1, 1, 1], role: 'Upper interior wood floor' },
+  { id: 'UF-05', asset: 'floorWood', layer: 'upperStorey', pos: [-3, 3, -1], rotY: 0, scale: [1, 1, 1], role: 'Upper interior wood floor' },
+  { id: 'UF-06', asset: 'floorWood', layer: 'upperStorey', pos: [-1, 3, -1], rotY: 0, scale: [1, 1, 1], role: 'Upper interior wood floor' },
+  { id: 'UF-07', asset: 'floorWood', layer: 'upperStorey', pos: [1, 3, -1], rotY: 0, scale: [1, 1, 1], role: 'Upper interior wood floor' },
+  { id: 'UF-08', asset: 'floorWood', layer: 'upperStorey', pos: [3, 3, -1], rotY: 0, scale: [1, 1, 1], role: 'Upper interior wood floor' },
+  { id: 'UF-09', asset: 'floorWood', layer: 'upperStorey', pos: [-3, 3, 1], rotY: 0, scale: [1, 1, 1], role: 'Upper interior wood floor' },
+  { id: 'UF-10', asset: 'floorWood', layer: 'upperStorey', pos: [-1, 3, 1], rotY: 0, scale: [1, 1, 1], role: 'Upper interior wood floor' },
+  { id: 'UF-11', asset: 'floorWood', layer: 'upperStorey', pos: [1, 3, 1], rotY: 0, scale: [1, 1, 1], role: 'Upper interior wood floor' },
+  { id: 'UF-12', asset: 'floorWood', layer: 'upperStorey', pos: [3, 3, 1], rotY: 0, scale: [1, 1, 1], role: 'Upper interior wood floor' },
+  { id: 'UF-13', asset: 'floorWood', layer: 'upperStorey', pos: [-3, 3, 3], rotY: 0, scale: [1, 1, 1], role: 'Upper interior wood floor' },
+  { id: 'UF-14', asset: 'floorWood', layer: 'upperStorey', pos: [-1, 3, 3], rotY: 0, scale: [1, 1, 1], role: 'Upper interior wood floor' },
+  { id: 'UF-15', asset: 'floorWood', layer: 'upperStorey', pos: [1, 3, 3], rotY: 0, scale: [1, 1, 1], role: 'Upper interior wood floor' },
+  { id: 'UF-16', asset: 'floorWood', layer: 'upperStorey', pos: [3, 3, 3], rotY: 0, scale: [1, 1, 1], role: 'Upper interior wood floor' },
+
+  // Upper-storey timber-and-plaster walls (Y = 3..6 m)
+  { id: 'W2-F1', asset: 'wallPlasterWin', layer: 'upperStorey', pos: [-3, 3, 4], rotY: 0, scale: [1, 1, 1], role: 'Upper front shuttered window' },
+  { id: 'W2-F2', asset: 'wallPlasterWin', layer: 'upperStorey', pos: [-1, 3, 4], rotY: 0, scale: [1, 1, 1], role: 'Upper front balcony window' },
+  { id: 'W2-F3', asset: 'wallPlasterDoor', layer: 'upperStorey', pos: [1, 3, 4], rotY: 0, scale: [1, 1, 1], role: 'Upper balcony access door' },
+  { id: 'W2-F4', asset: 'wallPlasterWin', layer: 'upperStorey', pos: [3, 3, 4], rotY: 0, scale: [1, 1, 1], role: 'Upper front corner window' },
+  { id: 'W2-E1', asset: 'wallPlasterWin', layer: 'upperStorey', pos: [4, 3, 3], rotY: 1.5707963, scale: [1, 1, 1], role: 'Upper east landing window' },
+  { id: 'W2-E2', asset: 'wallPlaster', layer: 'upperStorey', pos: [4, 3, 1], rotY: 1.5707963, scale: [1, 1, 1], role: 'Upper east plaster wall' },
+  { id: 'W2-E3', asset: 'wallPlasterWin', layer: 'upperStorey', pos: [4, 3, -1], rotY: 1.5707963, scale: [1, 1, 1], role: 'Upper east shuttered window' },
+  { id: 'W2-E4', asset: 'wallPlaster', layer: 'upperStorey', pos: [4, 3, -3], rotY: 1.5707963, scale: [1, 1, 1], role: 'Upper east plaster wall' },
+  { id: 'W2-R1', asset: 'wallPlaster', layer: 'upperStorey', pos: [3, 3, -4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Upper rear plaster wall' },
+  { id: 'W2-R2', asset: 'wallPlasterWin', layer: 'upperStorey', pos: [1, 3, -4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Upper rear window' },
+  { id: 'W2-R3', asset: 'wallPlaster', layer: 'upperStorey', pos: [-1, 3, -4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Upper rear plaster wall' },
+  { id: 'W2-R4', asset: 'wallPlasterWin', layer: 'upperStorey', pos: [-3, 3, -4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Upper rear shuttered window' },
+  { id: 'W2-W1', asset: 'wallPlaster', layer: 'upperStorey', pos: [-4, 3, -3], rotY: -1.5707963, scale: [1, 1, 1], role: 'Upper west plaster wall' },
+  { id: 'W2-W2', asset: 'wallPlasterWin', layer: 'upperStorey', pos: [-4, 3, -1], rotY: -1.5707963, scale: [1, 1, 1], role: 'Upper west window' },
+  { id: 'W2-W3', asset: 'wallPlasterWin', layer: 'upperStorey', pos: [-4, 3, 1], rotY: -1.5707963, scale: [1, 1, 1], role: 'Upper west shuttered window' },
+  { id: 'W2-W4', asset: 'wallPlaster', layer: 'upperStorey', pos: [-4, 3, 3], rotY: -1.5707963, scale: [1, 1, 1], role: 'Upper west plaster wall' },
+
+  // Upper timber corner trims + balcony door frame & leaf
+  { id: 'C2-NE', asset: 'cornerWood', layer: 'trim', pos: [4, 3, -4], rotY: 0, scale: [1, 1, 1], role: 'Upper NE timber corner' },
+  { id: 'C2-SE', asset: 'cornerWood', layer: 'trim', pos: [4, 3, 4], rotY: 0, scale: [1, 1, 1], role: 'Upper SE timber corner' },
+  { id: 'C2-SW', asset: 'cornerWood', layer: 'trim', pos: [-4, 3, 4], rotY: 0, scale: [1, 1, 1], role: 'Upper SW timber corner' },
+  { id: 'C2-NW', asset: 'cornerWood', layer: 'trim', pos: [-4, 3, -4], rotY: 0, scale: [1, 1, 1], role: 'Upper NW timber corner' },
+  { id: 'DF2-F', asset: 'doorFrameWood', layer: 'upperStorey', pos: [1, 3, 4], rotY: 0, scale: [1, 1, 1], role: 'Upper balcony door frame' },
+  { id: 'DR2-F', asset: 'door', layer: 'upperStorey', pos: [0.4877, 3, 3.94], rotY: 0, scale: [1, 1, 1], role: 'Upper balcony timber door' },
+
+  // Projecting L-shaped wooden balcony deck (Y = 3.00 m), 4 grounded support posts, cross-braced railings, & exterior stair
+  { id: 'BK-D1', asset: 'floorWood', layer: 'balcony', pos: [-1, 3, 5], rotY: 0, scale: [1, 1, 1], role: 'Balcony deck (front left)' },
+  { id: 'BK-D2', asset: 'floorWood', layer: 'balcony', pos: [1, 3, 5], rotY: 0, scale: [1, 1, 1], role: 'Balcony deck (front door)' },
+  { id: 'BK-D3', asset: 'floorWood', layer: 'balcony', pos: [3, 3, 5], rotY: 0, scale: [1, 1, 1], role: 'Balcony deck (front right)' },
+  { id: 'BK-D4', asset: 'floorWood', layer: 'balcony', pos: [5, 3, 5], rotY: 0, scale: [1, 1, 1], role: 'Balcony deck (SE corner)' },
+  { id: 'BK-D5', asset: 'floorWood', layer: 'balcony', pos: [5, 3, 3], rotY: 0, scale: [1, 1, 1], role: 'Balcony stair landing deck' },
+  // Grounded structural timber posts holding up projecting balcony outer corners (Y = 0..3 m)
+  { id: 'BK-P1', asset: 'cornerWood', layer: 'balcony', pos: [-1.89, 0, 5.88], rotY: 0, scale: [1, 1, 1], role: 'Balcony support post SW' },
+  { id: 'BK-P2', asset: 'cornerWood', layer: 'balcony', pos: [1.95, 0, 5.88], rotY: 0, scale: [1, 1, 1], role: 'Balcony support post mid' },
+  { id: 'BK-P3', asset: 'cornerWood', layer: 'balcony', pos: [5.89, 0, 5.88], rotY: 0, scale: [1, 1, 1], role: 'Balcony support post SE' },
+  { id: 'BK-P4', asset: 'cornerWood', layer: 'balcony', pos: [5.89, 0, 2.12], rotY: 0, scale: [1, 1, 1], role: 'Balcony stair-landing post' },
+  // Cross-braced balcony railings (north edge of BK-D5 left open for stair arrival!)
+  { id: 'BL-C1', asset: 'balconyCorner', layer: 'balcony', pos: [-1, 3, 5], rotY: 3.1415927, scale: [1, 1, 1], role: 'Balcony west+front corner rail' },
+  { id: 'BL-S1', asset: 'balconyStraight', layer: 'balcony', pos: [1, 3, 5], rotY: 0, scale: [1, 1, 1], role: 'Balcony front straight rail' },
+  { id: 'BL-S2', asset: 'balconyStraight', layer: 'balcony', pos: [3, 3, 5], rotY: 0, scale: [1, 1, 1], role: 'Balcony front straight rail' },
+  { id: 'BL-C2', asset: 'balconyCorner', layer: 'balcony', pos: [5, 3, 5], rotY: -1.5707963, scale: [1, 1, 1], role: 'Balcony SE corner rail' },
+  { id: 'BL-S3', asset: 'balconyStraight', layer: 'balcony', pos: [5, 3, 3], rotY: 1.5707963, scale: [1, 1, 1], role: 'Balcony east landing rail' },
+  // Exterior wooden staircase with handrails climbing from Z=-2.56 up to Z=+2.00 balcony landing (top tread Y=2.996 m!)
+  { id: 'ST-01', asset: 'stair', layer: 'balcony', pos: [5, 0.06, -2.32], rotY: 3.1415927, scale: [1, 1, 1], role: 'Exterior staircase to balcony' },
+
+  // Cantilevered wooden shingle market awning on west facade (6.26 m wide × 1.56 m projection over west brick walkway; Y=2.75 clears ground window tops 2.524 & upper sills 3.944)
+  { id: 'AW-L', asset: 'awningL', layer: 'awning', pos: [-4, 2.75, -2], rotY: -1.5707963, scale: [1, 1, 1], role: 'West market awning (north end)' },
+  { id: 'AW-C1', asset: 'awningC', layer: 'awning', pos: [-4, 2.75, 0], rotY: -1.5707963, scale: [1, 1, 1], role: 'West market awning (center)' },
+  { id: 'AW-R', asset: 'awningR', layer: 'awning', pos: [-4, 2.75, 2], rotY: -1.5707963, scale: [1, 1, 1], role: 'West market awning (south end)' },
+
+  // Windows (6 ground + 9 upper = 15 total wide windows)
+  { id: 'W1N-F1', asset: 'window', layer: 'windows', pos: [-3, 0, 4], rotY: 0, scale: [1, 1, 1], role: 'Ground shop display window' },
+  { id: 'W1N-F3', asset: 'window', layer: 'windows', pos: [1, 0, 4], rotY: 0, scale: [1, 1, 1], role: 'Ground front storeroom window' },
+  { id: 'W1N-E1', asset: 'window', layer: 'windows', pos: [4, 0, 3], rotY: 1.5707963, scale: [1, 1, 1], role: 'Ground east window' },
+  { id: 'W1N-R4', asset: 'window', layer: 'windows', pos: [-3, 0, -4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Ground rear window' },
+  { id: 'W1N-W2', asset: 'window', layer: 'windows', pos: [-4, 0, -1], rotY: -1.5707963, scale: [1, 1, 1], role: 'Ground market stall window' },
+  { id: 'W1N-W3', asset: 'window', layer: 'windows', pos: [-4, 0, 1], rotY: -1.5707963, scale: [1, 1, 1], role: 'Ground market stall window' },
+  { id: 'W2N-F1', asset: 'window', layer: 'windows', pos: [-3, 3, 4], rotY: 0, scale: [1, 1, 1], role: 'Upper front left window' },
+  { id: 'W2N-F2', asset: 'window', layer: 'windows', pos: [-1, 3, 4], rotY: 0, scale: [1, 1, 1], role: 'Upper front balcony window' },
+  { id: 'W2N-F4', asset: 'window', layer: 'windows', pos: [3, 3, 4], rotY: 0, scale: [1, 1, 1], role: 'Upper front right window' },
+  { id: 'W2N-E1', asset: 'window', layer: 'windows', pos: [4, 3, 3], rotY: 1.5707963, scale: [1, 1, 1], role: 'Upper east landing window' },
+  { id: 'W2N-E3', asset: 'window', layer: 'windows', pos: [4, 3, -1], rotY: 1.5707963, scale: [1, 1, 1], role: 'Upper east rear window' },
+  { id: 'W2N-R2', asset: 'window', layer: 'windows', pos: [1, 3, -4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Upper rear window' },
+  { id: 'W2N-R4', asset: 'window', layer: 'windows', pos: [-3, 3, -4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Upper rear left window' },
+  { id: 'W2N-W2', asset: 'window', layer: 'windows', pos: [-4, 3, -1], rotY: -1.5707963, scale: [1, 1, 1], role: 'Upper west rear window' },
+  { id: 'W2N-W3', asset: 'window', layer: 'windows', pos: [-4, 3, 1], rotY: -1.5707963, scale: [1, 1, 1], role: 'Upper west front window' },
+
+  // Closed shutters (asymmetric lived-in rhythm across 5 windows)
+  { id: 'SH-1F3', asset: 'shutters', layer: 'shutters', pos: [1, 0, 4], rotY: 0, scale: [1, 1, 1], role: 'Ground storeroom shutters' },
+  { id: 'SH-2F1', asset: 'shutters', layer: 'shutters', pos: [-3, 3, 4], rotY: 0, scale: [1, 1, 1], role: 'Upper bedroom shutters' },
+  { id: 'SH-2E3', asset: 'shutters', layer: 'shutters', pos: [4, 3, -1], rotY: 1.5707963, scale: [1, 1, 1], role: 'Upper east shutters' },
+  { id: 'SH-2R4', asset: 'shutters', layer: 'shutters', pos: [-3, 3, -4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Upper rear shutters' },
+  { id: 'SH-2W3', asset: 'shutters', layer: 'shutters', pos: [-4, 3, 1], rotY: -1.5707963, scale: [1, 1, 1], role: 'Upper west shutters' },
+
+  // Roof, sealed upper gables, timber gable corbels & dual diagonal dormers (Y = 6..12 m)
+  { id: 'RF-MAIN', asset: 'roofMain', layer: 'roof', pos: [0, 6, 0], rotY: 0, scale: [1, 1, 1], role: 'Main 8x8 round-tile roof' },
+  { id: 'GB-F', asset: 'gable', layer: 'roof', pos: [-0.029, 6.00, 4], rotY: 0, scale: [1.79, 1.82, 1.0], role: 'Front upper gable (adapted Brick4)' },
+  { id: 'GB-R', asset: 'gable', layer: 'roof', pos: [0.029, 6.00, -4], rotY: 3.1415927, scale: [1.79, 1.82, 1.0], role: 'Rear upper gable (adapted Brick4)' },
+  { id: 'SP-F', asset: 'supports', layer: 'trim', pos: [0, 5.98, 4], rotY: 0, scale: [1, 1, 1], role: 'Front gable timber corbels' },
+  { id: 'SP-R', asset: 'supports', layer: 'trim', pos: [0, 5.98, -4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Rear gable timber corbels' },
+  { id: 'DM-E', asset: 'dormer', layer: 'roof', pos: [1.70, 6.80, -1.20], rotY: 0, scale: [1, 1, 1], role: 'East rear round-tile roof dormer' },
+  { id: 'DM-W', asset: 'dormer', layer: 'roof', pos: [-1.70, 6.80, 1.20], rotY: 3.1415927, scale: [1, 1, 1], role: 'West front round-tile roof dormer' },
+
+  // Tall merchant hearth chimney rising cleanly from floor 0.00 -> 12.18 m (+0.18 m proud above 12.00 m ridge!)
+  { id: 'CH-1', asset: 'chimney2', layer: 'chimney', pos: [-2.55, 0, -2.55], rotY: 0, scale: [1, 1, 1], role: 'Chimney ground shaft' },
+  { id: 'CH-2', asset: 'chimney2', layer: 'chimney', pos: [-2.55, 3, -2.55], rotY: 0, scale: [1, 1, 1], role: 'Chimney upper shaft' },
+  { id: 'CH-3', asset: 'chimney2', layer: 'chimney', pos: [-2.55, 6, -2.55], rotY: 0, scale: [1, 1, 1], role: 'Chimney attic shaft' },
+  { id: 'CH-4', asset: 'chimney', layer: 'chimney', pos: [-2.55, 9, -2.55], rotY: 0, scale: [1, 1, 1], role: 'Chimney stone flue crown' },
+
+  // Draped exterior climbing ivy vines (MI_Vine alphaMode MASK; placed on solid windowless wall bays)
+  { id: 'VN-1', asset: 'vine1', layer: 'trim', pos: [2.80, 2.38, 4.05], rotY: 0, scale: [0.80, 0.90, 1], role: 'Front brick pier vine' },
+  { id: 'VN-2', asset: 'vine2', layer: 'trim', pos: [-4.05, 2.15, 2.65], rotY: -1.5707963, scale: [0.72, 0.80, 1], role: 'West ground arcade vine' },
+  { id: 'VN-3', asset: 'vine1', layer: 'trim', pos: [4.05, 4.92, 0.98], rotY: 1.5707963, scale: [0.80, 0.38, 1], role: 'East upper stair wall vine' },
+  { id: 'VN-4', asset: 'vine2', layer: 'trim', pos: [4.05, 4.82, -3.15], rotY: 1.5707963, scale: [0.75, 0.72, 1], role: 'East rear upper wall vine' },
+  { id: 'VN-5', asset: 'vine1', layer: 'trim', pos: [2.88, 4.82, -4.05], rotY: 3.1415927, scale: [0.82, 0.72, 1], role: 'Rear upper plaster vine' },
+  { id: 'VN-6', asset: 'vine2', layer: 'trim', pos: [-4.05, 4.93, 2.68], rotY: -1.5707963, scale: [0.76, 0.50, 1], role: 'West upper plaster vine' }
+];
+/* MERCHANT_PLACEMENTS_END */
+
+// Software WebGL guard from renderer string (never UA).
+const isSoftwareGl = (() => {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_GL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) || '');
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+})();
+
+const $ = id => document.getElementById(id);
+const statusEl = $('status');
+const mount = $('canvasMount');
+
+const renderer = new THREE.WebGLRenderer({
+  antialias: !isSoftwareGl,
+  powerPreference: 'high-performance'
+});
+renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.06;
+renderer.shadowMap.enabled = !isSoftwareGl;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+mount.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1f2732);
+scene.fog = new THREE.FogExp2(0x1f2732, 0.0098);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+scene.environment = envRT.texture;
+scene.environmentIntensity = 0.42;
+pmrem.dispose();
+
+const camera = new THREE.PerspectiveCamera(40, 1, 0.05, 450);
+camera.position.set(22, 13.5, 24);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = !isSoftwareGl;
+controls.dampingFactor = 0.075;
+controls.enablePan = true;
+controls.screenSpacePanning = true;
+controls.maxPolarAngle = Math.PI * 0.492;
+controls.minDistance = 4;
+controls.maxDistance = 75;
+controls.target.set(0.3, 4.8, 0.4);
+
+const hemi = new THREE.HemisphereLight(0xc2d8f8, 0x4c3a2c, 0.94);
+scene.add(hemi);
+
+const keyLight = new THREE.DirectionalLight(0xffdfb0, 2.55);
+keyLight.position.set(18, 22, 17);
+keyLight.castShadow = !isSoftwareGl;
+if (keyLight.castShadow) {
+  keyLight.shadow.mapSize.set(2048, 2048);
+  keyLight.shadow.camera.left = -16;
+  keyLight.shadow.camera.right = 16;
+  keyLight.shadow.camera.top = 16;
+  keyLight.shadow.camera.bottom = -16;
+  keyLight.shadow.camera.near = 2;
+  keyLight.shadow.camera.far = 65;
+  keyLight.shadow.bias = -0.0003;
+  keyLight.shadow.normalBias = 0.025;
+}
+scene.add(keyLight);
+scene.add(keyLight.target);
+
+const rimLight = new THREE.DirectionalLight(0x88b0eb, 0.95);
+rimLight.position.set(-18, 12, -16);
+scene.add(rimLight);
+
+const groundGeo = new THREE.PlaneGeometry(180, 180);
+const groundMat = new THREE.MeshStandardMaterial({ color: 0x262e38, roughness: 0.96, metalness: 0 });
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -0.012;
+ground.receiveShadow = !isSoftwareGl;
+scene.add(ground);
+
+function makeContactShadowTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(128, 128, 24, 128, 128, 124);
+  g.addColorStop(0, 'rgba(6, 9, 13, 0.55)');
+  g.addColorStop(0.55, 'rgba(6, 9, 13, 0.24)');
+  g.addColorStop(1, 'rgba(6, 9, 13, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const shadowTex = makeContactShadowTexture();
+const contactGeo = new THREE.PlaneGeometry(24, 24);
+const contactMat = new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false });
+const contactShadow = new THREE.Mesh(contactGeo, contactMat);
+contactShadow.rotation.x = -Math.PI / 2;
+contactShadow.position.set(0.2, -0.011, 0.3);
+scene.add(contactShadow);
+
+const grid = new THREE.GridHelper(36, 36, 0x677a90, 0x32404f);
+grid.position.y = -0.008;
+scene.add(grid);
+
+const loader = new GLTFLoader();
+const templateCache = new Map();
+const textureCache = new Map();
+const materialCache = new Map();
+const ownedGeometries = new Set();
+
+let houseRoot = null;
+let layerGroups = {};
+let boundsHelper = null;
+const instancedMeshes = [];
+let totalPiecesPlaced = 0;
+
+const _box = new THREE.Box3();
+const _size = new THREE.Vector3();
+const _center = new THREE.Vector3();
+const _dummy = new THREE.Object3D();
+
+let frameId = 0;
+let renderBusy = false;
+let renderDirty = false;
+let camGoalPos = null;
+let camGoalTarget = null;
+let lastFrameTime = performance.now();
+
+function afterDraw(cb) {
+  const gl = renderer.getContext();
+  if (!gl || !gl.fenceSync) { frameId = window.setTimeout(cb, 80); return; }
+  const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  gl.flush();
+  const poll = () => {
+    const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+    if (state === gl.UNSIGNALED) frameId = window.setTimeout(poll, 5);
+    else { if (sync) gl.deleteSync(sync); frameId = window.setTimeout(cb, 80); }
+  };
+  frameId = window.setTimeout(poll, 5);
+}
+
+function updateStats() {
+  const info = renderer.info;
+  $('statDrawCalls').textContent = info.render.calls.toLocaleString();
+  $('statTriangles').textContent = info.render.triangles.toLocaleString();
+  $('statGeos').textContent = info.memory.geometries.toLocaleString();
+  $('statTextures').textContent = info.memory.textures.toLocaleString();
+  $('statPieces').textContent = totalPiecesPlaced.toLocaleString();
+}
+
+function requestRender() {
+  if (renderBusy) { renderDirty = true; return; }
+  renderBusy = true;
+  frameId = requestAnimationFrame((now) => {
+    renderDirty = false;
+    const dt = Math.min((now - lastFrameTime) / 1000, 0.05);
+    lastFrameTime = now;
+    if (camGoalPos && camGoalTarget) {
+      camera.position.x = THREE.MathUtils.damp(camera.position.x, camGoalPos.x, 7.5, dt);
+      camera.position.y = THREE.MathUtils.damp(camera.position.y, camGoalPos.y, 7.5, dt);
+      camera.position.z = THREE.MathUtils.damp(camera.position.z, camGoalPos.z, 7.5, dt);
+      controls.target.x = THREE.MathUtils.damp(controls.target.x, camGoalTarget.x, 7.5, dt);
+      controls.target.y = THREE.MathUtils.damp(controls.target.y, camGoalTarget.y, 7.5, dt);
+      controls.target.z = THREE.MathUtils.damp(controls.target.z, camGoalTarget.z, 7.5, dt);
+      if (camera.position.distanceTo(camGoalPos) < 0.04 && controls.target.distanceTo(camGoalTarget) < 0.04) {
+        camera.position.copy(camGoalPos);
+        controls.target.copy(camGoalTarget);
+        camGoalPos = null;
+        camGoalTarget = null;
+      } else renderDirty = true;
+    }
+    if (controls.update() && controls.enableDamping) renderDirty = true;
+    renderer.render(scene, camera);
+    updateStats();
+    const done = () => { renderBusy = false; if (renderDirty) requestRender(); };
+    if (isSoftwareGl) afterDraw(done); else done();
+  });
+}
+
+function setStatus(msg, state = 'warn') {
+  statusEl.textContent = msg;
+  statusEl.className = 'status-line' + (state === 'ok' ? ' ok' : state === 'error' ? ' error' : '');
+}
+
+function resize() {
+  const w = mount.clientWidth || window.innerWidth;
+  const h = mount.clientHeight || window.innerHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  requestRender();
+}
+const resizeObserver = new ResizeObserver(resize);
+resizeObserver.observe(mount);
+window.addEventListener('resize', resize);
+controls.addEventListener('start', () => { camGoalPos = null; camGoalTarget = null; });
+controls.addEventListener('change', requestRender);
+
+function texKey(tex) {
+  const src = tex.source?.data;
+  const id = (src && (src.currentSrc || src.src)) || tex.name || tex.uuid;
+  return `${id}|${tex.colorSpace}|${tex.flipY}`;
+}
+function internTexture(tex) {
+  if (!tex) return null;
+  const key = texKey(tex);
+  if (textureCache.has(key)) {
+    const cached = textureCache.get(key);
+    if (cached !== tex) tex.dispose();
+    return cached;
+  }
+  tex.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
+  textureCache.set(key, tex);
+  return tex;
+}
+function internMaterial(mat) {
+  const key = mat.name || mat.uuid;
+  if (materialCache.has(key)) {
+    const existing = materialCache.get(key);
+    if (existing !== mat) {
+      for (const slot of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
+        const t = mat[slot];
+        if (t && textureCache.get(texKey(t)) !== t) t.dispose();
+      }
+      mat.dispose();
+    }
+    return existing;
+  }
+  for (const slot of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
+    if (mat[slot]) mat[slot] = internTexture(mat[slot]);
+  }
+  if (key === 'MI_WindowGlass') {
+    mat.transparent = true;
+    mat.opacity = 0.42;
+    mat.depthWrite = false;
+    mat.roughness = 0.12;
+    mat.metalness = 0.15;
+    mat.side = THREE.DoubleSide;
+  } else if (key === 'MI_Vine') {
+    mat.transparent = false;
+    mat.alphaTest = 0.45;
+    mat.side = THREE.DoubleSide;
+  }
+  mat.needsUpdate = true;
+  materialCache.set(key, mat);
+  return mat;
+}
+
+async function loadTemplates() {
+  const entries = Object.entries(FILES);
+  let loaded = 0;
+  $('statAssets').textContent = `0/${entries.length}`;
+  await Promise.all(entries.map(async ([key, filename]) => {
+    const gltf = await loader.loadAsync(ROOT + filename);
+    gltf.scene.traverse((node) => {
+      if (node.isMesh) {
+        if (node.geometry) ownedGeometries.add(node.geometry);
+        if (Array.isArray(node.material)) node.material = node.material.map(internMaterial);
+        else if (node.material) node.material = internMaterial(node.material);
+        node.castShadow = !isSoftwareGl;
+        node.receiveShadow = !isSoftwareGl;
+      }
+    });
+    templateCache.set(key, gltf.scene);
+    loaded++;
+    $('statAssets').textContent = `${loaded}/${entries.length}`;
+  }));
+}
+
+function addInstancedGroup(layer, assetKey, specs, name, castShadow = false) {
+  let meshTpl = null;
+  templateCache.get(assetKey).traverse(n => { if (n.isMesh && !meshTpl) meshTpl = n; });
+  if (!meshTpl || !specs.length) return;
+  const inst = new THREE.InstancedMesh(meshTpl.geometry, meshTpl.material, specs.length);
+  inst.name = name;
+  inst.castShadow = castShadow && !isSoftwareGl;
+  inst.receiveShadow = !isSoftwareGl;
+  specs.forEach((spec, i) => {
+    _dummy.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
+    _dummy.rotation.set(0, spec.rotY, 0);
+    _dummy.scale.set(spec.scale[0], spec.scale[1], spec.scale[2]);
+    _dummy.updateMatrix();
+    inst.setMatrixAt(i, _dummy.matrix);
+  });
+  inst.instanceMatrix.needsUpdate = true;
+  inst.computeBoundingSphere();
+  layerGroups[layer].add(inst);
+  instancedMeshes.push(inst);
+  totalPiecesPlaced += specs.length;
+}
+
+function clearHouse() {
+  if (boundsHelper) {
+    scene.remove(boundsHelper);
+    boundsHelper.geometry.dispose();
+    boundsHelper.material.dispose();
+    boundsHelper = null;
+  }
+  while (instancedMeshes.length) {
+    instancedMeshes.pop().dispose();
+  }
+  if (houseRoot) {
+    scene.remove(houseRoot);
+    houseRoot.clear();
+    houseRoot = null;
+  }
+  layerGroups = {};
+  totalPiecesPlaced = 0;
+}
+
+function buildHouse() {
+  if (templateCache.size < Object.keys(FILES).length) return;
+  clearHouse();
+
+  houseRoot = new THREE.Group();
+  houseRoot.name = 'MerchantHousePrototype';
+  scene.add(houseRoot);
+
+  for (const name of ['groundFloors', 'lowerWalls', 'lowerOpenings', 'upperStorey', 'balcony', 'awning', 'windows', 'shutters', 'roof', 'chimney', 'trim']) {
+    const g = new THREE.Group();
+    g.name = `Layer_${name}`;
+    houseRoot.add(g);
+    layerGroups[name] = g;
+  }
+
+  // Batch repeated Floor_Brick (28->1 call) and Floor_WoodDark (16+5->2 calls) via InstancedMesh
+  const gfSpecs = PLACEMENTS.filter(p => p.asset === 'floorBrick' && p.layer === 'groundFloors');
+  const ufSpecs = PLACEMENTS.filter(p => p.asset === 'floorWood' && p.layer === 'upperStorey');
+  const bkFloorSpecs = PLACEMENTS.filter(p => p.asset === 'floorWood' && p.layer === 'balcony');
+
+  addInstancedGroup('groundFloors', 'floorBrick', gfSpecs, 'Floor_Brick_Instanced', false);
+  addInstancedGroup('upperStorey', 'floorWood', ufSpecs, 'UpperFloor_WoodDark_Instanced', true);
+  addInstancedGroup('balcony', 'floorWood', bkFloorSpecs, 'BalconyDeck_WoodDark_Instanced', true);
+
+  const instancedSet = new Set([...gfSpecs, ...ufSpecs, ...bkFloorSpecs].map(s => s.id));
+  for (const spec of PLACEMENTS) {
+    if (instancedSet.has(spec.id)) continue;
+    const tpl = templateCache.get(spec.asset);
+    if (!tpl) throw new Error(`Missing template: ${spec.asset}`);
+    const obj = tpl.clone(true);
+    obj.name = `${spec.id}_${spec.asset}`;
+    obj.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
+    obj.rotation.set(0, spec.rotY, 0);
+    obj.scale.set(spec.scale[0], spec.scale[1], spec.scale[2]);
+    obj.updateMatrixWorld(true);
+    layerGroups[spec.layer].add(obj);
+    totalPiecesPlaced++;
+  }
+
+  houseRoot.updateMatrixWorld(true);
+  _box.setFromObject(houseRoot);
+  boundsHelper = new THREE.Box3Helper(_box.clone(), 0xe09a52);
+  boundsHelper.visible = $('boundsToggle').checked;
+  scene.add(boundsHelper);
+
+  applyVisibility();
+  setCameraPreset('hero', true);
+
+  const s = _box.getSize(_size);
+  setStatus(
+    `Loaded 29 GLTFs · ${totalPiecesPlaced} pieces · ${materialCache.size} mats · ${textureCache.size} shared textures\nBounds: ${s.x.toFixed(2)} × ${s.y.toFixed(2)} × ${s.z.toFixed(2)} m · Isolated preview only`,
+    'ok'
+  );
+  $('rebuildBtn').disabled = false;
+  requestRender();
+}
+
+function applyVisibility() {
+  if (layerGroups.roof) layerGroups.roof.visible = $('roofToggle').checked;
+  if (layerGroups.upperStorey) layerGroups.upperStorey.visible = $('upperToggle').checked;
+  if (layerGroups.balcony) layerGroups.balcony.visible = $('balconyToggle').checked;
+  if (layerGroups.awning) layerGroups.awning.visible = $('awningToggle').checked;
+  if (layerGroups.chimney) layerGroups.chimney.visible = $('chimneyToggle').checked;
+  if (layerGroups.windows) layerGroups.windows.visible = $('windowToggle').checked;
+  if (layerGroups.shutters) layerGroups.shutters.visible = $('shutterToggle').checked;
+  if (layerGroups.trim) layerGroups.trim.visible = $('vineToggle').checked;
+  if (boundsHelper) boundsHelper.visible = $('boundsToggle').checked;
+  grid.visible = $('gridToggle').checked;
+  requestRender();
+}
+
+function setCameraPreset(preset, instant = false) {
+  if (!houseRoot) return;
+  houseRoot.updateMatrixWorld(true);
+  _box.setFromObject(houseRoot);
+  if (_box.isEmpty()) return;
+  _box.getCenter(_center);
+  _box.getSize(_size);
+  keyLight.target.position.copy(_center);
+  keyLight.target.updateMatrixWorld();
+
+  const maxDim = Math.max(_size.x, _size.y, _size.z, 1);
+  let target = _center.clone();
+  let pos;
+  if (preset === 'balcony') {
+    pos = new THREE.Vector3(16.5, 8.6, 15.0);
+    target.set(3.2, 4.0, 2.2);
+  } else if (preset === 'awning') {
+    pos = new THREE.Vector3(-18.5, 7.2, 11.5);
+    target.set(-2.5, 4.2, 0.2);
+  } else if (preset === 'rear') {
+    pos = new THREE.Vector3(13.0, 10.5, -20.5);
+    target.set(0.0, 4.6, -1.0);
+  } else {
+    pos = new THREE.Vector3(_center.x + maxDim * 1.18, _center.y + maxDim * 0.48, _center.z + maxDim * 1.38);
+    target.set(_center.x + 0.3, _center.y - 0.8, _center.z + 0.4);
+  }
+
+  if (instant || isSoftwareGl) {
+    camGoalPos = null; camGoalTarget = null;
+    camera.position.copy(pos);
+    controls.target.copy(target);
+    camera.near = Math.max(maxDim / 800, 0.05);
+    camera.far = Math.max(maxDim * 24, 180);
+    camera.updateProjectionMatrix();
+    controls.update();
+    requestRender();
+  } else {
+    camGoalPos = pos; camGoalTarget = target;
+    lastFrameTime = performance.now();
+    requestRender();
+  }
+}
+
+for (const id of ['roofToggle', 'upperToggle', 'balconyToggle', 'awningToggle', 'chimneyToggle', 'windowToggle', 'shutterToggle', 'vineToggle', 'boundsToggle', 'gridToggle']) {
+  $(id).addEventListener('change', applyVisibility);
+}
+$('viewHero').addEventListener('click', () => setCameraPreset('hero'));
+$('viewBalcony').addEventListener('click', () => setCameraPreset('balcony'));
+$('viewAwning').addEventListener('click', () => setCameraPreset('awning'));
+$('viewRear').addEventListener('click', () => setCameraPreset('rear'));
+$('fitBtn').addEventListener('click', () => setCameraPreset('hero'));
+$('rebuildBtn').addEventListener('click', () => {
+  try { buildHouse(); } catch (e) { console.error(e); setStatus(`Rebuild error: ${e.message || e}`, 'error'); }
+});
+
+const dockShell = $('dockShell');
+const dockToggle = $('dockToggle');
+function toggleDock() {
+  const collapsed = dockShell.classList.toggle('collapsed');
+  dockToggle.textContent = collapsed ? '▴ Show Controls' : '▾ Hide Controls';
+}
+dockToggle.addEventListener('click', toggleDock);
+window.addEventListener('keydown', (e) => { if (e.key === 'h' || e.key === 'H') toggleDock(); });
+
+function disposeAll() {
+  cancelAnimationFrame(frameId);
+  clearTimeout(frameId);
+  resizeObserver.disconnect();
+  clearHouse();
+  ownedGeometries.forEach(g => g.dispose());
+  ownedGeometries.clear();
+  materialCache.forEach(m => m.dispose());
+  materialCache.clear();
+  textureCache.forEach(t => t.dispose());
+  textureCache.clear();
+  templateCache.clear();
+  groundGeo.dispose(); groundMat.dispose();
+  contactGeo.dispose(); contactMat.dispose();
+  shadowTex.dispose(); envRT.dispose();
+  controls.dispose(); renderer.dispose();
+}
+window.addEventListener('beforeunload', disposeAll);
+
+(async () => {
+  try {
+    setStatus('Loading 29 actual MegaKit GLTF models…');
+    await loadTemplates();
+    buildHouse();
+  } catch (err) {
+    console.error(err);
+    setStatus(`Failed to load merchant house assets: ${err.message || err}\nEnsure dev server runs from project root.`, 'error');
+  }
+})();
+</script>
+</body>
+</html>

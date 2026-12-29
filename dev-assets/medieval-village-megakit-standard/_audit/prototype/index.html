@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Emberfall — Modular Cottage Prototype</title>
+<style>
+:root{color-scheme:dark;font-family:Inter,Segoe UI,Arial,sans-serif;background:#10151c;color:#e8edf2}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh}
+header{padding:16px 20px;border-bottom:1px solid #303b48;background:#171f29}
+h1{font-size:19px;margin:0 0 5px}
+header p{margin:0;color:#aab8c6;font-size:12px;line-height:1.5}
+.layout{display:grid;grid-template-columns:310px minmax(0,1fr);min-height:calc(100vh - 68px)}
+aside{padding:16px;border-right:1px solid #303b48;background:#141b23;overflow:auto}
+main{display:flex;flex-direction:column;min-width:0}
+h2{font-size:14px;margin:0 0 10px}
+.panel{padding:12px;border:1px solid #344251;border-radius:9px;background:#1a242f;margin-bottom:12px}
+.panel p,.note{font-size:12px;line-height:1.55;color:#afbdca}
+.controls{display:grid;gap:9px}
+label{display:flex;align-items:center;gap:8px;font-size:12px;color:#d8e1e9}
+input[type=checkbox]{accent-color:#8cb6dc}
+button{background:#263545;color:#edf3f8;border:1px solid #43566a;border-radius:7px;padding:9px 11px;font:inherit;font-size:12px;cursor:pointer}
+button:hover{background:#34495e}
+button:disabled{opacity:.45;cursor:wait}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+.status{font-size:12px;line-height:1.5;color:#d9bd83;min-height:34px;white-space:pre-wrap}
+.status.error{color:#ff9d9d}
+.statgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.stat{padding:8px;background:#111922;border-radius:7px}
+.stat strong{display:block;font-size:17px;font-variant-numeric:tabular-nums}
+.stat span{font-size:10px;color:#aab8c6}
+.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 14px;border-bottom:1px solid #303b48}
+.toolbar span{font-size:11px;color:#aab8c6}
+.canvas-wrap{position:relative;flex:1;min-height:560px;background:radial-gradient(ellipse at center,#2a3948,#10151c 75%)}
+canvas{display:block;width:100%;height:100%;min-height:560px}
+.hint{position:absolute;left:14px;top:12px;color:#bdc9d4;font-size:11px;pointer-events:none}
+.footer{padding:11px 15px;border-top:1px solid #303b48;color:#aab8c6;font-size:11px;line-height:1.5}
+.good{color:#9bd6af}
+.warning{color:#e8c98a}
+code{color:#d6e5f3}
+@media(max-width:800px){.layout{grid-template-columns:1fr}.layout aside{border-right:0;border-bottom:1px solid #303b48}.canvas-wrap,canvas{min-height:430px}}
+</style>
+<script type="importmap">
+{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}
+</script>
+</head>
+<body>
+<header>
+  <h1>Emberfall — Modular Cottage Prototype</h1>
+  <p>Isolated architecture test • Quaternius Medieval Village MegaKit • 6 × 6 m floor footprint • no runtime integration</p>
+</header>
+<div class="layout">
+  <aside>
+    <section class="panel">
+      <h2>Prototype controls</h2>
+      <div class="controls">
+        <label><input id="roofToggle" type="checkbox" checked> Show round-tile roof</label>
+        <label><input id="trimToggle" type="checkbox" checked> Show timber corner trims</label>
+        <label><input id="windowToggle" type="checkbox" checked> Show window inserts</label>
+        <label><input id="shutterToggle" type="checkbox"> Show closed shutters</label>
+        <label><input id="gridToggle" type="checkbox" checked> Show ground grid</label>
+      </div>
+      <div class="actions" style="margin-top:12px">
+        <button id="rebuild">Rebuild cottage</button>
+        <button id="fit">Fit camera</button>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Asset set</h2>
+      <p style="margin:0 0 8px">The prototype loads these actual pack files:</p>
+      <p style="margin:0">
+        <code>Floor_WoodDark</code><br>
+        <code>Wall_Plaster_Straight</code><br>
+        <code>Wall_Plaster_Door_Flat</code><br>
+        <code>Wall_Plaster_Window_Wide_Flat</code><br>
+        <code>Corner_Exterior_Wood</code><br>
+        <code>DoorFrame_Flat_WoodDark</code><br>
+        <code>Door_1_Flat</code><br>
+        <code>Window_Wide_Flat1</code><br>
+        <code>WindowShutters_Wide_Flat_Closed</code><br>
+        <code>Roof_RoundTiles_6x6</code>
+      </p>
+    </section>
+
+    <section class="panel">
+      <h2>Live render statistics</h2>
+      <div class="statgrid">
+        <div class="stat"><strong id="drawCalls">—</strong><span>Draw calls</span></div>
+        <div class="stat"><strong id="triangles">—</strong><span>Triangles</span></div>
+        <div class="stat"><strong id="geometries">—</strong><span>GPU geometries</span></div>
+        <div class="stat"><strong id="textures">—</strong><span>GPU textures</span></div>
+      </div>
+      <p class="note" style="margin:9px 0 0">These are renderer counters, not a direct VRAM measurement. Repeated GLTF pieces currently share loaded geometry/material resources but are not yet GPU-instanced.</p>
+    </section>
+
+    <section class="panel">
+      <h2>Validation notes</h2>
+      <p class="note" style="margin:0">
+        Parts are placed from measured GLTF bounding boxes: X/Z centers are aligned to a 2 m grid and wall/floor bottoms are aligned by their bounds. This is a first-pass assembly, not a confirmed snap-fit kit. Check seams, wall openings, door placement, roof eaves and pivots visually.
+      </p>
+    </section>
+
+    <div id="status" class="status">Preparing prototype…</div>
+  </aside>
+
+  <main>
+    <div class="toolbar">
+      <button id="orbitHint" disabled>Drag: orbit</button>
+      <span>Wheel: zoom · Right-drag: pan · Drag to inspect all sides</span>
+      <span id="loadCount"></span>
+    </div>
+    <div class="canvas-wrap">
+      <div class="hint">First-pass cottage assembly · roof and components can be toggled</div>
+      <canvas id="view"></canvas>
+    </div>
+    <div class="footer">
+      Prototype only. No files are copied into <code>public/assets</code>; no VillageWorld, VillageLayout, VillageBuildings, physics, destruction, wizard, spell, camera or gameplay code is changed.
+    </div>
+  </main>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const ROOT = '/dev-assets/medieval-village-megakit-standard/glTF/';
+const FILES = {
+  floor: 'Floor_WoodDark.gltf',
+  wall: 'Wall_Plaster_Straight.gltf',
+  doorWall: 'Wall_Plaster_Door_Flat.gltf',
+  windowWall: 'Wall_Plaster_Window_Wide_Flat.gltf',
+  corner: 'Corner_Exterior_Wood.gltf',
+  doorFrame: 'DoorFrame_Flat_WoodDark.gltf',
+  door: 'Door_1_Flat.gltf',
+  window: 'Window_Wide_Flat1.gltf',
+  shutters: 'WindowShutters_Wide_Flat_Closed.gltf',
+  roof: 'Roof_RoundTiles_6x6.gltf'
+};
+
+const $ = id => document.getElementById(id);
+const statusEl = $('status');
+const loader = new GLTFLoader();
+const templates = new Map();
+let cottage = null;
+let roofGroup = null;
+let trimGroup = null;
+let windowGroup = null;
+let shutterGroup = null;
+let resizeObserver = null;
+
+const renderer = new THREE.WebGLRenderer({
+  canvas: $('view'),
+  antialias: true,
+  alpha: true,
+  powerPreference: 'high-performance'
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x151d27);
+
+const camera = new THREE.PerspectiveCamera(42, 1, 0.05, 500);
+camera.position.set(12, 9, 12);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.075;
+controls.target.set(0, 2.2, 0);
+controls.maxPolarAngle = Math.PI * 0.49;
+
+scene.add(new THREE.HemisphereLight(0xdceaff, 0x554333, 1.8));
+
+const key = new THREE.DirectionalLight(0xffdfb5, 2.7);
+key.position.set(8, 14, 7);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+key.shadow.camera.left = -12;
+key.shadow.camera.right = 12;
+key.shadow.camera.top = 12;
+key.shadow.camera.bottom = -12;
+key.shadow.bias = -0.00025;
+scene.add(key);
+
+const fill = new THREE.DirectionalLight(0x91b8ee, 1.1);
+fill.position.set(-8, 7, -6);
+scene.add(fill);
+
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(80, 80),
+  new THREE.MeshStandardMaterial({ color: 0x28313b, roughness: 0.95, metalness: 0 })
+);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -0.025;
+ground.receiveShadow = true;
+scene.add(ground);
+
+const grid = new THREE.GridHelper(30, 60, 0x718396, 0x394958);
+grid.position.y = 0.002;
+scene.add(grid);
+
+function setStatus(message, isError = false) {
+  statusEl.textContent = message;
+  statusEl.className = isError ? 'status error' : 'status';
+}
+
+function resize() {
+  const wrap = document.querySelector('.canvas-wrap');
+  const width = wrap.clientWidth;
+  const height = wrap.clientHeight;
+  if (!width || !height) return;
+  renderer.setSize(width, height, false);
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+}
+resizeObserver = new ResizeObserver(resize);
+resizeObserver.observe(document.querySelector('.canvas-wrap'));
+window.addEventListener('resize', resize);
+
+async function loadTemplates() {
+  const entries = Object.entries(FILES);
+  let complete = 0;
+  $('loadCount').textContent = `0 / ${entries.length} assets loaded`;
+  for (const [key, filename] of entries) {
+    const gltf = await loader.loadAsync(ROOT + filename);
+    templates.set(key, gltf.scene);
+    complete++;
+    $('loadCount').textContent = `${complete} / ${entries.length} assets loaded`;
+  }
+}
+
+function cloneTemplate(key) {
+  const source = templates.get(key);
+  if (!source) throw new Error(`Asset template not loaded: ${key}`);
+  return source.clone(true);
+}
+
+/*
+ * Place a cloned GLTF by its transformed world-space bounding box.
+ * This avoids assuming that the authored model origin is at its center/base.
+ */
+function addBounded(group, key, x, z, bottomY = 0, rotationY = 0) {
+  const object = cloneTemplate(key);
+  object.rotation.y = rotationY;
+  object.updateMatrixWorld(true);
+
+  const bounds = new THREE.Box3().setFromObject(object);
+  if (bounds.isEmpty()) throw new Error(`No geometry bounds: ${FILES[key]}`);
+
+  const center = bounds.getCenter(new THREE.Vector3());
+  object.position.x += x - center.x;
+  object.position.z += z - center.z;
+  object.position.y += bottomY - bounds.min.y;
+  object.updateMatrixWorld(true);
+
+  object.traverse(node => {
+    if (node.isMesh) {
+      node.castShadow = true;
+      node.receiveShadow = true;
+    }
+  });
+
+  group.add(object);
+  return object;
+}
+
+function disposePrototypeGroup(group) {
+  if (!group) return;
+  // Do not dispose geometry/material/texture here: prototype instances share
+  // those resources with the cached GLTF templates in `templates`.
+  group.clear();
+}
+
+function buildCottage() {
+  if (!templates.size) return;
+  if (cottage) {
+    scene.remove(cottage);
+    disposePrototypeGroup(cottage);
+  }
+
+  cottage = new THREE.Group();
+  cottage.name = 'ModularCottagePrototype';
+  scene.add(cottage);
+
+  const floors = new THREE.Group();
+  floors.name = 'FloorModules';
+  cottage.add(floors);
+
+  const walls = new THREE.Group();
+  walls.name = 'WallModules';
+  cottage.add(walls);
+
+  trimGroup = new THREE.Group();
+  trimGroup.name = 'TimberCornerTrims';
+  cottage.add(trimGroup);
+
+  const openings = new THREE.Group();
+  openings.name = 'DoorFrameAndDoor';
+  cottage.add(openings);
+
+  windowGroup = new THREE.Group();
+  windowGroup.name = 'WindowInserts';
+  cottage.add(windowGroup);
+
+  shutterGroup = new THREE.Group();
+  shutterGroup.name = 'WindowShutters';
+  cottage.add(shutterGroup);
+
+  roofGroup = new THREE.Group();
+  roofGroup.name = 'Roof';
+  cottage.add(roofGroup);
+
+  // 3 x 3 floor tiles: each measured 2 m x 2 m => 6 m x 6 m.
+  for (const x of [-2, 0, 2]) {
+    for (const z of [-2, 0, 2]) {
+      addBounded(floors, 'floor', x, z, 0);
+    }
+  }
+
+  // Front wall: a centered door opening and two regular wall modules.
+  for (const x of [-2, 2]) addBounded(walls, 'wall', x, -3, 0, 0);
+  addBounded(walls, 'doorWall', 0, -3, 0, 0);
+
+  // Back wall: three regular wall modules.
+  for (const x of [-2, 0, 2]) addBounded(walls, 'wall', x, 3, 0, Math.PI);
+
+  // Left and right walls. The central module on each side has a wide window.
+  for (const z of [-2, 2]) {
+    addBounded(walls, 'wall', -3, z, 0, Math.PI / 2);
+    addBounded(walls, 'wall', 3, z, 0, -Math.PI / 2);
+  }
+  addBounded(walls, 'windowWall', -3, 0, 0, Math.PI / 2);
+  addBounded(walls, 'windowWall', 3, 0, 0, -Math.PI / 2);
+
+  // Narrow timber corner posts are trim pieces, not full structural corner walls.
+  for (const x of [-3, 3]) {
+    for (const z of [-3, 3]) {
+      addBounded(trimGroup, 'corner', x, z, 0, 0);
+    }
+  }
+
+  // Door frame sits over the door opening; the door leaf is offset toward the front.
+  addBounded(openings, 'doorFrame', 0, -3, 0, 0);
+  addBounded(openings, 'door', 0, -3.235, 0, 0);
+
+  // Window inserts are centered in the two window wall openings.
+  addBounded(windowGroup, 'window', -3, 0, 0.95, Math.PI / 2);
+  addBounded(windowGroup, 'window', 3, 0, 0.95, -Math.PI / 2);
+
+  // Closed shutters are a separate optional layer for visual fit checking.
+  addBounded(shutterGroup, 'shutters', -3.235, 0, 0.95, Math.PI / 2);
+  addBounded(shutterGroup, 'shutters', 3.235, 0, 0.95, -Math.PI / 2);
+
+  // The 6x6 named roof model is a first candidate. Its actual eaves/pitch
+  // must be inspected against the wall top; toggle it off to inspect the shell.
+  const wallHeight = 3.12478;
+  addBounded(roofGroup, 'roof', 0, 0, wallHeight, 0);
+
+  applyVisibility();
+  fitCamera();
+  setStatus('Prototype assembled. Inspect wall seams, corner trim, door/window openings and roof eaves. This is not yet approved for runtime use.');
+  $('rebuild').disabled = false;
+}
+
+function applyVisibility() {
+  if (roofGroup) roofGroup.visible = $('roofToggle').checked;
+  if (trimGroup) trimGroup.visible = $('trimToggle').checked;
+  if (windowGroup) windowGroup.visible = $('windowToggle').checked;
+  if (shutterGroup) shutterGroup.visible = $('shutterToggle').checked;
+  grid.visible = $('gridToggle').checked;
+}
+
+function fitCamera() {
+  if (!cottage) return;
+  const visibleBounds = new THREE.Box3().setFromObject(cottage);
+  if (visibleBounds.isEmpty()) return;
+  const size = visibleBounds.getSize(new THREE.Vector3());
+  const center = visibleBounds.getCenter(new THREE.Vector3());
+  const maxDim = Math.max(size.x, size.y, size.z, 1);
+  const distance = maxDim * 1.65;
+  camera.position.set(center.x + distance, center.y + distance * 0.72, center.z + distance);
+  camera.near = Math.max(maxDim / 1000, 0.01);
+  camera.far = Math.max(maxDim * 20, 100);
+  camera.updateProjectionMatrix();
+  controls.target.copy(center);
+  controls.update();
+  key.target.position.copy(center);
+  key.target.updateMatrixWorld();
+}
+
+function updateStats() {
+  const info = renderer.info;
+  $('drawCalls').textContent = info.render.calls.toLocaleString();
+  $('triangles').textContent = info.render.triangles.toLocaleString();
+  $('geometries').textContent = info.memory.geometries.toLocaleString();
+  $('textures').textContent = info.memory.textures.toLocaleString();
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  renderer.render(scene, camera);
+  updateStats();
+}
+animate();
+
+for (const id of ['roofToggle', 'trimToggle', 'windowToggle', 'shutterToggle', 'gridToggle']) {
+  $(id).addEventListener('change', () => {
+    applyVisibility();
+    if (id === 'roofToggle') fitCamera();
+  });
+}
+$('fit').addEventListener('click', fitCamera);
+$('rebuild').addEventListener('click', () => {
+  try { buildCottage(); }
+  catch (error) { setStatus(`Assembly error: ${error.message || error}`, true); }
+});
+
+(async () => {
+  try {
+    $('rebuild').disabled = true;
+    setStatus('Loading the 10 source GLTF assets…');
+    await loadTemplates();
+    buildCottage();
+  } catch (error) {
+    console.error(error);
+    setStatus(`Could not build the prototype: ${error.message || error}\nCheck that the project-root HTTP server is running and each source asset returns HTTP 200.`, true);
+  }
+})();
+</script>
+</body>
+</html>

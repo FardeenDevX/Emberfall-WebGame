@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { EffectsManager } from './Effects';
+import type { ExplosionSystem } from './ExplosionSystem';
 import { DebrisManager } from './DebrisManager';
 import { GAME_CONFIG, logSpellDiagnostic } from './GameConfig';
 import { ImpactAudioManager } from './ImpactAudio';
@@ -73,7 +74,12 @@ export class LightningSystem {
   private debris: DebrisManager;
   private audio: ImpactAudioManager;
   private effects: EffectsManager;
+  private explosions: ExplosionSystem | null = null;
   private aimRaycaster = new THREE.Raycaster();
+
+  public setExplosionSystem(explosions: ExplosionSystem | null): void {
+    this.explosions = explosions;
+  }
   private beamRaycaster = new THREE.Raycaster();
   private charging = false;
   private chargeMs = 0;
@@ -270,6 +276,7 @@ export class LightningSystem {
         broke ||
         Boolean(plank && previousHealth !== undefined && plank.health < previousHealth);
     } else if (tag?.kind === 'building' && tag.buildingId) {
+      const targetBuilding = world.buildings.find((b) => b.id === tag.buildingId);
       buildingResult = applyBuildingImpact(
         world.buildings,
         tag.buildingId,
@@ -279,6 +286,17 @@ export class LightningSystem {
         this.debris
       );
       damaged = buildingResult.hitBuilding;
+      if (buildingResult.hitBuilding && targetBuilding && this.explosions) {
+        this.explosions.applyExternalBlockImpact(
+          targetBuilding,
+          _endpoint,
+          3.2 + chargeRatio * 1.4,
+          GAME_CONFIG.spells.lightning.damage,
+          8.5 + chargeRatio * 5.0,
+          _surfaceNormal,
+          4
+        );
+      }
       if (buildingResult.collapsedNow) this.audio.playBuildingCollapse();
     }
 

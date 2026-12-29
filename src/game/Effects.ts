@@ -89,6 +89,8 @@ export class EffectsManager {
       depthWrite: false,
     });
     const ring = new THREE.Mesh(this.ringGeo, ringMat);
+    ring.castShadow = false;
+    ring.receiveShadow = false;
     ring.lookAt(0, 1, 5);
     group.add(ring);
 
@@ -142,6 +144,8 @@ export class EffectsManager {
       depthWrite: false,
     });
     const coreTube = new THREE.Mesh(tubeGeo, tubeMat);
+    coreTube.castShadow = false;
+    coreTube.receiveShadow = false;
     group.add(coreTube);
 
     // Outer colored aura tube
@@ -154,6 +158,8 @@ export class EffectsManager {
       depthWrite: false,
     });
     const auraTube = new THREE.Mesh(auraGeo, auraMat);
+    auraTube.castShadow = false;
+    auraTube.receiveShadow = false;
     group.add(auraTube);
 
     // 3 secondary jagged branches

@@ -1,0 +1,925 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Emberfall — Modular Brick Blacksmith Workshop Prototype</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #161d26;
+    --surface: rgba(19, 25, 34, 0.92);
+    --surface-solid: #141b24;
+    --border: rgba(145, 168, 194, 0.22);
+    --border-strong: rgba(214, 166, 108, 0.48);
+    --text: #edf2f7;
+    --muted: #9fb0c2;
+    --accent: #e09a52;
+    --good: #8ed1a4;
+    --warn: #e9c47c;
+    --err: #ff9c9c;
+    font-family: Inter, "Segoe UI", system-ui, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+  }
+  #canvasMount {
+    position: fixed;
+    inset: 0;
+    background: #1b222c;
+  }
+  #canvasMount canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  /* Compact top-left spec badge (never occludes center) */
+  .badge {
+    position: fixed;
+    top: 14px;
+    left: 14px;
+    max-width: min(410px, calc(100vw - 28px));
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+    z-index: 10;
+    pointer-events: auto;
+  }
+  .badge h1 {
+    margin: 0 0 2px;
+    font-size: 15px;
+    font-weight: 650;
+    letter-spacing: 0.01em;
+    color: var(--text);
+  }
+  .badge .sub {
+    margin: 0 0 8px;
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+  .stats-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    padding-top: 7px;
+    border-top: 1px solid rgba(145, 168, 194, 0.14);
+    font-variant-numeric: tabular-nums;
+  }
+  .stat {
+    display: flex;
+    flex-direction: column;
+    min-width: 54px;
+  }
+  .stat strong {
+    font-size: 13px;
+    font-weight: 650;
+    color: var(--text);
+    line-height: 1.15;
+  }
+  .stat span {
+    font-size: 9.5px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .status-line {
+    margin-top: 7px;
+    font-size: 11px;
+    line-height: 1.35;
+    color: var(--warn);
+    white-space: pre-wrap;
+  }
+  .status-line.ok { color: var(--good); }
+  .status-line.error { color: var(--err); }
+
+  /* Collapsible bottom control dock */
+  .dock-shell {
+    position: fixed;
+    bottom: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: min(980px, 95vw);
+    width: max-content;
+    z-index: 12;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .dock-shell.collapsed {
+    transform: translate(-50%, calc(100% - 28px));
+  }
+  .dock-handle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-bottom: 0;
+    border-radius: 8px 8px 0 0;
+    cursor: pointer;
+  }
+  .dock-handle:hover { color: var(--text); border-color: var(--border-strong); }
+  .dock {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px 14px;
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    background: var(--surface);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+  }
+  .dock-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 11px;
+  }
+  .divider {
+    width: 1px;
+    height: 22px;
+    background: rgba(145, 168, 194, 0.2);
+  }
+  label.toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    color: var(--text);
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+  }
+  label.toggle input {
+    accent-color: var(--accent);
+    margin: 0;
+    cursor: pointer;
+  }
+  button.btn {
+    background: #233040;
+    color: var(--text);
+    border: 1px solid rgba(145, 168, 194, 0.28);
+    border-radius: 7px;
+    padding: 5px 10px;
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 550;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  button.btn:hover { background: #2d3e52; border-color: var(--border-strong); }
+  button.btn:disabled { opacity: 0.45; cursor: wait; }
+  button.btn.primary {
+    border-color: var(--border-strong);
+    color: #ffe2bd;
+  }
+  .controls-hint {
+    font-size: 10px;
+    color: var(--muted);
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
+  @media (max-width: 720px) {
+    .divider { display: none; }
+    .badge { top: 8px; left: 8px; padding: 8px 10px; }
+    .dock { padding: 8px 10px; gap: 6px 10px; }
+  }
+</style>
+<script type="importmap">
+{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="canvasMount" aria-label="3D Blacksmith Workshop Viewport"></div>
+
+<section class="badge" aria-label="Workshop Info and Statistics">
+  <h1>Emberfall — Brick Blacksmith Workshop</h1>
+  <p class="sub">Isolated MegaKit prototype · 8 × 8 m hall · 10 × 10 m brick apron · 14 unique GLTFs</p>
+  <div class="stats-row">
+    <div class="stat"><strong id="statDrawCalls">—</strong><span>Draw calls</span></div>
+    <div class="stat"><strong id="statTriangles">—</strong><span>Triangles</span></div>
+    <div class="stat"><strong id="statGeos">—</strong><span>Geometries</span></div>
+    <div class="stat"><strong id="statTextures">—</strong><span>Textures</span></div>
+    <div class="stat"><strong id="statInstances">—</strong><span>Pieces</span></div>
+    <div class="stat"><strong id="statAssets">0/14</strong><span>Loaded</span></div>
+  </div>
+  <div id="status" class="status-line">Initializing isolated Three.js preview…</div>
+</section>
+
+<div id="dockShell" class="dock-shell">
+  <button id="dockToggle" class="dock-handle" type="button" title="Toggle Controls (H)">▾ Hide Controls</button>
+  <div class="dock" role="toolbar" aria-label="Workshop Prototype Controls">
+    <div class="dock-group">
+      <label class="toggle"><input id="roofToggle" type="checkbox" checked> Roof &amp; Gables</label>
+      <label class="toggle"><input id="chimneyToggle" type="checkbox" checked> Chimneys</label>
+      <label class="toggle"><input id="windowToggle" type="checkbox" checked> Windows</label>
+      <label class="toggle"><input id="shutterToggle" type="checkbox" checked> Shutters</label>
+      <label class="toggle"><input id="decorToggle" type="checkbox" checked> Quoins &amp; Supports</label>
+      <label class="toggle"><input id="boundsToggle" type="checkbox"> Bounds</label>
+      <label class="toggle"><input id="gridToggle" type="checkbox" checked> Grid</label>
+    </div>
+    <div class="divider"></div>
+    <div class="dock-group">
+      <button id="viewHero" class="btn primary" type="button">Hero</button>
+      <button id="viewFront" class="btn" type="button">Front</button>
+      <button id="viewForge" class="btn" type="button">Forge Side</button>
+      <button id="viewRear" class="btn" type="button">Rear</button>
+      <button id="fitBtn" class="btn" type="button">Fit</button>
+      <button id="rebuildBtn" class="btn" type="button" disabled>Rebuild</button>
+    </div>
+    <span class="controls-hint">Drag: orbit · Wheel: zoom · Right-drag: pan · H: HUD</span>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+const ROOT = '/dev-assets/medieval-village-megakit-standard/glTF/';
+
+const FILES = {
+  floor: 'Floor_Brick.gltf',
+  wallStraight: 'Wall_UnevenBrick_Straight.gltf',
+  wallDoor: 'Wall_UnevenBrick_Door_Flat.gltf',
+  wallWindow: 'Wall_UnevenBrick_Window_Wide_Flat.gltf',
+  corner: 'Corner_ExteriorWide_Brick.gltf',
+  doorFrame: 'DoorFrame_Flat_Brick.gltf',
+  door: 'Door_1_Flat.gltf',
+  window: 'Window_Wide_Flat1.gltf',
+  shutters: 'WindowShutters_Wide_Flat_Closed.gltf',
+  roof: 'Roof_RoundTiles_8x8.gltf',
+  gable: 'Roof_Front_Brick4.gltf',
+  supports: 'Roof_FrontSupports.gltf',
+  chimney: 'Prop_Chimney.gltf',
+  chimney2: 'Prop_Chimney2.gltf'
+};
+
+// Single source of truth for exact placements (also parsed by automated validation scripts).
+/* WORKSHOP_PLACEMENTS_START */
+const PLACEMENTS = [
+  // Floor_Brick — 4x4 interior hall (8x8 m) + front entrance stoop (4x2 m) + west forge apron (2x8 m)
+  { id: 'FL-01', asset: 'floor', layer: 'floors', pos: [-3, 0, -3], rotY: 0, scale: [1, 1, 1], role: 'Interior brick hall' },
+  { id: 'FL-02', asset: 'floor', layer: 'floors', pos: [-1, 0, -3], rotY: 0, scale: [1, 1, 1], role: 'Interior brick hall' },
+  { id: 'FL-03', asset: 'floor', layer: 'floors', pos: [1, 0, -3], rotY: 0, scale: [1, 1, 1], role: 'Interior brick hall' },
+  { id: 'FL-04', asset: 'floor', layer: 'floors', pos: [3, 0, -3], rotY: 0, scale: [1, 1, 1], role: 'Interior brick hall' },
+  { id: 'FL-05', asset: 'floor', layer: 'floors', pos: [-3, 0, -1], rotY: 0, scale: [1, 1, 1], role: 'Interior brick hall' },
+  { id: 'FL-06', asset: 'floor', layer: 'floors', pos: [-1, 0, -1], rotY: 0, scale: [1, 1, 1], role: 'Interior brick hall' },
+  { id: 'FL-07', asset: 'floor', layer: 'floors', pos: [1, 0, -1], rotY: 0, scale: [1, 1, 1], role: 'Interior brick hall' },
+  { id: 'FL-08', asset: 'floor', layer: 'floors', pos: [3, 0, -1], rotY: 0, scale: [1, 1, 1], role: 'Interior brick hall' },
+  { id: 'FL-09', asset: 'floor', layer: 'floors', pos: [-3, 0, 1], rotY: 0, scale: [1, 1, 1], role: 'Interior brick hall' },
+  { id: 'FL-10', asset: 'floor', layer: 'floors', pos: [-1, 0, 1], rotY: 0, scale: [1, 1, 1], role: 'Interior brick hall' },
+  { id: 'FL-11', asset: 'floor', layer: 'floors', pos: [1, 0, 1], rotY: 0, scale: [1, 1, 1], role: 'Interior brick hall' },
+  { id: 'FL-12', asset: 'floor', layer: 'floors', pos: [3, 0, 1], rotY: 0, scale: [1, 1, 1], role: 'Interior brick hall' },
+  { id: 'FL-13', asset: 'floor', layer: 'floors', pos: [-3, 0, 3], rotY: 0, scale: [1, 1, 1], role: 'Interior brick hall' },
+  { id: 'FL-14', asset: 'floor', layer: 'floors', pos: [-1, 0, 3], rotY: 0, scale: [1, 1, 1], role: 'Interior brick hall' },
+  { id: 'FL-15', asset: 'floor', layer: 'floors', pos: [1, 0, 3], rotY: 0, scale: [1, 1, 1], role: 'Interior brick hall' },
+  { id: 'FL-16', asset: 'floor', layer: 'floors', pos: [3, 0, 3], rotY: 0, scale: [1, 1, 1], role: 'Interior brick hall' },
+  { id: 'FL-17', asset: 'floor', layer: 'floors', pos: [-1, 0, 5], rotY: 0, scale: [1, 1, 1], role: 'Front entrance brick apron' },
+  { id: 'FL-18', asset: 'floor', layer: 'floors', pos: [1, 0, 5], rotY: 0, scale: [1, 1, 1], role: 'Front entrance brick apron' },
+  { id: 'FL-19', asset: 'floor', layer: 'floors', pos: [-5, 0, -3], rotY: 0, scale: [1, 1, 1], role: 'West forge yard apron' },
+  { id: 'FL-20', asset: 'floor', layer: 'floors', pos: [-5, 0, -1], rotY: 0, scale: [1, 1, 1], role: 'West forge yard apron' },
+  { id: 'FL-21', asset: 'floor', layer: 'floors', pos: [-5, 0, 1], rotY: 0, scale: [1, 1, 1], role: 'West forge yard apron' },
+  { id: 'FL-22', asset: 'floor', layer: 'floors', pos: [-5, 0, 3], rotY: 0, scale: [1, 1, 1], role: 'West forge yard apron' },
+
+  // Ground-story walls (exterior brick face sits at authored local Z = 0, normal +Z)
+  // Front / South facade (Z = +4, rotY = 0)
+  { id: 'WL-F1', asset: 'wallWindow', layer: 'walls', pos: [-3, 0, 4], rotY: 0, scale: [1, 1, 1], role: 'Front storage window bay' },
+  { id: 'WL-F2', asset: 'wallDoor', layer: 'walls', pos: [-1, 0, 4], rotY: 0, scale: [1, 1, 1], role: 'Main workshop entrance bay' },
+  { id: 'WL-F3', asset: 'wallWindow', layer: 'walls', pos: [1, 0, 4], rotY: 0, scale: [1, 1, 1], role: 'Front open forge-view bay' },
+  { id: 'WL-F4', asset: 'wallStraight', layer: 'walls', pos: [3, 0, 4], rotY: 0, scale: [1, 1, 1], role: 'Front solid brick pier' },
+
+  // East facade (X = +4, rotY = +PI/2)
+  { id: 'WL-E1', asset: 'wallWindow', layer: 'walls', pos: [4, 0, 3], rotY: 1.5707963, scale: [1, 1, 1], role: 'East workbench window bay' },
+  { id: 'WL-E2', asset: 'wallStraight', layer: 'walls', pos: [4, 0, 1], rotY: 1.5707963, scale: [1, 1, 1], role: 'East solid brick wall' },
+  { id: 'WL-E3', asset: 'wallWindow', layer: 'walls', pos: [4, 0, -1], rotY: 1.5707963, scale: [1, 1, 1], role: 'East shuttered window bay' },
+  { id: 'WL-E4', asset: 'wallStraight', layer: 'walls', pos: [4, 0, -3], rotY: 1.5707963, scale: [1, 1, 1], role: 'East solid brick wall' },
+
+  // Rear / North facade (Z = -4, rotY = PI)
+  { id: 'WL-R1', asset: 'wallStraight', layer: 'walls', pos: [3, 0, -4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Rear solid brick wall' },
+  { id: 'WL-R2', asset: 'wallDoor', layer: 'walls', pos: [1, 0, -4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Rear service/coal door bay' },
+  { id: 'WL-R3', asset: 'wallStraight', layer: 'walls', pos: [-1, 0, -4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Rear hearth backing wall' },
+  { id: 'WL-R4', asset: 'wallWindow', layer: 'walls', pos: [-3, 0, -4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Rear ventilation window bay' },
+
+  // West / Forge facade (X = -4, rotY = -PI/2)
+  { id: 'WL-W1', asset: 'wallStraight', layer: 'walls', pos: [-4, 0, -3], rotY: -1.5707963, scale: [1, 1, 1], role: 'West hearth backing wall' },
+  { id: 'WL-W2', asset: 'wallStraight', layer: 'walls', pos: [-4, 0, -1], rotY: -1.5707963, scale: [1, 1, 1], role: 'West chimney buttress wall' },
+  { id: 'WL-W3', asset: 'wallWindow', layer: 'walls', pos: [-4, 0, 1], rotY: -1.5707963, scale: [1, 1, 1], role: 'West smithing-yard window bay' },
+  { id: 'WL-W4', asset: 'wallStraight', layer: 'walls', pos: [-4, 0, 3], rotY: -1.5707963, scale: [1, 1, 1], role: 'West solid brick wall' },
+
+  // Wide stone exterior corner quoins (exact authored pivot wraps ±4 m corners outward +0.222 m)
+  { id: 'CN-NE', asset: 'corner', layer: 'decor', pos: [4, 0, -4], rotY: 0, scale: [1, 1, 1], role: 'NE stone quoin corner' },
+  { id: 'CN-SE', asset: 'corner', layer: 'decor', pos: [4, 0, 4], rotY: -1.5707963, scale: [1, 1, 1], role: 'SE stone quoin corner' },
+  { id: 'CN-SW', asset: 'corner', layer: 'decor', pos: [-4, 0, 4], rotY: 3.1415927, scale: [1, 1, 1], role: 'SW stone quoin corner' },
+  { id: 'CN-NW', asset: 'corner', layer: 'decor', pos: [-4, 0, -4], rotY: 1.5707963, scale: [1, 1, 1], role: 'NW stone quoin corner' },
+
+  // Door frames & centered timber door leaves (0.5 mm lintel clearance, recessed cleanly inside jamb)
+  { id: 'DF-F', asset: 'doorFrame', layer: 'openings', pos: [-1, 0, 4], rotY: 0, scale: [1, 1, 1], role: 'Front stone door surround' },
+  { id: 'DR-F', asset: 'door', layer: 'openings', pos: [-1.5123, 0, 3.94], rotY: 0, scale: [1, 1, 1], role: 'Front timber door leaf' },
+  { id: 'DF-R', asset: 'doorFrame', layer: 'openings', pos: [1, 0, -4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Rear stone door surround' },
+  { id: 'DR-R', asset: 'door', layer: 'openings', pos: [1.5123, 0, -3.94], rotY: 3.1415927, scale: [1, 1, 1], role: 'Rear timber service door' },
+
+  // Window inserts (exact authored origin snap into wide brick window walls)
+  { id: 'WN-F1', asset: 'window', layer: 'windows', pos: [-3, 0, 4], rotY: 0, scale: [1, 1, 1], role: 'Front left window' },
+  { id: 'WN-F3', asset: 'window', layer: 'windows', pos: [1, 0, 4], rotY: 0, scale: [1, 1, 1], role: 'Front forge-bay window' },
+  { id: 'WN-E1', asset: 'window', layer: 'windows', pos: [4, 0, 3], rotY: 1.5707963, scale: [1, 1, 1], role: 'East workbench window' },
+  { id: 'WN-E3', asset: 'window', layer: 'windows', pos: [4, 0, -1], rotY: 1.5707963, scale: [1, 1, 1], role: 'East side window' },
+  { id: 'WN-R4', asset: 'window', layer: 'windows', pos: [-3, 0, -4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Rear ventilation window' },
+  { id: 'WN-W3', asset: 'window', layer: 'windows', pos: [-4, 0, 1], rotY: -1.5707963, scale: [1, 1, 1], role: 'West smithing-yard window' },
+
+  // Closed shutters on storage/flank windows (leaving front forge & workbench windows open)
+  { id: 'SH-F1', asset: 'shutters', layer: 'shutters', pos: [-3, 0, 4], rotY: 0, scale: [1, 1, 1], role: 'Front storage shutters (closed)' },
+  { id: 'SH-E3', asset: 'shutters', layer: 'shutters', pos: [4, 0, -1], rotY: 1.5707963, scale: [1, 1, 1], role: 'East side shutters (closed)' },
+  { id: 'SH-R4', asset: 'shutters', layer: 'shutters', pos: [-3, 0, -4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Rear vent shutters (closed)' },
+
+  // Carved timber eave/gable corbel supports across entrance & rear facades
+  { id: 'SP-F', asset: 'supports', layer: 'decor', pos: [0, 2.98, 4], rotY: 0, scale: [1, 1, 1], role: 'Front timber gable brackets' },
+  { id: 'SP-R', asset: 'supports', layer: 'decor', pos: [0, 2.98, -4], rotY: 3.1415927, scale: [1, 1, 1], role: 'Rear timber gable brackets' },
+
+  // Round-tile 8x8 gable roof (ridge along Z, wall plate sits at Y=2.987 m on 3.0 m walls)
+  { id: 'RF-MAIN', asset: 'roof', layer: 'roof', pos: [0, 3.0, 0], rotY: 0, scale: [1, 1, 1], role: 'Main 8x8 round-tile pitched roof' },
+
+  // Scaled timber-and-plaster gable infills (1.83x X, 1.82x Y, 1.0x Z) seated on the 3.12 m wall plate, sealed cleanly inside rafters
+  { id: 'GB-F', asset: 'gable', layer: 'roof', pos: [-0.029, 3.12, 4], rotY: 0, scale: [1.83, 1.82, 1.0], role: 'Front gable infill (adapted Brick4)' },
+  { id: 'GB-R', asset: 'gable', layer: 'roof', pos: [0.029, 3.12, -4], rotY: 3.1415927, scale: [1.83, 1.82, 1.0], role: 'Rear gable infill (adapted Brick4)' },
+
+  // Twin blacksmith forge chimney stacks (zero vertical gap, zero brick-face overlap/Z-fighting)
+  // Master west forge stack: X=-2.65, Z=-1.35 (rises 0.00 -> 9.18 m, +0.18 m above 9.00 m ridge)
+  { id: 'CH-W1', asset: 'chimney2', layer: 'chimneys', pos: [-2.65, 0.0, -1.35], rotY: 0, scale: [1, 1, 1], role: 'Main forge flue base shaft' },
+  { id: 'CH-W2', asset: 'chimney2', layer: 'chimneys', pos: [-2.65, 3.0, -1.35], rotY: 0, scale: [1, 1, 1], role: 'Main forge flue mid shaft' },
+  { id: 'CH-W3', asset: 'chimney', layer: 'chimneys', pos: [-2.65, 6.0, -1.35], rotY: 0, scale: [1, 1, 1], role: 'Main forge flue crown (stone cap)' },
+  // Exterior brick hearth buttress seated 1.6 cm into west wall, top 2.22 m (+0.107 m clearance under lowest 2.327 m eave rafter)
+  { id: 'CH-WB', asset: 'chimney2', layer: 'chimneys', pos: [-4.43, 0.0, -1.35], rotY: 0, scale: [1, 0.74, 1], role: 'Exterior forge hearth buttress' },
+  // Secondary east-rear quenching flue: X=+2.85, Z=-2.05 (rises 0.00 -> 6.18 m, +1.28 m above east slope)
+  { id: 'CH-E1', asset: 'chimney2', layer: 'chimneys', pos: [2.85, 0.0, -2.05], rotY: 3.1415927, scale: [1, 1, 1], role: 'Secondary flue base shaft' },
+  { id: 'CH-E2', asset: 'chimney', layer: 'chimneys', pos: [2.85, 3.0, -2.05], rotY: 3.1415927, scale: [1, 1, 1], role: 'Secondary flue crown (stone cap)' }
+];
+/* WORKSHOP_PLACEMENTS_END */
+
+// Software WebGL detection from renderer string (never UA).
+const isSoftwareGl = (() => {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_GL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) || '');
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+})();
+
+const $ = id => document.getElementById(id);
+const statusEl = $('status');
+const mount = $('canvasMount');
+
+const renderer = new THREE.WebGLRenderer({
+  antialias: !isSoftwareGl,
+  powerPreference: 'high-performance'
+});
+renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.06;
+renderer.shadowMap.enabled = !isSoftwareGl;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+mount.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1f2732);
+scene.fog = new THREE.FogExp2(0x1f2732, 0.0115);
+
+// Studio PMREM environment map for crisp stone/brick/wood/glass PBR reflections
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+scene.environment = envRT.texture;
+scene.environmentIntensity = 0.42;
+pmrem.dispose();
+
+const camera = new THREE.PerspectiveCamera(40, 1, 0.05, 400);
+camera.position.set(17, 11.5, 19);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = !isSoftwareGl;
+controls.dampingFactor = 0.075;
+controls.enablePan = true;
+controls.screenSpacePanning = true;
+controls.maxPolarAngle = Math.PI * 0.492;
+controls.minDistance = 4;
+controls.maxDistance = 65;
+controls.target.set(-0.3, 3.3, 0.2);
+
+// Balanced golden-hour warm/cool studio 3-point lighting rig (1 shadow caster)
+const hemi = new THREE.HemisphereLight(0xbcd3f5, 0x4c3a2c, 0.92);
+scene.add(hemi);
+
+const keyLight = new THREE.DirectionalLight(0xffdfb0, 2.55);
+keyLight.position.set(14, 18, 13);
+keyLight.castShadow = !isSoftwareGl;
+if (keyLight.castShadow) {
+  keyLight.shadow.mapSize.set(2048, 2048);
+  keyLight.shadow.camera.left = -13;
+  keyLight.shadow.camera.right = 13;
+  keyLight.shadow.camera.top = 13;
+  keyLight.shadow.camera.bottom = -13;
+  keyLight.shadow.camera.near = 2;
+  keyLight.shadow.camera.far = 55;
+  keyLight.shadow.bias = -0.0003;
+  keyLight.shadow.normalBias = 0.025;
+}
+scene.add(keyLight);
+scene.add(keyLight.target);
+
+const rimLight = new THREE.DirectionalLight(0x88b0eb, 0.95);
+rimLight.position.set(-15, 10, -14);
+scene.add(rimLight);
+
+// Ground plane sits at Y = -0.012 so Floor_Brick (Y ∈ [-0.01, +0.01]) rests flush with zero Z-fighting
+const groundGeo = new THREE.PlaneGeometry(160, 160);
+const groundMat = new THREE.MeshStandardMaterial({ color: 0x262e38, roughness: 0.96, metalness: 0 });
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -0.012;
+ground.receiveShadow = !isSoftwareGl;
+scene.add(ground);
+
+// Subtle radial contact shadow beneath the workshop footprint
+function makeContactShadowTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const ctx = c.getContext('2d');
+  const grad = ctx.createRadialGradient(128, 128, 24, 128, 128, 124);
+  grad.addColorStop(0, 'rgba(6, 9, 13, 0.55)');
+  grad.addColorStop(0.55, 'rgba(6, 9, 13, 0.25)');
+  grad.addColorStop(1, 'rgba(6, 9, 13, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const shadowTex = makeContactShadowTexture();
+const contactGeo = new THREE.PlaneGeometry(20, 20);
+const contactMat = new THREE.MeshBasicMaterial({
+  map: shadowTex,
+  transparent: true,
+  depthWrite: false
+});
+const contactShadow = new THREE.Mesh(contactGeo, contactMat);
+contactShadow.rotation.x = -Math.PI / 2;
+contactShadow.position.set(-0.4, -0.011, 0.4);
+scene.add(contactShadow);
+
+const grid = new THREE.GridHelper(32, 32, 0x677a90, 0x32404f);
+grid.position.y = -0.008;
+scene.add(grid);
+
+// Shared loader & deduplicated resource caches
+const loader = new GLTFLoader();
+const templateCache = new Map();
+const textureCache = new Map();
+const materialCache = new Map();
+const ownedGeometries = new Set();
+
+let workshopRoot = null;
+let layerGroups = {};
+let boundsHelper = null;
+let floorInstanced = null;
+let totalPiecesPlaced = 0;
+
+// Reusable math objects (zero per-frame allocations)
+const _box = new THREE.Box3();
+const _size = new THREE.Vector3();
+const _center = new THREE.Vector3();
+const _dummy = new THREE.Object3D();
+
+// On-demand render scheduler with software-WebGL afterDraw pacing
+let frameId = 0;
+let renderBusy = false;
+let renderDirty = false;
+let camGoalPos = null;
+let camGoalTarget = null;
+let lastFrameTime = performance.now();
+
+function afterDraw(cb) {
+  const gl = renderer.getContext();
+  if (!gl || !gl.fenceSync) {
+    frameId = window.setTimeout(cb, 80);
+    return;
+  }
+  const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  gl.flush();
+  const poll = () => {
+    const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+    if (state === gl.UNSIGNALED) {
+      frameId = window.setTimeout(poll, 5);
+    } else {
+      if (sync) gl.deleteSync(sync);
+      frameId = window.setTimeout(cb, 80);
+    }
+  };
+  frameId = window.setTimeout(poll, 5);
+}
+
+function updateStats() {
+  const info = renderer.info;
+  $('statDrawCalls').textContent = info.render.calls.toLocaleString();
+  $('statTriangles').textContent = info.render.triangles.toLocaleString();
+  $('statGeos').textContent = info.memory.geometries.toLocaleString();
+  $('statTextures').textContent = info.memory.textures.toLocaleString();
+  $('statInstances').textContent = totalPiecesPlaced.toLocaleString();
+}
+
+function requestRender() {
+  if (renderBusy) {
+    renderDirty = true;
+    return;
+  }
+  renderBusy = true;
+  frameId = requestAnimationFrame((now) => {
+    renderDirty = false;
+    const dt = Math.min((now - lastFrameTime) / 1000, 0.05);
+    lastFrameTime = now;
+
+    if (camGoalPos && camGoalTarget) {
+      camera.position.x = THREE.MathUtils.damp(camera.position.x, camGoalPos.x, 7.5, dt);
+      camera.position.y = THREE.MathUtils.damp(camera.position.y, camGoalPos.y, 7.5, dt);
+      camera.position.z = THREE.MathUtils.damp(camera.position.z, camGoalPos.z, 7.5, dt);
+      controls.target.x = THREE.MathUtils.damp(controls.target.x, camGoalTarget.x, 7.5, dt);
+      controls.target.y = THREE.MathUtils.damp(controls.target.y, camGoalTarget.y, 7.5, dt);
+      controls.target.z = THREE.MathUtils.damp(controls.target.z, camGoalTarget.z, 7.5, dt);
+      if (
+        camera.position.distanceTo(camGoalPos) < 0.04 &&
+        controls.target.distanceTo(camGoalTarget) < 0.04
+      ) {
+        camera.position.copy(camGoalPos);
+        controls.target.copy(camGoalTarget);
+        camGoalPos = null;
+        camGoalTarget = null;
+      } else {
+        renderDirty = true;
+      }
+    }
+
+    const dampingChanged = controls.update();
+    if (dampingChanged && controls.enableDamping) {
+      renderDirty = true;
+    }
+
+    renderer.render(scene, camera);
+    updateStats();
+
+    const done = () => {
+      renderBusy = false;
+      if (renderDirty) requestRender();
+    };
+    if (isSoftwareGl) afterDraw(done);
+    else done();
+  });
+}
+
+function setStatus(msg, state = 'warn') {
+  statusEl.textContent = msg;
+  statusEl.className = 'status-line' + (state === 'ok' ? ' ok' : state === 'error' ? ' error' : '');
+}
+
+function resize() {
+  const w = mount.clientWidth || window.innerWidth;
+  const h = mount.clientHeight || window.innerHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  requestRender();
+}
+const resizeObserver = new ResizeObserver(resize);
+resizeObserver.observe(mount);
+window.addEventListener('resize', resize);
+
+controls.addEventListener('start', () => {
+  camGoalPos = null;
+  camGoalTarget = null;
+});
+controls.addEventListener('change', requestRender);
+
+// Deduplicate textures & materials across all 14 GLTF templates (keeps GPU texture count at 18 unique PNGs!)
+function texKey(tex) {
+  const src = tex.source?.data;
+  const id = (src && (src.currentSrc || src.src)) || tex.name || tex.uuid;
+  return `${id}|${tex.colorSpace}|${tex.flipY}`;
+}
+
+function internTexture(tex) {
+  if (!tex) return null;
+  const key = texKey(tex);
+  if (textureCache.has(key)) {
+    const cached = textureCache.get(key);
+    if (cached !== tex) tex.dispose();
+    return cached;
+  }
+  tex.anisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
+  textureCache.set(key, tex);
+  return tex;
+}
+
+function internMaterial(mat) {
+  const key = mat.name || mat.uuid;
+  if (materialCache.has(key)) {
+    const existing = materialCache.get(key);
+    if (existing !== mat) {
+      // Dispose duplicate textures referenced only by this redundant material instance
+      for (const slot of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
+        const t = mat[slot];
+        if (t && textureCache.get(texKey(t)) !== t) t.dispose();
+      }
+      mat.dispose();
+    }
+    return existing;
+  }
+  for (const slot of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
+    if (mat[slot]) mat[slot] = internTexture(mat[slot]);
+  }
+  if (key === 'MI_WindowGlass') {
+    mat.transparent = true;
+    mat.opacity = 0.42;
+    mat.depthWrite = false;
+    mat.roughness = 0.12;
+    mat.metalness = 0.15;
+    mat.side = THREE.DoubleSide;
+  }
+  mat.needsUpdate = true;
+  materialCache.set(key, mat);
+  return mat;
+}
+
+async function loadTemplates() {
+  const entries = Object.entries(FILES);
+  let loaded = 0;
+  $('statAssets').textContent = `0/${entries.length}`;
+  await Promise.all(entries.map(async ([key, filename]) => {
+    const gltf = await loader.loadAsync(ROOT + filename);
+    gltf.scene.traverse((node) => {
+      if (node.isMesh) {
+        if (node.geometry) ownedGeometries.add(node.geometry);
+        if (Array.isArray(node.material)) {
+          node.material = node.material.map(internMaterial);
+        } else if (node.material) {
+          node.material = internMaterial(node.material);
+        }
+        node.castShadow = !isSoftwareGl;
+        node.receiveShadow = !isSoftwareGl;
+      }
+    });
+    templateCache.set(key, gltf.scene);
+    loaded++;
+    $('statAssets').textContent = `${loaded}/${entries.length}`;
+  }));
+}
+
+function clearWorkshop() {
+  if (boundsHelper) {
+    scene.remove(boundsHelper);
+    boundsHelper.geometry.dispose();
+    boundsHelper.material.dispose();
+    boundsHelper = null;
+  }
+  if (floorInstanced) {
+    floorInstanced.dispose();
+    floorInstanced = null;
+  }
+  if (workshopRoot) {
+    scene.remove(workshopRoot);
+    // Cloned meshes share cached geometries/materials in templateCache; only clear hierarchy.
+    workshopRoot.clear();
+    workshopRoot = null;
+  }
+  layerGroups = {};
+  totalPiecesPlaced = 0;
+}
+
+function buildWorkshop() {
+  if (templateCache.size < Object.keys(FILES).length) return;
+  clearWorkshop();
+
+  workshopRoot = new THREE.Group();
+  workshopRoot.name = 'BlacksmithWorkshopPrototype';
+  scene.add(workshopRoot);
+
+  for (const name of ['floors', 'walls', 'openings', 'windows', 'shutters', 'decor', 'roof', 'chimneys']) {
+    const g = new THREE.Group();
+    g.name = `Layer_${name}`;
+    workshopRoot.add(g);
+    layerGroups[name] = g;
+  }
+
+  // Batch all 22 identical Floor_Brick tiles into 1 InstancedMesh (1 draw call vs 22!)
+  const floorSpecs = PLACEMENTS.filter(p => p.asset === 'floor');
+  let floorMeshTemplate = null;
+  templateCache.get('floor').traverse(n => {
+    if (n.isMesh && !floorMeshTemplate) floorMeshTemplate = n;
+  });
+  if (floorMeshTemplate && floorSpecs.length > 0) {
+    floorInstanced = new THREE.InstancedMesh(
+      floorMeshTemplate.geometry,
+      floorMeshTemplate.material,
+      floorSpecs.length
+    );
+    floorInstanced.name = 'Floor_Brick_Instanced';
+    floorInstanced.receiveShadow = !isSoftwareGl;
+    floorInstanced.castShadow = false;
+    floorSpecs.forEach((spec, idx) => {
+      _dummy.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
+      _dummy.rotation.set(0, spec.rotY, 0);
+      _dummy.scale.set(spec.scale[0], spec.scale[1], spec.scale[2]);
+      _dummy.updateMatrix();
+      floorInstanced.setMatrixAt(idx, _dummy.matrix);
+    });
+    floorInstanced.instanceMatrix.needsUpdate = true;
+    floorInstanced.computeBoundingSphere();
+    layerGroups.floors.add(floorInstanced);
+    totalPiecesPlaced += floorSpecs.length;
+  }
+
+  // Place all architectural modules strictly at their verified authored snap origins
+  for (const spec of PLACEMENTS) {
+    if (spec.asset === 'floor') continue;
+    const tpl = templateCache.get(spec.asset);
+    if (!tpl) throw new Error(`Missing cached template: ${spec.asset}`);
+    const instance = tpl.clone(true);
+    instance.name = `${spec.id}_${spec.asset}`;
+    instance.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
+    instance.rotation.set(0, spec.rotY, 0);
+    instance.scale.set(spec.scale[0], spec.scale[1], spec.scale[2]);
+    instance.updateMatrixWorld(true);
+    layerGroups[spec.layer].add(instance);
+    totalPiecesPlaced++;
+  }
+
+  // Compute combined bounds helper (toggleable)
+  workshopRoot.updateMatrixWorld(true);
+  _box.setFromObject(workshopRoot);
+  boundsHelper = new THREE.Box3Helper(_box.clone(), 0xe09a52);
+  boundsHelper.visible = $('boundsToggle').checked;
+  scene.add(boundsHelper);
+
+  applyVisibility();
+  setCameraPreset('hero', true);
+
+  const uniqueTex = textureCache.size;
+  const uniqueMat = materialCache.size;
+  const s = _box.getSize(_size);
+  setStatus(
+    `Loaded 14 GLTFs · ${totalPiecesPlaced} pieces · ${uniqueMat} mats · ${uniqueTex} shared textures\nBounds: ${s.x.toFixed(2)} × ${s.y.toFixed(2)} × ${s.z.toFixed(2)} m · Isolated preview only`,
+    'ok'
+  );
+  $('rebuildBtn').disabled = false;
+  requestRender();
+}
+
+function applyVisibility() {
+  if (layerGroups.roof) layerGroups.roof.visible = $('roofToggle').checked;
+  if (layerGroups.chimneys) layerGroups.chimneys.visible = $('chimneyToggle').checked;
+  if (layerGroups.windows) layerGroups.windows.visible = $('windowToggle').checked;
+  if (layerGroups.shutters) layerGroups.shutters.visible = $('shutterToggle').checked;
+  if (layerGroups.decor) layerGroups.decor.visible = $('decorToggle').checked;
+  if (boundsHelper) boundsHelper.visible = $('boundsToggle').checked;
+  grid.visible = $('gridToggle').checked;
+  requestRender();
+}
+
+function setCameraPreset(preset, instant = false) {
+  if (!workshopRoot) return;
+  workshopRoot.updateMatrixWorld(true);
+  _box.setFromObject(workshopRoot);
+  if (_box.isEmpty()) return;
+  _box.getCenter(_center);
+  _box.getSize(_size);
+
+  keyLight.target.position.copy(_center);
+  keyLight.target.updateMatrixWorld();
+
+  let target = _center.clone();
+  let pos;
+  const maxDim = Math.max(_size.x, _size.y, _size.z, 1);
+
+  if (preset === 'front') {
+    pos = new THREE.Vector3(-0.4, 4.4, _box.max.z + 17.5);
+    target.set(-0.4, 3.6, 0.5);
+  } else if (preset === 'forge') {
+    pos = new THREE.Vector3(_box.min.x - 16.5, 7.6, 9.5);
+    target.set(-1.5, 3.9, -0.5);
+  } else if (preset === 'rear') {
+    pos = new THREE.Vector3(11.5, 9.0, _box.min.z - 16.0);
+    target.set(0.0, 3.8, -0.5);
+  } else {
+    // Hero 3/4 view emphasizing entrance, gable overhang, west forge apron & rising twin chimneys
+    pos = new THREE.Vector3(_center.x - maxDim * 1.18, _center.y + maxDim * 0.54, _center.z + maxDim * 1.32);
+    target.set(_center.x - 0.3, _center.y - 0.6, _center.z + 0.2);
+  }
+
+  if (instant || isSoftwareGl) {
+    camGoalPos = null;
+    camGoalTarget = null;
+    camera.position.copy(pos);
+    controls.target.copy(target);
+    camera.near = Math.max(maxDim / 800, 0.05);
+    camera.far = Math.max(maxDim * 24, 160);
+    camera.updateProjectionMatrix();
+    controls.update();
+    requestRender();
+  } else {
+    camGoalPos = pos;
+    camGoalTarget = target;
+    lastFrameTime = performance.now();
+    requestRender();
+  }
+}
+
+// Wire UI
+for (const id of ['roofToggle', 'chimneyToggle', 'windowToggle', 'shutterToggle', 'decorToggle', 'boundsToggle', 'gridToggle']) {
+  $(id).addEventListener('change', applyVisibility);
+}
+$('viewHero').addEventListener('click', () => setCameraPreset('hero'));
+$('viewFront').addEventListener('click', () => setCameraPreset('front'));
+$('viewForge').addEventListener('click', () => setCameraPreset('forge'));
+$('viewRear').addEventListener('click', () => setCameraPreset('rear'));
+$('fitBtn').addEventListener('click', () => setCameraPreset('hero'));
+$('rebuildBtn').addEventListener('click', () => {
+  try { buildWorkshop(); }
+  catch (err) {
+    console.error(err);
+    setStatus(`Rebuild error: ${err.message || err}`, 'error');
+  }
+});
+
+const dockShell = $('dockShell');
+const dockToggle = $('dockToggle');
+function toggleDock() {
+  const collapsed = dockShell.classList.toggle('collapsed');
+  dockToggle.textContent = collapsed ? '▴ Show Controls' : '▾ Hide Controls';
+}
+dockToggle.addEventListener('click', toggleDock);
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'h' || e.key === 'H') toggleDock();
+});
+
+// Clean shutdown & full GPU disposal (prevents leaks)
+function disposeAll() {
+  cancelAnimationFrame(frameId);
+  clearTimeout(frameId);
+  resizeObserver.disconnect();
+  clearWorkshop();
+  ownedGeometries.forEach(g => g.dispose());
+  ownedGeometries.clear();
+  materialCache.forEach(m => m.dispose());
+  materialCache.clear();
+  textureCache.forEach(t => t.dispose());
+  textureCache.clear();
+  templateCache.clear();
+  groundGeo.dispose();
+  groundMat.dispose();
+  contactGeo.dispose();
+  contactMat.dispose();
+  shadowTex.dispose();
+  envRT.dispose();
+  controls.dispose();
+  renderer.dispose();
+}
+window.addEventListener('beforeunload', disposeAll);
+
+// Boot
+(async () => {
+  try {
+    setStatus('Loading 14 actual MegaKit GLTF models…');
+    await loadTemplates();
+    buildWorkshop();
+  } catch (err) {
+    console.error(err);
+    setStatus(
+      `Failed to load workshop assets: ${err.message || err}\nEnsure the dev server is running from project root and all 14 GLTFs return HTTP 200.`,
+      'error'
+    );
+  }
+})();
+</script>
+</body>
+</html>

@@ -235,7 +235,7 @@ export class SandboxEngine {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(this.baseCameraFov, width / height, 0.1, 280);
+    this.camera = new THREE.PerspectiveCamera(this.baseCameraFov, width / height, 0.1, 480);
     this.camera.rotation.order = 'YXZ';
     this.camera.position.copy(this.camCurrentPos);
     this.scene.add(this.camera);
@@ -602,7 +602,7 @@ export class SandboxEngine {
     const initHeight = this.container.clientHeight || window.innerHeight;
     this.wizard.setFirstPersonViewport?.(initWidth, initHeight, this.camera.fov);
 
-    this.debris = new DebrisManager(this.scene, this.physics);
+    this.debris = new DebrisManager(this.scene, this.physics, groundHeightAt);
     this.particleTextures = new ParticleTextureLibrary();
     void this.particleTextures.loadAll().then(() => {
       if (!this.disposed && this.particleTextures && this.debris) {
@@ -625,6 +625,7 @@ export class SandboxEngine {
     this.fireballs = new FireballSystem(this.scene, this.physics, this.debris, this.audio);
     this.fireballs.setExplosionSystem(this.explosions, () => this.buildExplosionContext());
     this.lightning = new LightningSystem(this.scene, this.physics, this.debris, this.audio);
+    this.lightning.setExplosionSystem(this.explosions);
     this.arcaneRune = new ArcaneRuneSystem(this.scene, this.physics, this.debris, this.audio);
 
     this.gatesAndDoors = new VillageGatesAndDoors(

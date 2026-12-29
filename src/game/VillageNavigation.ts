@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BuildingStructure } from './VillageBuildings';
 import { VillageGatesAndDoors } from './VillageGatesAndDoors';
 
-import { LANDMARK_PLACEMENTS, STALL_LOCATIONS, WORLD_LAYOUT } from './VillageLayout';
+import { LANDMARK_PLACEMENTS, STALL_LOCATIONS, STATIC_MEGA_BUILDINGS, WORLD_LAYOUT } from './VillageLayout';
 
 export interface ObstacleCircle {
   x: number;
@@ -18,6 +18,11 @@ const LANDMARK_OBSTACLES: ReadonlyArray<ObstacleCircle> = [
     x: l.x,
     z: l.z,
     radius: l.keepoutRadius,
+  })),
+  ...STATIC_MEGA_BUILDINGS.filter((s) => s.status === 'active').map((s) => ({
+    x: s.x,
+    z: s.z,
+    radius: s.keepoutRadius,
   })),
   { x: WORLD_LAYOUT.tavernBonfire.x, z: WORLD_LAYOUT.tavernBonfire.z, radius: 1.5 }, // Tavern Bonfire
   { x: WORLD_LAYOUT.plazaBonfire.x, z: WORLD_LAYOUT.plazaBonfire.z, radius: 1.5 }, // Plaza Bonfire

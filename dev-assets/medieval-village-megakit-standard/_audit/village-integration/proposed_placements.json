@@ -1,0 +1,196 @@
+{
+  "schema_version": "1.0.0",
+  "audit_phase": "phase-4-complete-village-integration-audit",
+  "mode": "read_only_planning",
+  "source_verified_from": [
+    "src/game/VillageLayout.ts",
+    "src/game/VillageWorld.ts",
+    "src/game/VillageAssets.ts",
+    "src/game/VillageBuildings.ts",
+    "src/game/BuildingDestructionRegistry.ts",
+    "src/game/StructuralSupportGraph.ts",
+    "src/game/VillageNavigation.ts",
+    "dev-assets/medieval-village-megakit-standard/_audit/gltf_audit.json",
+    "dev-assets/medieval-village-megakit-standard/_audit/prototype/index.html",
+    "dev-assets/medieval-village-megakit-standard/_audit/workshop-prototype/index.html",
+    "dev-assets/medieval-village-megakit-standard/_audit/merchant-prototype/index.html"
+  ],
+  "world_bounds": {
+    "ground_size_m": 220,
+    "playable_half_bound_m": 92,
+    "flat_plateau_radius_m": 58,
+    "plaza_center": { "x": 0, "z": 0 },
+    "plaza_radius_m": 14.0,
+    "spawn_position": { "x": 0, "y": 0.95, "z": 18.5 }
+  },
+  "blacksmith_rule": {
+    "duplicate_allowed": false,
+    "action": "migrate_existing_house_2_in_place",
+    "target_building_id": "house-2"
+  },
+  "existing_destructible_buildings": [
+    { "id": "house-1", "name": "Bakery Cottage", "model": "House_1.glb", "x": -22.0, "y": 0, "z": 18.0, "rotY": 0.35, "keepout_radius_m": 6.4, "max_health": 235, "sections": 14 },
+    { "id": "house-2", "name": "Blacksmith Forge", "model": "Blacksmith.glb", "x": 22.0, "y": 0, "z": -22.0, "rotY": -0.25, "keepout_radius_m": 6.6, "max_health": 260, "sections": 10 },
+    { "id": "house-3", "name": "Alderman Manor", "model": "House_2.glb", "x": -40.0, "y": 0, "z": 22.0, "rotY": 0.45, "keepout_radius_m": 7.2, "max_health": 295, "sections": 14 },
+    { "id": "house-4", "name": "Weaver House", "model": "House_3.glb", "x": 24.0, "y": 0, "z": 14.0, "rotY": -0.35, "keepout_radius_m": 6.4, "max_health": 210, "sections": 9 },
+    { "id": "house-5", "name": "Tavern Hall", "model": "Inn.glb", "x": -20.5, "y": 0, "z": -4.0, "rotY": 1.5707963, "keepout_radius_m": 7.4, "max_health": 360, "sections": 13 },
+    { "id": "house-6", "name": "Herbalist Hut", "model": "House_4.glb", "x": 38.0, "y": 0, "z": -2.0, "rotY": -1.5707963, "keepout_radius_m": 5.8, "max_health": 175, "sections": 9 }
+  ],
+  "existing_static_landmarks": [
+    { "id": "landmark-bell-tower", "label": "Bell Tower", "model": "Bell_Tower.glb", "x": -14.0, "y": 0, "z": -28.0, "rotY": 0.28, "keepout_radius_m": 5.2 },
+    { "id": "landmark-mill", "label": "Windmill", "model": "Mill.glb", "x": 12.0, "y": 0, "z": -42.0, "rotY": -0.22, "keepout_radius_m": 5.8 },
+    { "id": "landmark-sawmill", "label": "Sawmill", "model": "Sawmill.glb", "x": 44.0, "y": 0, "z": -22.0, "rotY": -1.0995574, "keepout_radius_m": 6.8 },
+    { "id": "landmark-stable", "label": "Village Stable", "model": "Stable.glb", "x": 46.0, "y": 0, "z": 28.0, "rotY": -1.4137167, "keepout_radius_m": 7.6 },
+    { "id": "landmark-gazebo", "label": "Village Gazebo", "model": "props/Gazebo.glb", "x": 12.0, "y": 0, "z": 22.0, "rotY": -0.45, "keepout_radius_m": 3.4 }
+  ],
+  "proposed_new_static_buildings": [
+    {
+      "id": "static-cottage-01",
+      "label": "Southway Cottage",
+      "district": "Residential District (South Extension)",
+      "source_prototype": "dev-assets/medieval-village-megakit-standard/_audit/prototype/index.html",
+      "target_runtime_glb": "/assets/environment/medieval-village/buildings/Static_Cottage_01.glb",
+      "destructible": false,
+      "classification": "static_landmark",
+      "position": { "x": -12.0, "y": 0.0, "z": 36.0 },
+      "rotation_y_rad": -1.5707963,
+      "rotation_y_deg": -90.0,
+      "local_front_axis": [0, 0, -1],
+      "world_front_facing": [1.0, 0.0, 0.0],
+      "facing_note": "Door faces due East (+X) toward Grand South Avenue",
+      "dimensions_m": { "width": 8.25, "height": 8.80, "depth": 8.03 },
+      "keepout_radius_m": 5.6,
+      "max_corner_radius_m": 43.20,
+      "plateau_margin_m": 14.80,
+      "clearances_m": {
+        "nearest_house_id": "house-1",
+        "nearest_house_center": 20.59,
+        "nearest_house_keepout_gap": 8.59,
+        "nearest_landmark_id": "landmark-gazebo",
+        "nearest_landmark_center": 27.78,
+        "nearest_landmark_keepout_gap": 18.78,
+        "ns_road_centerline": 12.00,
+        "spawn": 21.22,
+        "nearest_fence": 11.54,
+        "nearest_prop": 20.37,
+        "nearest_tree": 20.33,
+        "nearest_bush": 6.25,
+        "nearest_rock": 9.03,
+        "displaced_trees": 0,
+        "displaced_bushes": 0,
+        "displaced_rocks": 0
+      },
+      "colliders": [
+        { "type": "oriented_box", "local_center": [0.0, 3.0, 0.0], "half_extents": [3.15, 3.0, 3.15] }
+      ],
+      "geometry_notes": {
+        "pieces_with_shutters": 30,
+        "known_triangles_excl_roof6x6": 2152,
+        "roof_file_pending_local_tri_count": "Roof_RoundTiles_6x6.gltf",
+        "merged_draw_calls_est": 7,
+        "unique_materials": 7,
+        "unique_textures": 15
+      }
+    },
+    {
+      "id": "static-merchant-01",
+      "label": "Merchant Guild House",
+      "district": "Northwest Trade Quarter",
+      "source_prototype": "dev-assets/medieval-village-megakit-standard/_audit/merchant-prototype/index.html",
+      "target_runtime_glb": "/assets/environment/medieval-village/buildings/Static_Merchant_01.glb",
+      "destructible": false,
+      "classification": "static_landmark",
+      "position": { "x": -38.0, "y": 0.0, "z": -22.0 },
+      "rotation_y_rad": 0.35,
+      "rotation_y_deg": 20.05,
+      "local_front_axis": [0, 0, 1],
+      "world_front_facing": [0.3429, 0.0, 0.9394],
+      "facing_note": "Balcony (+Z) faces SSE toward Tavern Hall & E-W Avenue; stair (+X) faces ENE toward Bell Tower; awning (-X) faces WSW into trade forecourt",
+      "dimensions_m": { "width": 12.10, "height": 12.20, "depth": 11.19 },
+      "keepout_radius_m": 7.4,
+      "max_corner_radius_m": 52.09,
+      "plateau_margin_m": 5.91,
+      "clearances_m": {
+        "nearest_house_id": "house-5",
+        "nearest_house_center": 25.10,
+        "nearest_house_keepout_gap": 10.30,
+        "nearest_landmark_id": "landmark-bell-tower",
+        "nearest_landmark_center": 24.74,
+        "nearest_landmark_keepout_gap": 12.14,
+        "ew_road_centerline": 22.00,
+        "spawn": 55.54,
+        "nearest_fence": 14.3,
+        "nearest_prop": 21.6,
+        "nearest_tree": 15.6,
+        "nearest_bush": 3.1,
+        "nearest_rock": 9.1,
+        "displaced_trees": 0,
+        "displaced_bushes": 1,
+        "displaced_rocks": 0
+      },
+      "colliders": [
+        { "type": "oriented_box", "local_center": [0.0, 4.5, 0.0], "half_extents": [4.1, 4.5, 4.1] },
+        { "type": "oriented_box", "local_center": [1.0, 3.05, 5.0], "half_extents": [4.0, 0.15, 1.0] },
+        { "type": "oriented_box", "local_center": [5.0, 1.8, 0.0], "half_extents": [1.0, 1.8, 3.1] }
+      ],
+      "geometry_notes": {
+        "pieces": 145,
+        "triangles": 34907,
+        "raw_draw_calls": 234,
+        "prototype_instanced_calls": 188,
+        "merged_draw_calls_est": 9,
+        "unique_materials": 9,
+        "unique_textures": 19
+      }
+    }
+  ],
+  "proposed_in_place_migrations": [
+    {
+      "id": "house-2",
+      "label": "Blacksmith Forge (Phase E Optional Exterior Migration)",
+      "source_prototype": "dev-assets/medieval-village-megakit-standard/_audit/workshop-prototype/index.html",
+      "target_runtime_glb": "/assets/environment/medieval-village/buildings/Blacksmith_MegaKit.glb",
+      "rollback_glb": "/assets/environment/medieval-village/buildings/Blacksmith.glb",
+      "feature_flag": "USE_MEGAKIT_BLACKSMITH",
+      "position": { "x": 22.0, "y": 0.0, "z": -22.0 },
+      "rotation_y_rad": -0.25,
+      "destructible": true,
+      "max_health": 260,
+      "sections_required": [
+        "plinth",
+        "wall_front",
+        "wall_back",
+        "wall_left",
+        "wall_right",
+        "roof_front",
+        "roof_back",
+        "roof_tile_front",
+        "roof_tile_back",
+        "chimney"
+      ],
+      "dimensions_current_m": { "width": 10.89, "height": 9.06, "depth": 9.19 },
+      "dimensions_proposed_m": { "width": 10.98, "height": 9.20, "depth": 11.08 },
+      "chimney_smoke_offset_proposed": { "lx": -2.65, "ly": 9.25, "lz": -1.35 },
+      "tight_adjacent_props_to_verify": [
+        { "label": "barrel-1", "x": 16.5, "z": -18.5, "dist_m": 6.52 },
+        { "label": "banner-5", "x": 18.0, "z": -16.5, "dist_m": 6.80 }
+      ]
+    }
+  ],
+  "alternative_pair_option_a": {
+    "description": "If the Two-Storey Merchant House is preferred flanking Grand South Avenue",
+    "static_merchant_01": { "x": -12.0, "z": 38.0, "rotY": 1.5707963, "displaced": "0 trees, 0 rocks, 1 bush" },
+    "static_cottage_01": { "x": -34.0, "z": -28.0, "rotY": -2.64, "displaced": "0 trees, 0 bushes, 1 rock" }
+  },
+  "shared_megakit_resource_budget": {
+    "unique_gltfs_union_all_3": 30,
+    "unique_materials_union_all_3": 9,
+    "unique_textures_union_all_3": 19,
+    "raw_image_refs_in_merchant_29_gltfs": 131,
+    "disk_mb_2048_png": 48.39,
+    "estimated_vram_mb_2048_rgba8_mip": 385.3,
+    "estimated_vram_mb_1024_rgba8_mip": 97.3,
+    "estimated_vram_mb_ktx2_bc7_bc5": "20-28",
+    "vram_note": "Theoretical estimates only; NOT measured GPU usage (NO_BROWSER_BIN, NO_GPU_DRI)."
+  }
+}

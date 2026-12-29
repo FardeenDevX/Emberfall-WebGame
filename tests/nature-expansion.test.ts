@@ -136,7 +136,7 @@ test('All 9 Quaternius nature GLTF files exist on disk with zero missing .bin or
   }
 });
 
-test('Phase 1 nature overhaul replaces all 120 trees, 64 valid bushes, and 274 valid grass tufts with instanced Quaternius models', async () => {
+test('Phase 1 nature overhaul replaces all 120 trees, 63 valid bushes, and 271 valid grass tufts with instanced Quaternius models', async () => {
   const origLoadAsync = GLTFLoader.prototype.loadAsync;
   const requestedUrls: string[] = [];
 
@@ -201,14 +201,14 @@ test('Phase 1 nature overhaul replaces all 120 trees, 64 valid bushes, and 274 v
     assert.ok(birchMat.alphaTest > 0);
     assert.equal(birchMat.depthWrite, true);
 
-    // All 64 valid cleared bushes replaced with zero duplicates and procedural bushInst hidden
+    // All 63 valid cleared bushes (1 auto-cleared by Phase A Merchant Guild House) replaced with zero duplicates
     const bushCounts = {
       Bush_Common: getInstancedGroupCount(world.group, 'Bush_Common'),
       Bush_Common_Flowers: getInstancedGroupCount(world.group, 'Bush_Common_Flowers'),
       Bush_Large_Flowers: getInstancedGroupCount(world.group, 'Bush_Large_Flowers'),
     };
     const totalBushes = Object.values(bushCounts).reduce((a, b) => a + b, 0);
-    assert.equal(totalBushes, 64, `Expected 64 total instanced bushes, got ${totalBushes} (${JSON.stringify(bushCounts)})`);
+    assert.equal(totalBushes, 63, `Expected 63 total instanced bushes, got ${totalBushes} (${JSON.stringify(bushCounts)})`);
     const bushLargeGrp = world.group.children.find((c) => c.name === 'Bush_Large_Flowers');
     assert.ok(bushLargeGrp);
     const bushLargeInst = bushLargeGrp.children[0] as THREE.InstancedMesh;
@@ -226,12 +226,12 @@ test('Phase 1 nature overhaul replaces all 120 trees, 64 valid bushes, and 274 v
     );
     assert.equal(bushFallback?.visible, false, 'Procedural bushInst should be hidden after full replacement');
 
-    // All 274 valid cleared meadow grass tufts replaced with 1 Grass_Large InstancedMesh
+    // All 271 valid cleared meadow grass tufts (3 auto-cleared by Phase A Merchant Guild House) replaced with 1 Grass_Large InstancedMesh
     const grassGrp = world.group.children.find((c) => c.name === 'Grass_Large');
     assert.ok(grassGrp, 'Expected Grass_Large group');
     assert.equal(grassGrp.children.length, 1, 'Expected exactly 1 InstancedMesh for Grass_Large');
     const grassInst = grassGrp.children[0] as THREE.InstancedMesh;
-    assert.equal(grassInst.count, 274);
+    assert.equal(grassInst.count, 271);
     assert.equal(grassInst.castShadow, false);
     assert.equal(grassInst.receiveShadow, false);
     assert.equal(world.collidableTargets.includes(grassInst), false);

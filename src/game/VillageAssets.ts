@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { assetUrl } from './AssetPaths';
 import type { PhysicsWorld } from './PhysicsWorld';
 import type { BuildingDamageMaterialEntry, BuildingStructure, DestructibleTag } from './VillageBuildings';
@@ -7,6 +8,7 @@ import type { BuildingDamageMaterialEntry, BuildingStructure, DestructibleTag } 
 export type TrackDisposableFn = <T extends { dispose: () => void }>(item: T) => T;
 
 const MEDIEVAL_BASE = '/assets/environment/medieval-village';
+const SHARED_CACHE_FLAG = '__sharedCacheManaged';
 
 export function medievalBuildingUrl(modelName: string): string {
   return assetUrl(`${MEDIEVAL_BASE}/buildings/${modelName}.glb`);
@@ -18,6 +20,160 @@ export function medievalPropUrl(propName: string): string {
 
 export function medievalFantasyPropUrl(propName: string): string {
   return assetUrl(`${MEDIEVAL_BASE}/props/expansion/fantasy-props/Exports/glTF/${propName}.gltf`);
+}
+
+export function medievalMegaKitUrl(filename: string): string {
+  return assetUrl(`${MEDIEVAL_BASE}/megakit/glTF/${filename}`);
+}
+
+export interface CachedAssetLoaderStats {
+  requested: number;
+  cacheHits: number;
+  networkLoads: number;
+  retried: number;
+}
+
+export interface CachedAssetLoaderHandle {
+  loader: GLTFLoader;
+  stats: CachedAssetLoaderStats;
+  clear: () => void;
+}
+
+function isSharedManagedTexture(tex: THREE.Texture): boolean {
+  return Boolean(tex.userData && (tex.userData as Record<string, unknown>)[SHARED_CACHE_FLAG]);
+}
+
+function normalizeCacheUrl(url: string): string {
+  if (typeof window !== 'undefined' && window.location?.href) {
+    try {
+      return new URL(url, window.location.href).href;
+    } catch {
+      return url;
+    }
+  }
+  return url;
+}
+
+/**
+ * Creates a GLTFLoader with cross-GLTF texture deduplication backed by TextureLoader.
+ * Avoids duplicate concurrent ImageBitmap/PNG decodes when many modular GLTFs share
+ * the same texture atlases (e.g. fantasy-props 108 -> 12, MegaKit 145 pieces -> 19).
+ */
+export function createCachedAssetLoader(options?: {
+  maxRetries?: number;
+  retryDelayMs?: number;
+}): CachedAssetLoaderHandle {
+  const maxRetries = options?.maxRetries ?? 1;
+  const retryDelayMs = options?.retryDelayMs ?? 200;
+  const stats: CachedAssetLoaderStats = {
+    requested: 0,
+    cacheHits: 0,
+    networkLoads: 0,
+    retried: 0,
+  };
+
+  const texturePromises = new Map<string, Promise<THREE.Texture>>();
+  const ownedBaseTextures = new Set<THREE.Texture>();
+  const ownedClones = new Set<THREE.Texture>();
+  const baseManager = new THREE.LoadingManager();
+  const innerLoader = new THREE.TextureLoader();
+  let cleared = false;
+
+  const loadBaseTexture = (url: string, attempt = 0): Promise<THREE.Texture> =>
+    new Promise((resolve, reject) => {
+      stats.networkLoads += 1;
+      innerLoader.load(
+        url,
+        (tex) => {
+          tex.userData = { ...(tex.userData ?? {}), [SHARED_CACHE_FLAG]: true };
+          if (cleared) {
+            tex.dispose();
+            reject(new Error(`Asset loader cleared while loading ${url}`));
+            return;
+          }
+          ownedBaseTextures.add(tex);
+          resolve(tex);
+        },
+        undefined,
+        (err) => {
+          if (!cleared && attempt < maxRetries) {
+            stats.retried += 1;
+            setTimeout(() => {
+              loadBaseTexture(url, attempt + 1).then(resolve, reject);
+            }, retryDelayMs);
+            return;
+          }
+          reject(err);
+        }
+      );
+    });
+
+  class DeduplicatingTextureLoader extends THREE.Loader<THREE.Texture> {
+    override load(
+      url: string,
+      onLoad: (data: THREE.Texture) => void,
+      _onProgress?: (event: ProgressEvent) => void,
+      onError?: (err: unknown) => void
+    ): THREE.Texture {
+      const placeholder = new THREE.Texture();
+      placeholder.userData = { [SHARED_CACHE_FLAG]: true };
+      ownedClones.add(placeholder);
+
+      const resolved = normalizeCacheUrl(this.path ? this.path + url : url);
+      stats.requested += 1;
+
+      let pending = texturePromises.get(resolved);
+      if (pending) {
+        stats.cacheHits += 1;
+      } else {
+        pending = loadBaseTexture(resolved).catch((err) => {
+          texturePromises.delete(resolved);
+          throw err;
+        });
+        texturePromises.set(resolved, pending);
+      }
+
+      this.manager.itemStart(resolved);
+      pending.then(
+        (baseTex) => {
+          if (cleared) {
+            this.manager.itemEnd(resolved);
+            return;
+          }
+          const cloned = baseTex.clone();
+          cloned.userData = { ...(baseTex.userData ?? {}), [SHARED_CACHE_FLAG]: true };
+          cloned.needsUpdate = true;
+          ownedClones.add(cloned);
+          onLoad(cloned);
+          this.manager.itemEnd(resolved);
+        },
+        (err) => {
+          this.manager.itemError(resolved);
+          this.manager.itemEnd(resolved);
+          if (onError) onError(err);
+        }
+      );
+
+      return placeholder;
+    }
+  }
+
+  const dedupLoader = new DeduplicatingTextureLoader(baseManager);
+  baseManager.addHandler(/\.(png|jpe?g|webp)(\?.*)?$/i, dedupLoader);
+
+  const loader = new GLTFLoader(baseManager);
+
+  const clear = () => {
+    if (cleared) return;
+    cleared = true;
+    texturePromises.clear();
+    ownedClones.forEach((t) => t.dispose());
+    ownedClones.clear();
+    ownedBaseTextures.forEach((t) => t.dispose());
+    ownedBaseTextures.clear();
+  };
+
+  return { loader, stats, clear };
 }
 
 export function disposeObjectResources(root: THREE.Object3D): void {
@@ -33,7 +189,9 @@ export function disposeObjectResources(root: THREE.Object3D): void {
       if (!m) continue;
       materials.add(m);
       for (const val of Object.values(m)) {
-        if (val instanceof THREE.Texture) textures.add(val);
+        if (val instanceof THREE.Texture && !isSharedManagedTexture(val)) {
+          textures.add(val);
+        }
       }
     }
   });
@@ -58,7 +216,9 @@ export function trackObjectResources(
       for (const val of Object.values(m)) {
         if (val instanceof THREE.Texture) {
           val.anisotropy = maxAniso;
-          track(val);
+          if (!isSharedManagedTexture(val)) {
+            track(val);
+          }
         }
       }
     }
@@ -67,26 +227,37 @@ export function trackObjectResources(
 
 export async function loadMedievalAssetBatch<K extends string>(
   loader: GLTFLoader,
-  entries: ReadonlyArray<readonly [K, string]>
+  entries: ReadonlyArray<readonly [K, string]>,
+  maxConcurrency = 6
 ): Promise<Map<K, GLTF>> {
-  const uniqueUrls = new Map<string, Promise<GLTF>>();
+  const uniqueUrls: string[] = [];
+  const seen = new Set<string>();
   for (const [, url] of entries) {
-    if (!uniqueUrls.has(url)) {
-      uniqueUrls.set(url, loader.loadAsync(url));
+    if (!seen.has(url)) {
+      seen.add(url);
+      uniqueUrls.push(url);
     }
   }
 
-  const urlKeys = [...uniqueUrls.keys()];
-  const settled = await Promise.allSettled(urlKeys.map((u) => uniqueUrls.get(u)!));
   const byUrl = new Map<string, GLTF>();
+  const concurrency = Math.max(1, Math.min(maxConcurrency, uniqueUrls.length || 1));
+  let cursor = 0;
 
-  settled.forEach((res, idx) => {
-    if (res.status === 'fulfilled') {
-      byUrl.set(urlKeys[idx], res.value);
-    } else {
-      console.warn(`Failed to load medieval asset ${urlKeys[idx]}:`, res.reason);
+  const worker = async (): Promise<void> => {
+    while (cursor < uniqueUrls.length) {
+      const idx = cursor;
+      cursor += 1;
+      const url = uniqueUrls[idx];
+      try {
+        const gltf = await loader.loadAsync(url);
+        byUrl.set(url, gltf);
+      } catch (reason) {
+        console.warn(`Failed to load medieval asset ${url}:`, reason);
+      }
     }
-  });
+  };
+
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
   const result = new Map<K, GLTF>();
   for (const [key, url] of entries) {
@@ -94,6 +265,238 @@ export async function loadMedievalAssetBatch<K extends string>(
     if (gltf) result.set(key, gltf);
   }
   return result;
+}
+
+export interface MegaKitResourceCache {
+  internTexture: (tex: THREE.Texture | null | undefined, isColorMap: boolean) => THREE.Texture | null;
+  internMaterial: (mat: THREE.Material) => THREE.Material;
+  getMaterialCount: () => number;
+  getTextureCount: () => number;
+  dispose: () => void;
+}
+
+const DATA_MAP_SLOTS = new Set(['normalMap', 'roughnessMap', 'metalnessMap', 'aoMap']);
+
+export function createMegaKitResourceCache(maxAniso = 1): MegaKitResourceCache {
+  const textures = new Map<string, THREE.Texture>();
+  const materials = new Map<string, THREE.Material>();
+
+  const texKey = (tex: THREE.Texture, isColorMap: boolean): string => {
+    const data = tex.source?.data as { currentSrc?: string; src?: string } | undefined;
+    const id = (data && (data.currentSrc || data.src)) || tex.name || tex.uuid;
+    return `${id}|${isColorMap ? 'srgb' : 'lin'}|${tex.flipY}`;
+  };
+
+  const internTexture = (
+    tex: THREE.Texture | null | undefined,
+    isColorMap: boolean
+  ): THREE.Texture | null => {
+    if (!tex) return null;
+    const key = texKey(tex, isColorMap);
+    const existing = textures.get(key);
+    if (existing) {
+      if (existing !== tex && !isSharedManagedTexture(tex)) tex.dispose();
+      return existing;
+    }
+    tex.colorSpace = isColorMap ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.anisotropy = Math.min(maxAniso, 8);
+    tex.needsUpdate = true;
+    textures.set(key, tex);
+    return tex;
+  };
+
+  const internMaterial = (mat: THREE.Material): THREE.Material => {
+    const key = mat.name || mat.uuid;
+    const existing = materials.get(key);
+    if (existing) {
+      if (existing !== mat) mat.dispose();
+      return existing;
+    }
+
+    const rec = mat as unknown as Record<string, unknown>;
+    for (const slot of ['map', 'emissiveMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap']) {
+      const val = rec[slot];
+      if (val instanceof THREE.Texture) {
+        const isData = DATA_MAP_SLOTS.has(slot) || /_(Normal|ORM|Roughness|Metalness)\./i.test(val.name);
+        rec[slot] = internTexture(val, !isData);
+      }
+    }
+
+    if (mat instanceof THREE.MeshStandardMaterial) {
+      if (key === 'MI_WindowGlass') {
+        mat.transparent = true;
+        mat.opacity = 0.42;
+        mat.depthWrite = false;
+        mat.roughness = 0.12;
+        mat.metalness = 0.15;
+        mat.side = THREE.DoubleSide;
+      } else if (key === 'MI_Vine') {
+        mat.transparent = false;
+        mat.alphaTest = 0.45;
+        mat.side = THREE.DoubleSide;
+      }
+      mat.needsUpdate = true;
+    }
+
+    materials.set(key, mat);
+    return mat;
+  };
+
+  const dispose = () => {
+    materials.forEach((m) => m.dispose());
+    materials.clear();
+    textures.forEach((t) => {
+      if (!isSharedManagedTexture(t)) t.dispose();
+    });
+    textures.clear();
+  };
+
+  return {
+    internTexture,
+    internMaterial,
+    getMaterialCount: () => materials.size,
+    getTextureCount: () => textures.size,
+    dispose,
+  };
+}
+
+export interface MegaKitPlacementSpec {
+  id: string;
+  asset: string;
+  layer: string;
+  pos: readonly [number, number, number];
+  rotY: number;
+  scale: readonly [number, number, number];
+}
+
+export interface MergedStaticBuildingResult {
+  group: THREE.Group;
+  drawCalls: number;
+  triangleCount: number;
+  pieceCount: number;
+}
+
+const _pieceMatrix = new THREE.Matrix4();
+const _pieceQuat = new THREE.Quaternion();
+const _piecePos = new THREE.Vector3();
+const _pieceScale = new THREE.Vector3();
+const _pieceEuler = new THREE.Euler();
+const _combinedMatrix = new THREE.Matrix4();
+
+function normalizeGeometryForMerge(
+  src: THREE.BufferGeometry,
+  worldMatrix: THREE.Matrix4
+): THREE.BufferGeometry {
+  const geo = src.index ? src.toNonIndexed() : src.clone();
+  geo.applyMatrix4(worldMatrix);
+  if (!geo.getAttribute('normal')) {
+    geo.computeVertexNormals();
+  }
+  // Keep only consistent attributes shared across modular GLTFs
+  const allowed = new Set(['position', 'normal', 'uv', 'uv1']);
+  for (const attrName of Object.keys(geo.attributes)) {
+    if (!allowed.has(attrName)) {
+      geo.deleteAttribute(attrName);
+    }
+  }
+  return geo;
+}
+
+/**
+ * Merges modular static MegaKit building pieces by (material, castShadow) bucket so
+ * a 145-piece structure renders in ~9-11 draw calls instead of 230+.
+ */
+export function mergeStaticBuildingByMaterial(
+  placements: ReadonlyArray<MegaKitPlacementSpec>,
+  templates: ReadonlyMap<string, THREE.Object3D>,
+  cache: MegaKitResourceCache,
+  options: {
+    name: string;
+    isSoftwareGl: boolean;
+    noShadowAssets?: ReadonlySet<string>;
+    noShadowMaterials?: ReadonlySet<string>;
+    track: TrackDisposableFn;
+  }
+): MergedStaticBuildingResult {
+  const group = new THREE.Group();
+  group.name = options.name;
+
+  interface Bucket {
+    material: THREE.Material;
+    castShadow: boolean;
+    geometries: THREE.BufferGeometry[];
+  }
+  const buckets = new Map<string, Bucket>();
+  let pieceCount = 0;
+
+  for (const spec of placements) {
+    const tpl = templates.get(spec.asset);
+    if (!tpl) continue;
+    pieceCount += 1;
+
+    _piecePos.set(spec.pos[0], spec.pos[1], spec.pos[2]);
+    _pieceEuler.set(0, spec.rotY, 0);
+    _pieceQuat.setFromEuler(_pieceEuler);
+    _pieceScale.set(spec.scale[0], spec.scale[1], spec.scale[2]);
+    _pieceMatrix.compose(_piecePos, _pieceQuat, _pieceScale);
+
+    tpl.updateMatrixWorld(true);
+    const assetNoShadow = options.noShadowAssets?.has(spec.asset) ?? false;
+
+    tpl.traverse((node) => {
+      if (!(node instanceof THREE.Mesh) || !node.geometry) return;
+      const srcMat = Array.isArray(node.material) ? node.material[0] : node.material;
+      if (!srcMat) return;
+      const mat = cache.internMaterial(srcMat);
+      const matNoShadow = options.noShadowMaterials?.has(mat.name) ?? false;
+      const castShadow = !options.isSoftwareGl && !assetNoShadow && !matNoShadow;
+      const bucketKey = `${mat.uuid}|${castShadow ? 'cs' : 'ns'}`;
+
+      let bucket = buckets.get(bucketKey);
+      if (!bucket) {
+        bucket = { material: mat, castShadow, geometries: [] };
+        buckets.set(bucketKey, bucket);
+      }
+
+      _combinedMatrix.multiplyMatrices(_pieceMatrix, node.matrixWorld);
+      bucket.geometries.push(normalizeGeometryForMerge(node.geometry, _combinedMatrix));
+    });
+  }
+
+  let drawCalls = 0;
+  let triangleCount = 0;
+
+  for (const bucket of buckets.values()) {
+    if (bucket.geometries.length === 0) continue;
+    // Align uv1 presence across geometries in the same bucket before merging
+    const hasUv1 = bucket.geometries.some((g) => Boolean(g.getAttribute('uv1')));
+    if (hasUv1) {
+      for (const g of bucket.geometries) {
+        if (!g.getAttribute('uv1')) {
+          const uv = g.getAttribute('uv');
+          if (uv) g.setAttribute('uv1', uv.clone());
+        }
+      }
+    }
+
+    const merged = mergeGeometries(bucket.geometries, false);
+    bucket.geometries.forEach((g) => g.dispose());
+    if (!merged) continue;
+
+    options.track(merged);
+    options.track(bucket.material);
+    const mesh = new THREE.Mesh(merged, bucket.material);
+    mesh.name = `${options.name}_${bucket.material.name || 'Mat'}${bucket.castShadow ? '' : '_NoShadow'}`;
+    mesh.castShadow = bucket.castShadow;
+    mesh.receiveShadow = !options.isSoftwareGl;
+    group.add(mesh);
+
+    drawCalls += 1;
+    const pos = merged.getAttribute('position');
+    if (pos) triangleCount += Math.floor(pos.count / 3);
+  }
+
+  return { group, drawCalls, triangleCount, pieceCount };
 }
 
 const _secBox = new THREE.Box3();

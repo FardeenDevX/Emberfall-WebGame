@@ -54,11 +54,55 @@ export function selectWizardReleaseClip(clipNames: ReadonlySet<string>): string 
   return findAvailableClip(clipNames, 'Staff_Attack', 'Spell2', 'Spell1', 'Idle_Weapon', 'Idle');
 }
 
+const LOWER_BODY_BONE_KEYS = new Set([
+  'root',
+  'body',
+  'hips',
+  'upperlegl',
+  'lowerlegl',
+  'footl',
+  'poletargetl',
+  'upperlegr',
+  'lowerlegr',
+  'footr',
+  'poletargetr',
+  'pouch',
+]);
+
+function isLowerBodyTrack(trackName: string): boolean {
+  const lastDot = trackName.lastIndexOf('.');
+  const bonePart = lastDot >= 0 ? trackName.slice(0, lastDot) : trackName;
+  return LOWER_BODY_BONE_KEYS.has(normalizeBoneName(bonePart));
+}
+
 export function createRootMotionFreeWizardClip(clip: THREE.AnimationClip): THREE.AnimationClip {
   const result = clip.clone();
   result.tracks = result.tracks.filter(
     (track) => !/(^|[.:])Root\.(position|quaternion|rotation)$/.test(track.name)
   );
+  return result;
+}
+
+/**
+ * Extracts strictly upper-body tracks (abdomen, torso, neck, head, shoulders, arms,
+ * hands, weapon attachment, and staff) so spell casting can play at full amplitude
+ * over live leg locomotion with zero weight fighting.
+ */
+export function createUpperBodyWizardClip(clip: THREE.AnimationClip): THREE.AnimationClip {
+  const result = createRootMotionFreeWizardClip(clip);
+  result.name = `${clip.name}__upper`;
+  result.tracks = result.tracks.filter((track) => !isLowerBodyTrack(track.name));
+  return result;
+}
+
+/**
+ * Extracts strictly lower-body tracks (root scale, body, hips, legs, feet, pole targets, pouch)
+ * disjoint from createUpperBodyWizardClip so locomotion drives the legs cleanly during casts.
+ */
+export function createLowerBodyWizardClip(clip: THREE.AnimationClip): THREE.AnimationClip {
+  const result = createRootMotionFreeWizardClip(clip);
+  result.name = `${clip.name}__lower`;
+  result.tracks = result.tracks.filter((track) => isLowerBodyTrack(track.name));
   return result;
 }
 
@@ -103,6 +147,35 @@ export function resolveWizardAnimState(input: WizardAnimStateInput): WizardAnimS
   if (input.speedRatio > 0.06) return 'walk';
   if (input.spellReadyTimer > 0) return 'spell_ready';
   return 'idle';
+}
+
+/**
+ * Lower-body base state used by the split-rig layer so casting/recoil never
+ * freezes the wizard's legs into a standing pose while moving.
+ */
+export function resolveWizardLocomotionState(input: WizardAnimStateInput): WizardAnimState {
+  if (input.hitReactRemaining > 0) return 'hit_react';
+  if (input.dashActive) return 'dash';
+  if (input.speedRatio > 1.25) return 'sprint';
+  if (input.speedRatio >= 0.85) return 'run';
+  if (input.speedRatio > 0.06) return 'walk';
+  if (input.spellReadyTimer > 0) return 'spell_ready';
+  return 'idle';
+}
+
+export type WizardUpperOverlayState = 'release' | 'charge_storm' | 'charge_fire' | 'rune_prep' | null;
+
+/**
+ * Upper-body spell overlay state layered disjointly above live locomotion.
+ * Returns null when full-body reactions (hit_react / dash) own the rig.
+ */
+export function resolveWizardUpperBodyState(input: WizardAnimStateInput): WizardUpperOverlayState {
+  if (input.hitReactRemaining > 0 || input.dashActive) return null;
+  if (input.recoilRemaining > 0) return 'release';
+  if (input.lightningCharging) return 'charge_storm';
+  if (input.spellCharging) return 'charge_fire';
+  if (input.runeDrawing) return 'rune_prep';
+  return null;
 }
 
 export function selectWizardStateClip(
@@ -248,7 +321,9 @@ class WizardModelVisual {
   public readonly visualRoot = new THREE.Group();
 
   private readonly mixer: THREE.AnimationMixer;
-  private readonly actions = new Map<string, THREE.AnimationAction>();
+  private readonly lowerActions = new Map<string, THREE.AnimationAction>();
+  private readonly upperActions = new Map<string, THREE.AnimationAction>();
+  private readonly clipDurations = new Map<string, number>();
   private readonly clipNames: ReadonlySet<string>;
   private readonly torso: THREE.Bone;
   private readonly staffMesh: THREE.Mesh;
@@ -257,11 +332,15 @@ class WizardModelVisual {
   private readonly aimEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly aimQuaternion = new THREE.Quaternion();
   private readonly animatedTorsoQuaternion = new THREE.Quaternion();
-  private currentAction: THREE.AnimationAction | null = null;
-  private currentActionName: string | null = null;
-  private fadingAction: THREE.AnimationAction | null = null;
-  private fadeRemaining = 0;
-  private activeChargeClip: string | null = null;
+  private currentLowerAction: THREE.AnimationAction | null = null;
+  private currentLowerActionName: string | null = null;
+  private fadingLowerAction: THREE.AnimationAction | null = null;
+  private lowerFadeRemaining = 0;
+  private currentUpperAction: THREE.AnimationAction | null = null;
+  private currentUpperActionName: string | null = null;
+  private fadingUpperAction: THREE.AnimationAction | null = null;
+  private upperFadeRemaining = 0;
+  private activeUpperSpellClip: string | null = null;
   private recoilRemaining = 0;
   private hitReactRemaining = 0;
   private hitReactVariant = 0;
@@ -344,15 +423,22 @@ class WizardModelVisual {
     this.staffLight = new THREE.PointLight(0xf59e0b, 0.45, 4.2, 2);
     this.staffTip.add(this.staffLight);
 
-    const clips = gltf.animations.map(createRootMotionFreeWizardClip);
-    this.clipNames = new Set(clips.map((clip) => clip.name));
+    const lowerClips = gltf.animations.map(createLowerBodyWizardClip);
+    const upperClips = gltf.animations.map(createUpperBodyWizardClip);
+    this.clipNames = new Set(gltf.animations.map((clip) => clip.name));
+    gltf.animations.forEach((clip) => this.clipDurations.set(clip.name, clip.duration));
     this.mixer = new THREE.AnimationMixer(this.scene);
-    clips.forEach((clip) => this.actions.set(clip.name, this.mixer.clipAction(clip)));
-    this.transitionTo(
-      selectWizardLocomotionClip(this.clipNames, 0, false),
-      true,
-      1
-    );
+    lowerClips.forEach((clip, idx) => {
+      const name = gltf.animations[idx].name;
+      this.lowerActions.set(name, this.mixer.clipAction(clip));
+    });
+    upperClips.forEach((clip, idx) => {
+      const name = gltf.animations[idx].name;
+      this.upperActions.set(name, this.mixer.clipAction(clip));
+    });
+    const initialClip = selectWizardLocomotionClip(this.clipNames, 0, false);
+    this.transitionLowerTo(initialClip, true, 1);
+    this.transitionUpperTo(initialClip, true, 1);
   }
 
   public getStaffTipWorldPosition(out: THREE.Vector3): THREE.Vector3 {
@@ -398,11 +484,12 @@ class WizardModelVisual {
       this.hitReactVariant % 2 === 1
         ? findAvailableClip(this.clipNames, 'RecieveHit_2', 'RecieveHit', 'Idle_Attacking', 'Idle')
         : findAvailableClip(this.clipNames, 'RecieveHit', 'RecieveHit_2', 'Idle_Attacking', 'Idle');
-    const clipDur = clip ? (this.actions.get(clip)?.getClip().duration ?? 0.42) : 0.38;
+    const clipDur = clip ? (this.clipDurations.get(clip) ?? 0.42) : 0.38;
     this.hitReactRemaining = Math.min(0.5, clipDur * (0.65 + 0.25 * Math.min(1, strength)));
-    this.activeChargeClip = null;
+    this.activeUpperSpellClip = null;
     if (clip) {
-      this.transitionTo(clip, false, 1.2);
+      this.transitionLowerTo(clip, false, 1.2);
+      this.transitionUpperTo(clip, false, 1.2);
     }
   }
 
@@ -410,10 +497,10 @@ class WizardModelVisual {
     const releaseClip = selectWizardReleaseClip(this.clipNames);
     if (!releaseClip) return;
 
-    this.activeChargeClip = null;
+    this.activeUpperSpellClip = releaseClip;
     this.spellReadyTimer = 2.4;
-    this.recoilRemaining = this.actions.get(releaseClip)?.getClip().duration ?? 0.35;
-    this.transitionTo(releaseClip, false, 1.05);
+    this.recoilRemaining = Math.min(this.clipDurations.get(releaseClip) ?? 0.35, 0.55);
+    this.transitionUpperTo(releaseClip, false, 1.15, 0.08);
   }
 
   public update(
@@ -437,7 +524,7 @@ class WizardModelVisual {
       this.landBounceTimer = Math.max(0, this.landBounceTimer - delta);
     }
 
-    const animState = resolveWizardAnimState({
+    const animInput: WizardAnimStateInput = {
       speedRatio: state.speedRatio,
       airborne: state.airborne,
       spellCharging: state.spellCharging,
@@ -447,33 +534,54 @@ class WizardModelVisual {
       recoilRemaining: this.recoilRemaining,
       hitReactRemaining: this.hitReactRemaining,
       spellReadyTimer: this.spellReadyTimer,
-    });
+    };
 
-    const selected = selectWizardStateClip(
+    // Lower body ALWAYS drives continuous locomotion (except full-body hit_react / dash).
+    const locoState = resolveWizardLocomotionState(animInput);
+    const locoClip = selectWizardStateClip(
       this.clipNames,
-      animState,
+      locoState,
       state.speedRatio,
       state.airborne,
       this.hitReactVariant
     );
-    if (selected.clip) {
-      const isCharge = animState === 'charge_fire' || animState === 'charge_storm' || animState === 'rune_prep';
-      if (isCharge) {
-        if (selected.clip !== this.activeChargeClip) {
-          this.activeChargeClip = selected.clip;
-          this.transitionTo(selected.clip, false, selected.timeScale);
-        }
-      } else {
-        this.activeChargeClip = null;
-        this.transitionTo(selected.clip, selected.loop, selected.timeScale);
+    if (locoClip.clip) {
+      this.transitionLowerTo(locoClip.clip, locoClip.loop, locoClip.timeScale);
+    }
+
+    // Upper body overlays spell charge / rune / release cleanly above live legs.
+    const upperSpellState = resolveWizardUpperBodyState(animInput);
+    if (upperSpellState) {
+      const spellClip = selectWizardStateClip(
+        this.clipNames,
+        upperSpellState,
+        state.speedRatio,
+        state.airborne,
+        this.hitReactVariant
+      );
+      if (spellClip.clip && spellClip.clip !== this.activeUpperSpellClip) {
+        this.activeUpperSpellClip = spellClip.clip;
+        this.transitionUpperTo(spellClip.clip, false, spellClip.timeScale, 0.12);
+      }
+    } else {
+      this.activeUpperSpellClip = null;
+      if (locoClip.clip) {
+        this.transitionUpperTo(locoClip.clip, locoClip.loop, locoClip.timeScale, 0.16);
       }
     }
 
-    if (this.fadingAction) {
-      this.fadeRemaining -= delta;
-      if (this.fadeRemaining <= 0) {
-        this.fadingAction.stop();
-        this.fadingAction = null;
+    if (this.fadingLowerAction) {
+      this.lowerFadeRemaining -= delta;
+      if (this.lowerFadeRemaining <= 0) {
+        this.fadingLowerAction.stop();
+        this.fadingLowerAction = null;
+      }
+    }
+    if (this.fadingUpperAction) {
+      this.upperFadeRemaining -= delta;
+      if (this.upperFadeRemaining <= 0) {
+        this.fadingUpperAction.stop();
+        this.fadingUpperAction = null;
       }
     }
 
@@ -533,25 +641,26 @@ class WizardModelVisual {
     this.releaseSharedAsset();
   }
 
-  private transitionTo(
+  private transitionLowerTo(
     name: string | null,
     loop: boolean,
-    timeScale: number
+    timeScale: number,
+    fadeSec = CROSS_FADE_SECONDS
   ): void {
     if (!name) return;
-    const next = this.actions.get(name);
+    const next = this.lowerActions.get(name);
     if (!next) return;
-    if (name === this.currentActionName) {
+    if (name === this.currentLowerActionName) {
       if (loop) next.setEffectiveTimeScale(timeScale);
       return;
     }
 
-    if (this.fadingAction) {
-      this.fadingAction.stop();
-      this.fadingAction = null;
+    if (this.fadingLowerAction) {
+      this.fadingLowerAction.stop();
+      this.fadingLowerAction = null;
     }
 
-    const previous = this.currentAction;
+    const previous = this.currentLowerAction;
     next.reset();
     next.enabled = true;
     next.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
@@ -561,15 +670,55 @@ class WizardModelVisual {
     next.play();
 
     if (previous) {
-      previous.crossFadeTo(next, CROSS_FADE_SECONDS, false);
-      this.fadingAction = previous;
-      this.fadeRemaining = CROSS_FADE_SECONDS;
+      previous.crossFadeTo(next, fadeSec, false);
+      this.fadingLowerAction = previous;
+      this.lowerFadeRemaining = fadeSec;
     } else {
-      next.fadeIn(CROSS_FADE_SECONDS);
+      next.fadeIn(fadeSec);
     }
 
-    this.currentAction = next;
-    this.currentActionName = name;
+    this.currentLowerAction = next;
+    this.currentLowerActionName = name;
+  }
+
+  private transitionUpperTo(
+    name: string | null,
+    loop: boolean,
+    timeScale: number,
+    fadeSec = CROSS_FADE_SECONDS
+  ): void {
+    if (!name) return;
+    const next = this.upperActions.get(name);
+    if (!next) return;
+    if (name === this.currentUpperActionName) {
+      if (loop) next.setEffectiveTimeScale(timeScale);
+      return;
+    }
+
+    if (this.fadingUpperAction) {
+      this.fadingUpperAction.stop();
+      this.fadingUpperAction = null;
+    }
+
+    const previous = this.currentUpperAction;
+    next.reset();
+    next.enabled = true;
+    next.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
+    next.clampWhenFinished = !loop;
+    next.setEffectiveTimeScale(timeScale);
+    next.setEffectiveWeight(1);
+    next.play();
+
+    if (previous) {
+      previous.crossFadeTo(next, fadeSec, false);
+      this.fadingUpperAction = previous;
+      this.upperFadeRemaining = fadeSec;
+    } else {
+      next.fadeIn(fadeSec);
+    }
+
+    this.currentUpperAction = next;
+    this.currentUpperActionName = name;
   }
 }
 

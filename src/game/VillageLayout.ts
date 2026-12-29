@@ -22,6 +22,27 @@ export interface LandmarkLayoutSpec {
   shadowScale: number;
 }
 
+export interface StaticMegaColliderSpec {
+  localPos: readonly [number, number, number];
+  halfExtents: readonly [number, number, number];
+}
+
+export interface StaticMegaBuildingSpec {
+  id: string;
+  label: string;
+  district: string;
+  prototypePath: string;
+  status: 'active' | 'blocked_missing_asset';
+  x: number;
+  z: number;
+  rotY: number;
+  keepoutRadius: number;
+  shadowScale: number;
+  destructible: false;
+  colliders: ReadonlyArray<StaticMegaColliderSpec>;
+  missingAssets?: ReadonlyArray<string>;
+}
+
 export interface GateLayoutSpec {
   id: string;
   label: string;
@@ -183,6 +204,51 @@ export const LANDMARK_PLACEMENTS: ReadonlyArray<LandmarkLayoutSpec> = [
   },
 ];
 
+/**
+ * Phase A modular MegaKit static buildings (non-destructible, separate from the
+ * 6 destructible core houses and 5 legacy monolithic landmarks).
+ * Southway Cottage is registered as metadata only because Roof_RoundTiles_6x6.gltf
+ * (+ .bin) is missing from the uploaded asset pack and must not be fabricated.
+ */
+export const STATIC_MEGA_BUILDINGS: ReadonlyArray<StaticMegaBuildingSpec> = [
+  {
+    id: 'static-merchant-01',
+    label: 'Merchant Guild House',
+    district: 'Northwest Trade Quarter',
+    prototypePath: 'dev-assets/medieval-village-megakit-standard/_audit/merchant-prototype/index.html',
+    status: 'active',
+    x: -38.0,
+    z: -22.0,
+    rotY: 0.35,
+    keepoutRadius: 7.4,
+    shadowScale: 14.5,
+    destructible: false,
+    colliders: [
+      // Main two-storey hall body
+      { localPos: [0.0, 4.5, 0.0], halfExtents: [4.1, 4.5, 4.1] },
+      // Projecting south (+Z) balcony deck
+      { localPos: [1.0, 3.05, 5.0], halfExtents: [4.0, 0.15, 1.0] },
+      // Exterior east (+X) wooden staircase
+      { localPos: [5.0, 1.8, 0.0], halfExtents: [1.0, 1.8, 3.1] },
+    ],
+  },
+  {
+    id: 'static-cottage-01',
+    label: 'Southway Cottage',
+    district: 'Grand South Avenue',
+    prototypePath: 'dev-assets/medieval-village-megakit-standard/_audit/prototype/index.html',
+    status: 'blocked_missing_asset',
+    x: -12.0,
+    z: 36.0,
+    rotY: -Math.PI / 2,
+    keepoutRadius: 5.6,
+    shadowScale: 10.2,
+    destructible: false,
+    colliders: [{ localPos: [0.0, 2.2, 0.0], halfExtents: [3.2, 2.2, 3.2] }],
+    missingAssets: ['Roof_RoundTiles_6x6.gltf', 'Roof_RoundTiles_6x6.bin'],
+  },
+];
+
 export const VILLAGE_GATE_SPECS: ReadonlyArray<GateLayoutSpec> = [
   {
     id: 'gate-south',
@@ -261,6 +327,10 @@ export function isPointNearAnyStructure(x: number, z: number, extraPadding = 2.5
   }
   for (const l of LANDMARK_PLACEMENTS) {
     if (Math.hypot(x - l.x, z - l.z) < l.keepoutRadius + extraPadding) return true;
+  }
+  for (const s of STATIC_MEGA_BUILDINGS) {
+    if (s.status !== 'active') continue;
+    if (Math.hypot(x - s.x, z - s.z) < s.keepoutRadius + extraPadding) return true;
   }
   return false;
 }
