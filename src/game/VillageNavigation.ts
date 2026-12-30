@@ -101,12 +101,12 @@ export function computeAvoidanceSteering(
     }
   }
 
-  // Gently deflect away from closed village gates
+  // Gently deflect away from closed building doors
   if (gates) {
     const nextX = posX + steerX * 0.9;
     const nextZ = posZ + steerZ * 0.9;
     if (gates.isBlockedLine(nextX, nextZ)) {
-      // Tangential slide around closed gatepost
+      // Tangential slide around closed doorway
       const tx = -dz;
       const tz = dx;
       steerX = tx * 1.4 - dx * 0.25;

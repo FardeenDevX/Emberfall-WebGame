@@ -249,48 +249,8 @@ export const STATIC_MEGA_BUILDINGS: ReadonlyArray<StaticMegaBuildingSpec> = [
   },
 ];
 
-export const VILLAGE_GATE_SPECS: ReadonlyArray<GateLayoutSpec> = [
-  {
-    id: 'gate-south',
-    label: 'South Village Gate',
-    x: 0,
-    z: 14.5,
-    rotY: 0,
-    clearWidth: 3.0,
-    clearHeight: 3.0,
-    initiallyOpen: true,
-  },
-  {
-    id: 'gate-north',
-    label: 'North Millward Gate',
-    x: 0,
-    z: -14.5,
-    rotY: 0,
-    clearWidth: 3.0,
-    clearHeight: 3.0,
-    initiallyOpen: false,
-  },
-  {
-    id: 'gate-west',
-    label: 'West Tavern Gate',
-    x: -14.5,
-    z: 0,
-    rotY: Math.PI / 2,
-    clearWidth: 3.0,
-    clearHeight: 3.0,
-    initiallyOpen: false,
-  },
-  {
-    id: 'gate-east',
-    label: 'East Stable Gate',
-    x: 14.5,
-    z: 0,
-    rotY: Math.PI / 2,
-    clearWidth: 3.0,
-    clearHeight: 3.0,
-    initiallyOpen: false,
-  },
-];
+// Standalone wooden archway plaza gates have been removed to keep all four plaza avenues open.
+export const VILLAGE_GATE_SPECS: ReadonlyArray<GateLayoutSpec> = [];
 
 export const STALL_LOCATIONS: ReadonlyArray<[number, number, number, boolean]> = [
   [-6.8, -8.2, 0.52, false],
@@ -506,19 +466,6 @@ export const FANTASY_PROP_VIGNETTES: ReadonlyArray<FantasyPropPlacementSpec> = [
     rotY: -0.52,
   },
   {
-    id: 'mkt-sw-chest',
-    vignette: 'plaza-market',
-    model: 'Chest_Wood',
-    label: 'Merchant Chest',
-    surfaceMaterial: 'wood',
-    x: -4.8,
-    z: 9.4,
-    rotY: -0.35,
-    shadowScale: 1.5,
-    colliderHalfExtents: [0.64, 0.36, 0.38],
-    colliderCenterY: 0.36,
-  },
-  {
     id: 'mkt-se-carrots',
     vignette: 'plaza-market',
     model: 'FarmCrate_Carrot',
@@ -527,16 +474,6 @@ export const FANTASY_PROP_VIGNETTES: ReadonlyArray<FantasyPropPlacementSpec> = [
     x: 8.6,
     z: 9.2,
     rotY: 0.52,
-  },
-  {
-    id: 'mkt-se-apples',
-    vignette: 'plaza-market',
-    model: 'FarmCrate_Apple',
-    label: 'Apple Crate',
-    surfaceMaterial: 'wood',
-    x: 4.9,
-    z: 9.2,
-    rotY: 0.28,
   },
 
   // 3. Tavern Courtyard Outdoor Seating (north-east of Tavern Hall, clear of east doorway & bonfire)

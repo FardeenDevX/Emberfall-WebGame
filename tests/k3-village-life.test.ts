@@ -65,7 +65,7 @@ function dummyTextures(): VillageTextureSet {
   };
 }
 
-test('Interactive doors and village gates enforce apertures, toggle with cooldown, sync Rapier colliders, and clear on Stage 2 collapse', async () => {
+test('Standalone plaza gates are removed while interactive building doors enforce apertures, toggle with cooldown, sync Rapier colliders, and clear on Stage 3 collapse', async () => {
   const physics = await PhysicsWorld.create();
   const scene = new THREE.Scene();
   const debris = new DebrisManager(scene, physics);
@@ -83,16 +83,9 @@ test('Interactive doors and village gates enforce apertures, toggle with cooldow
   const snapshots = portals.getSnapshots();
   const gates = snapshots.filter((p) => p.kind === 'gate');
   const doors = snapshots.filter((p) => p.kind === 'door');
-  assert.ok(gates.length >= 3, 'Village mounts multiple interactive gates');
+  assert.equal(gates.length, 0, 'All standalone wooden plaza gates must be removed');
   assert.equal(doors.length, 6, 'All 6 houses mount interactive doors');
 
-  for (const g of gates) {
-    assert.ok(g.clearWidth >= 1.5, `${g.label} width ${g.clearWidth}m >= 1.5m`);
-    assert.ok(g.clearHeight >= 2.45, `${g.label} height ${g.clearHeight}m >= 2.45m`);
-    assert.equal(g.leafCount, 2, `${g.label} is a double-leaf village gate`);
-    assert.equal(g.hasEmbeddedModelDoor, false, `${g.label} has no embedded GLB door`);
-    assert.equal(g.hasVisualLeaf, true, `${g.label} mounts hinged visual leaves`);
-  }
   for (const d of doors) {
     assert.ok(d.clearWidth >= 1.2, `${d.label} width ${d.clearWidth}m >= 1.2m`);
     assert.ok(d.clearHeight >= 2.45, `${d.label} height ${d.clearHeight}m >= 2.45m`);
@@ -107,38 +100,35 @@ test('Interactive doors and village gates enforce apertures, toggle with cooldow
     }
   });
 
-  // Test North Gate starts closed -> blocks capsule -> toggle open -> cooldown rejects rapid spam -> capsule walks through!
-  const north = gates.find((g) => g.id === 'gate-north')!;
-  assert.equal(north.open, false);
-  assert.equal(north.hasBlockingCollider, true);
-
   const setPlayer = (x: number, y: number, z: number) => {
     (physics as unknown as {
       charBody: { setTranslation: (p: { x: number; y: number; z: number }, w: boolean) => void };
     }).charBody.setTranslation({ x, y, z }, true);
   };
 
-  setPlayer(0, 0.9, -12.3);
-  for (let i = 0; i < 45; i++) physics.movePlayer(0, 0, -0.1);
-  const blocked = physics.getPlayerFootPosition();
-  assert.ok(blocked.z > -14.4, `Closed North Gate must block capsule (z=${blocked.z.toFixed(2)})`);
-
-  // Nearby prompt & E-interaction toggle
-  const prompt = portals.getNearestInteractable({ x: 0, y: 0, z: -13.1 });
-  assert.ok(prompt?.prompt.includes('[E] Open North Millward Gate'));
-  assert.ok(portals.interactNearest({ x: 0, y: 0, z: -13.1 }) !== null);
-  assert.equal(portals.interactNearest({ x: 0, y: 0, z: -13.1 }), null, 'Cooldown rejects instant double-toggle');
-
-  for (let i = 0; i < 40; i++) portals.update(0.03);
-  const northAfter = portals.getSnapshots().find((p) => p.id === 'gate-north')!;
-  assert.equal(northAfter.open, true);
-  assert.equal(northAfter.hasBlockingCollider, false);
-  assert.ok(northAfter.openProgress > 0.95, 'Hinged gate smoothly swings open');
-
+  // Former North Gate location must have no prompt and let the capsule walk straight through
+  assert.equal(portals.getNearestInteractable({ x: 0, y: 0, z: -14.5 }), null);
+  assert.equal(portals.interactNearest({ x: 0, y: 0, z: -14.5 }), null);
   setPlayer(0, 0.9, -12.3);
   for (let i = 0; i < 55; i++) physics.movePlayer(0, 0, -0.1);
   const passed = physics.getPlayerFootPosition();
-  assert.ok(passed.z < -16.0, `Open North Gate must let capsule walk through (z=${passed.z.toFixed(2)})`);
+  assert.ok(passed.z < -16.0, `Removed North Gate must leave corridor unobstructed (z=${passed.z.toFixed(2)})`);
+
+  // Verify building door E-key toggle, cooldown rejection, and collider sync on house-2
+  const h2 = buildings[2];
+  const h2DoorRecord = portals.getSnapshots().find((p) => p.id === `door-${h2.id}`)!;
+  assert.equal(h2DoorRecord.open, false);
+  assert.equal(h2DoorRecord.hasBlockingCollider, true);
+  const h2Portal = portals.getNearestInteractable(
+    new THREE.Vector3(0, 0, 2.2).applyQuaternion(h2.group.quaternion).add(h2.center)
+  );
+  assert.ok(h2Portal?.prompt.includes(`[E] Open ${h2.name} Door`));
+  assert.ok(portals.togglePortalById(h2DoorRecord.id), 'Building door toggles open');
+  assert.equal(portals.togglePortalById(h2DoorRecord.id), false, 'Cooldown rejects instant double-toggle');
+  for (let i = 0; i < 40; i++) portals.update(0.03);
+  const h2DoorAfter = portals.getSnapshots().find((p) => p.id === h2DoorRecord.id)!;
+  assert.equal(h2DoorAfter.open, true);
+  assert.equal(h2DoorAfter.hasBlockingCollider, false);
 
   // Verify cottage door cleanly disappears and removes collider when house-1 reaches Stage 3 (wall_front detached)
   const h1 = buildings[0];

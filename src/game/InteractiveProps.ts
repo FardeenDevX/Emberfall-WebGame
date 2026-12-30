@@ -16,24 +16,15 @@ export interface DynamicPropSpec {
 
 export const MAX_DYNAMIC_PROPS = 24;
 
-// Curated foreground loose props (19 bodies, strictly <= 24 cap) placed across expanded districts.
+// Curated foreground loose props (9 bodies, strictly <= 24 cap) placed tightly beside outer buildings/yards.
+// Central plaza and main entrance avenues are kept open and unobstructed.
 // Includes 3 crimson-banded explosive powder kegs for K4 TNT-style chain reactions.
-const CURATED_DYNAMIC_PROPS: DynamicPropSpec[] = [
-  { id: 'dyn-barrel-1', label: 'Loose Barrel', kind: 'barrel', x: -4.2, z: 3.6, rotY: 0.4 },
-  { id: 'dyn-crate-1', label: 'Supply Crate', kind: 'crate', x: 4.0, z: 4.4, rotY: 0.25 },
-  { id: 'dyn-barrel-2', label: 'Ale Cask', kind: 'barrel', x: -6.2, z: -1.4, rotY: 1.1 },
-  { id: 'dyn-crate-2', label: 'Merchant Box', kind: 'crate', x: 6.1, z: -1.2, rotY: -0.45 },
-  { id: 'dyn-sack-1', label: 'Grain Sack', kind: 'sack', x: -3.2, z: 6.2, rotY: 0.6 },
-  { id: 'dyn-sack-2', label: 'Flour Sack', kind: 'sack', x: 3.2, z: 6.4, rotY: -0.8 },
-  { id: 'dyn-bundle-1', label: 'Cloth Bundle', kind: 'bundle', x: -7.2, z: 5.0, rotY: 0.3 },
-  { id: 'dyn-bundle-2', label: 'Herb Bundle', kind: 'bundle', x: 7.2, z: 5.2, rotY: -0.2 },
-  { id: 'dyn-barrel-3', label: 'Tavern Barrel', kind: 'barrel', x: -13.5, z: -1.0, rotY: 0.9 },
-  { id: 'dyn-crate-3', label: 'Tavern Crate', kind: 'crate', x: -14.4, z: -0.2, rotY: -0.6 },
+export const CURATED_DYNAMIC_PROPS: DynamicPropSpec[] = [
+  { id: 'dyn-barrel-3', label: 'Tavern Barrel', kind: 'barrel', x: -15.8, z: -8.8, rotY: 0.9 },
+  { id: 'dyn-crate-3', label: 'Tavern Crate', kind: 'crate', x: -16.6, z: -8.2, rotY: -0.6 },
   { id: 'dyn-crate-4', label: 'Smithy Crate', kind: 'crate', x: 18.2, z: -17.0, rotY: 0.5 },
   { id: 'dyn-barrel-4', label: 'Quench Barrel', kind: 'barrel', x: 19.6, z: -16.8, rotY: 1.5 },
   { id: 'dyn-sack-3', label: 'Mill Sack', kind: 'sack', x: 8.4, z: -36.0, rotY: -0.3 },
-  { id: 'dyn-barrel-5', label: 'Gate Barrel', kind: 'barrel', x: -2.8, z: 12.6, rotY: 0.2 },
-  { id: 'dyn-crate-5', label: 'Gate Crate', kind: 'crate', x: 2.9, z: 12.4, rotY: -0.3 },
   { id: 'dyn-bundle-3', label: 'Hay Bundle', kind: 'bundle', x: 39.0, z: 24.5, rotY: 0.7 },
   // Explosive Powder Kegs (clearly marked crimson hoops + brass warning cap)
   { id: 'keg-industrial-1', label: 'Powder Keg', kind: 'barrel', x: 24.2, z: -14.0, rotY: 0.3, explosive: true },

@@ -584,14 +584,8 @@ export function createVillageWorld(
     physics.addStaticBoxCollider(fx, 0.58, fz, 1.4, 0.58, 0.16, fRot);
   });
 
-  // 8. Barrels & Crates (kept clear of scaled building wall footprints & wide avenues)
+  // 8. Barrels & Crates (kept tucked beside district buildings, clear of central plaza & wide avenues)
   const propCoords: Array<[number, number, boolean]> = [
-    [-10.2, -6.4, true],
-    [-10.8, -5.4, false],
-    [10.2, -6.4, false],
-    [10.9, -5.4, true],
-    [-10.5, 8.2, true],
-    [10.6, 8.0, false],
     [-14.8, -6.8, true],
     [-15.2, -5.8, false],
     [33.2, -4.4, true],
@@ -1783,7 +1777,6 @@ export function createVillageWorld(
           createInstancedPropMeshes(
             bagGltf.scene,
             [
-              { x: -8.1, z: -1.8, rotY: 0.4 },
               { x: 5.8, z: -18.5, rotY: 1.2 },
               { x: -18.8, z: -3.8, rotY: -0.5 },
               // Phase 2 district grain & supply sacks
@@ -1792,7 +1785,6 @@ export function createVillageWorld(
               { x: -16.0, z: 14.0, rotY: 1.05 },
               { x: 38.0, z: 24.0, rotY: -0.8 },
               { x: -17.8, z: -13.4, rotY: 0.2 },
-              { x: -9.2, z: -6.2, rotY: 1.6 },
             ],
             isSoftwareGl,
             track,
@@ -1810,8 +1802,6 @@ export function createVillageWorld(
             bagsGltf.scene,
             [
               { x: 7.2, z: -18.0, rotY: -0.2 },
-              { x: -5.5, z: 7.2, rotY: 0.7 },
-              { x: 5.5, z: 7.0, rotY: 2.1 },
               // Phase 2 district flour & feed stacks
               { x: 5.4, z: -42.8, rotY: 0.35 },
               { x: -14.2, z: 14.2, rotY: -0.6 },
@@ -1837,7 +1827,6 @@ export function createVillageWorld(
               { x: 22.8, z: 10.6, rotY: 0.2 },
               { x: 23.2, z: 18.8, rotY: 1.4 },
               { x: 27.6, z: 22.6, rotY: -0.7 },
-              { x: 5.8, z: 17.8, rotY: 0.5 },
               // Phase 2 agricultural hay clusters
               { x: 41.4, z: 34.8, rotY: 0.3 },
               { x: 43.0, z: 35.8, rotY: -0.45 },
@@ -1862,11 +1851,8 @@ export function createVillageWorld(
           createInstancedPropMeshes(
             pkg1Gltf.scene,
             [
-              { x: -6.1, z: -3.2, rotY: 0.5 },
-              { x: 6.2, z: -3.1, rotY: -0.4 },
               { x: -24.2, z: 10.8, rotY: 0.9 },
               // Phase 2 market & delivery bundles
-              { x: 4.2, z: 20.6, rotY: -0.25 },
               { x: -15.0, z: -13.0, rotY: 0.65 },
               { x: -31.2, z: 19.8, rotY: 1.15 },
               { x: 16.8, z: 12.6, rotY: -0.7 },
@@ -1886,11 +1872,8 @@ export function createVillageWorld(
           createInstancedPropMeshes(
             pkg2Gltf.scene,
             [
-              { x: 7.4, z: 7.0, rotY: -0.6 },
-              { x: -7.5, z: 8.2, rotY: 0.3 },
               { x: -23.5, z: 15.8, rotY: 1.4 },
               // Phase 2 merchant & mill parcels
-              { x: 7.8, z: 23.0, rotY: 0.4 },
               { x: -15.8, z: -14.0, rotY: -0.5 },
               { x: -15.2, z: 13.4, rotY: 0.85 },
               { x: 7.2, z: -35.8, rotY: 1.2 },
@@ -2095,7 +2078,7 @@ export function createVillageWorld(
           asm.bar.removeFromParent();
           asm.cloth.removeFromParent();
           const modelKey: FantasyBannerModelName = idx % 2 === 0 ? 'Banner_1' : 'Banner_2';
-          // Gate banners flank ±X outside the road corridor symmetrically
+          // Entrance banners flank ±X outside the open road corridor symmetrically
           const worldRotY = Math.abs(asm.x) === 3.2 ? (asm.x < 0 ? Math.PI : 0) : asm.rotY;
           bannerPlacementsByModel[modelKey].push({
             x: asm.x,
